@@ -13,5 +13,5 @@
   "nextRunAt": "2026-12-01T10:04:58.000Z",
   "lowDiskWaitPct": null,
   "inCharge": null,
-  "command": ["/usr/local/bin/node", "/usr/local/lib/node_modules/trash-panda/scripts/claude-leftovers-cleanup.mjs"]
+  "command": ["/usr/local/bin/node", "/usr/local/lib/node_modules/@oficiallyakshay/trash-panda/scripts/claude-leftovers-cleanup.mjs"]
 }

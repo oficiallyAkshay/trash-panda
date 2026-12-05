@@ -1,6 +1,7 @@
 # trash-panda reference
 
 Everything another tool needs to start, watch or take charge of trash-panda.
+The npm package is `@oficiallyakshay/trash-panda`; the command it installs is `trash-panda`.
 
 The command's own file in the package is `scripts/claude-leftovers-cleanup.mjs`
 (the `trash-panda` bin). Run it as `node <package>/scripts/claude-leftovers-cleanup.mjs <command>`
