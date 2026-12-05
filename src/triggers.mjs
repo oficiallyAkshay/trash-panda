@@ -23,7 +23,7 @@
 
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { linkSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { CLASSES, CLEANUP_RULES, diskSpace, formatGb, formatSize, isLowSpace, runLeftoversCleanup, summaryLine } from "./claude-leftovers.mjs";
@@ -125,14 +125,43 @@ export function nextState(prev, result, startedAt, { disk = result.disk, lowMark
 
 // ── the run lock ────────────────────────────────────────────────────────────
 
-/** The live owner `{ pid, startedAt }` of the run lock, or null when nobody alive holds it. */
-export function lockHolder(dir, { alive = isProcessAlive } = {}) {
+/** `{ pid, startedAt }` read from `file` when that process is alive, else null. */
+function liveOwner(file, alive) {
 	try {
-		const owner = JSON.parse(readFileSync(join(lockPath(dir), "owner.json"), "utf8"));
+		const owner = JSON.parse(readFileSync(file, "utf8"));
 		return Number.isInteger(owner.pid) && owner.pid > 0 && alive(owner.pid) ? owner : null;
 	} catch {
 		return null;
 	}
+}
+
+/** The live owner `{ pid, startedAt }` of the run lock, or null when nobody alive holds it. */
+export function lockHolder(dir, { alive = isProcessAlive } = {}) {
+	return liveOwner(join(lockPath(dir), "owner.json"), alive);
+}
+
+/**
+ * Move a dead owner's lock aside, one taker at a time: each must first link its
+ * claim inside the lock folder, then see again that no live process holds it.
+ * False when this taker must give way.
+ */
+function removeStaleLock(dir, mine, aside, alive) {
+	const claim = join(lockPath(dir), "reclaim");
+	try {
+		linkSync(mine, claim);
+	} catch {
+		// another taker is removing it; the claim of one that died is cleared for the next try
+		if (!liveOwner(claim, alive)) rmSync(claim, { force: true });
+		return false;
+	}
+	if (lockHolder(dir, { alive })) {
+		// someone took the lock since it was read as dead
+		rmSync(claim, { force: true });
+		return false;
+	}
+	renameSync(lockPath(dir), aside);
+	rmSync(aside, { recursive: true, force: true });
+	return true;
 }
 
 /**
@@ -157,9 +186,7 @@ export function acquireRunLock(dir, { pid = process.pid, startedAt = new Date().
 				// the lock folder exists: see who holds it
 			}
 			if (attempt === 1 || lockHolder(dir, { alive })) return false;
-			const aside = `${lock}.stale-${pid}-${rand}`;
-			renameSync(lock, aside);
-			rmSync(aside, { recursive: true, force: true });
+			if (!removeStaleLock(dir, join(tmp, "owner.json"), `${lock}.stale-${pid}-${rand}`, alive)) return false;
 		}
 	} catch {
 		// the folder cannot be written, or the stale lock could not be moved aside: no lock taken

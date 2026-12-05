@@ -207,8 +207,10 @@ async function updateLocked({ dir, root, auto, exec, alive, now, log, err }) {
 		return r;
 	};
 	let locked = false;
+	let moved = false; // the installed copy sits in staging
 	let swapped = false;
 	let setupRan = false;
+	let keepStaging = false; // staging holds the only installed copy
 	try {
 		step(await exec(npm, [...npmArgs, "install", "--global", "--prefix", staging, "--no-audit", "--no-fund", `${name}@${latest}`]), "install");
 		const fresh = join(staging, "lib", "node_modules", name);
@@ -223,6 +225,7 @@ async function updateLocked({ dir, root, auto, exec, alive, now, log, err }) {
 		if (!acquireRunLock(dir, { alive })) throw BUSY;
 		locked = true;
 		renameSync(root, old);
+		moved = true;
 		renameSync(fresh, root);
 		swapped = true;
 		if (check.setup && existsSync(join(dir, "setup.json"))) {
@@ -235,20 +238,26 @@ async function updateLocked({ dir, root, auto, exec, alive, now, log, err }) {
 	} catch (e) {
 		if (e === BUSY) return busy();
 		const problems = [e.message];
-		if (swapped) {
-			renameSync(root, join(staging, "failed"));
-			renameSync(old, root);
-			if (setupRan) {
+		if (moved) {
+			try {
+				if (swapped) renameSync(root, join(staging, "failed"));
+				renameSync(old, root);
+			} catch (back) {
+				keepStaging = true;
+				problems.push(`putting the old copy back: ${firstLine(back.message)}`);
+			}
+			if (setupRan && !keepStaging) {
 				const back = await exec(nodePath, [scriptOf(root), "setup"]);
 				if (back.code !== 0) problems.push(`putting the old job and hook back: ${firstLine(back.stderr) || `exit ${back.code}`}`);
 			}
 		}
 		writeUpdateJson(dir, { lastResult: "failed", lastAt: stamp(), lastFrom: current, lastTo: latest, lastError: problems.join("; ") });
-		err(`The update to ${latest} failed: ${problems.join("; ")}. trash-panda ${current} is still in place.`);
+		const where = keepStaging ? `trash-panda ${current} is kept in ${old}; move it back to ${root}` : `trash-panda ${current} is still in place`;
+		err(`The update to ${latest} failed: ${problems.join("; ")}. ${where}.`);
 		return 1;
 	} finally {
 		if (locked) releaseRunLock(dir);
-		rmSync(staging, { recursive: true, force: true });
+		if (!keepStaging) rmSync(staging, { recursive: true, force: true });
 	}
 }
 
