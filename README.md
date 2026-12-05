@@ -83,7 +83,8 @@ command and exit code.
 Needs macOS and Node 22 or later. It is macOS only: it uses launchd, the macOS temporary folder
 and the Claude desktop app's records.
 
-1. Install the trash-panda package globally with npm.
+1. Install the `@oficiallyakshay/trash-panda` package globally with npm. The command it adds is
+   `trash-panda`.
 2. Run its setup command, which adds one launchd job and one session-start hook and starts in
    preview.
 3. See what a cleanup would remove: run trash-panda with no command. This deletes nothing, whatever

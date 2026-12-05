@@ -52,7 +52,8 @@ export function isNewer(a, b) {
  * has no package.json beside it; a package's node_modules has one.
  */
 export function installKind(root = packageRoot) {
-	const parent = dirname(root);
+	let parent = dirname(root);
+	if (basename(parent).startsWith("@")) parent = dirname(parent); // a scoped package sits one folder deeper
 	if (basename(parent) !== "node_modules") return "manual";
 	return existsSync(join(dirname(parent), "package.json")) ? "nested" : "global";
 }
@@ -161,7 +162,7 @@ export async function update({ dir = trashPandaDir(), root = packageRoot, auto =
 		return 1;
 	}
 	if (kind === "manual") {
-		err("This copy of trash-panda was not installed by npm. To update it by hand, run: npm install --global trash-panda@latest");
+		err(`This copy of trash-panda was not installed by npm. To update it by hand, run: npm install --global ${readPackage(root).name}@latest`);
 		return 1;
 	}
 	const updateLock = join(dir, "update");
@@ -200,7 +201,7 @@ async function updateLocked({ dir, root, auto, exec, alive, now, log, err }) {
 		return 0;
 	}
 
-	const staging = mkdtempSync(join(dirname(root), `.${name}-update-`));
+	const staging = mkdtempSync(join(dirname(root), `.${basename(root)}-update-`));
 	const old = join(staging, "old");
 	const step = (r, what) => {
 		if (r.code !== 0) throw new Error(`${what}: ${firstLine(r.stderr) || `exit ${r.code}`}`);
