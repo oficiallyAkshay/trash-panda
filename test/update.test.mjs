@@ -7,7 +7,7 @@
 
 import "./_lib/hermetic-env.mjs";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -153,6 +153,43 @@ test("a-failed-update-puts-everything-back", async () => {
 		}
 		if (step === "setup-both") assert.match(rec.lastError, /putting the old job and hook back/);
 	}
+});
+
+/** fakeExec with one act done as the named call returns: `preview` or `setup`. */
+function breakAt(dir, at, act, options = {}) {
+	const f = fakeExec({ dir, ...options });
+	let staging = null;
+	const exec = async (cmd, given) => {
+		const args = given[0].endsWith("npm-cli.js") ? given.slice(1) : given;
+		if (args[0] === "install") staging = args[args.indexOf("--prefix") + 1];
+		const result = await f.exec(cmd, given);
+		if (at === (args.length === 1 ? "preview" : args[1])) act(staging);
+		return result;
+	};
+	return { exec, staging: () => staging };
+}
+
+test("a-swap-that-fails-halfway-keeps-the-installed-copy", async () => {
+	// The new copy is gone after the old one was moved aside.
+	const { root, dir } = install();
+	const f = breakAt(dir, "preview", (staging) => rmSync(join(staging, "lib"), { recursive: true }));
+	const lines = [];
+	assert.equal(await update({ dir, root, exec: f.exec, alive, log: () => {}, err: (l) => lines.push(l) }), 1);
+	assert.equal(readFileSync(join(root, SCRIPT), "utf8"), "old");
+	assert.match(lines.join("\n"), /1\.0\.0 is still in place/);
+
+	// Putting the old copy back fails too: it stays on disk, and the message says where.
+	const second = install();
+	saveSetup(second.dir);
+	const g = breakAt(second.dir, "setup", (staging) => mkdirSync(join(staging, "failed", "taken"), { recursive: true }), { fail: "setup" });
+	const said = [];
+	assert.equal(await update({ dir: second.dir, root: second.root, exec: g.exec, alive, log: () => {}, err: (l) => said.push(l) }), 1);
+	const kept = join(g.staging(), "old");
+	assert.equal(readFileSync(join(kept, SCRIPT), "utf8"), "old");
+	assert.ok(said.join("\n").includes(kept), said.join("\n"));
+	assert.doesNotMatch(said.join("\n"), /still in place/);
+	assert.equal(readUpdateJson(second.dir).lastResult, "failed");
+	assert.equal(existsSync(join(second.dir, "lock")), false);
 });
 
 test("the-check-run-never-deletes-and-never-waits-for-its-own-lock", async () => {

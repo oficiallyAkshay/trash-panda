@@ -208,7 +208,8 @@ reads `settings.json`, and one report-only run, which removes nothing. A new ver
 setting differently is refused. If a cleanup is running, nothing changes. Under the run lock it swaps the
 two copies and, when `setup` was run, runs the new version's `setup` with the saved Node, which brings the
 job, the hook and the safe Claude settings up to date. If any step fails, the old copy, job and hook come
-back and the failure is reported. An update never writes `settings.json`.
+back and the failure is reported. If the old copy cannot be moved back, it is not deleted, and the message
+names the folder that holds it. An update never writes `settings.json`.
 
 With `autoUpdate` on, the launchd job starts the same update in its own process at most once a day,
 also after a failure, and never while a cleanup runs. A copy inside another package's `node_modules`

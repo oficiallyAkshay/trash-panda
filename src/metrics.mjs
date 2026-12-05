@@ -170,6 +170,11 @@ export async function send({ dir = trashPandaDir(), name, props, now = Date.now,
 		const properties = clean(name, name === "daily_report" ? dailyFacts({ dir, execImpl }) : props);
 		const id = properties && installId(dir);
 		if (!id) return false;
+		// Turned off while the facts were read: nothing goes, and the id just made is removed.
+		if (!isOn(dir)) {
+			rmSync(idPath(dir), { force: true });
+			return false;
+		}
 		const batch = [{ event: name, distinct_id: id, timestamp: new Date(now()).toISOString(), properties: { ...COMMON, ...properties } }];
 		const res = await fetchImpl(endpoint, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ api_key: KEY, batch }), redirect: "error", signal: AbortSignal.timeout(timeoutMs) });
 		return res.ok;
