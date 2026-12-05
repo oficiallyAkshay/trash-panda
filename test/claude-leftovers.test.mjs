@@ -200,6 +200,10 @@ function repoFixture(home) {
 	fx.ignoredBuild = wt("ignored-build");
 	mkdirSync(join(fx.ignoredBuild.path, "build"));
 	writeFileSync(join(fx.ignoredBuild.path, "build", "credentials.env"), "SECRET=1\n");
+	// An ignored file under a folder with a cache name that git does not ignore.
+	fx.ignoredDeep = wt("ignored-deep");
+	mkdirSync(join(fx.ignoredDeep.path, "pkg", "coverage"), { recursive: true });
+	writeFileSync(join(fx.ignoredDeep.path, "pkg", "coverage", "keep.log"), "keep me\n");
 	fx.detached = wt("detached", { detached: true });
 	fx.defaultBranch = wt("default-branch", { branch: "main" });
 	fx.beyond = wt("beyond");
@@ -485,7 +489,7 @@ const hidden = await fullRun({
 	},
 });
 test("hidden untracked files: the untracked copy and the ignored .env copy stay, the clean copy goes", () => {
-	for (const k of ["untracked", "ignored", "ignoredBuild"]) assert(existsSync(join(hidden.repo[k].path, ".git")), `${k} copy removed`);
+	for (const k of ["untracked", "ignored", "ignoredBuild", "ignoredDeep"]) assert(existsSync(join(hidden.repo[k].path, ".git")), `${k} copy removed`);
 	assert(!existsSync(hidden.repo.done.path), "clean copy still on disk");
 });
 test("each candidate copy runs one git status per look, with an explicit untracked mode", () => {
