@@ -1,0 +1,73 @@
+/* The family blocks: top bar, "Works well with", Footfall footer. The same on every product site.
+   The page sets its own look through these variables (defaults follow the text colour):
+   --k-ink, --k-mute, --k-line, --k-panel, --k-font. Type: weights 400 and 500, sizes 11 to 14 px, sentence case. */
+.fam-bar, .fam-with, .ffb {
+  --k-ink: currentColor; --k-mute: color-mix(in srgb, currentColor 62%, transparent);
+  --k-line: color-mix(in srgb, currentColor 16%, transparent); --k-panel: transparent; --k-font: inherit;
+}
+.fam-bar, .fam-with, .ffb { color: var(--k-ink); font: 400 13px/1.45 var(--k-font); -webkit-font-smoothing: antialiased; }
+.fam-bar *, .fam-with *, .ffb * { box-sizing: border-box; }
+.fam-bar a, .fam-with a, .ffb a { color: inherit; text-decoration: none; }
+.fam-bar[hidden] { display: none; }
+.k-mark { display: block; flex: none; object-fit: contain; border-radius: 22%; box-shadow: 0 0 0 1px var(--k-line); }
+.fam-with .k-n, .ffb .k-n { font-weight: 500; color: var(--k-ink); }
+.fam-with .k-l, .ffb .k-l { color: var(--k-mute); }
+.k-arr { width: 12px; height: 12px; flex: none; color: var(--k-mute); transition: transform .2s, color .2s; }
+a:hover .k-arr { transform: translateX(2px); color: var(--k-ink); }
+.fam-bar a:focus-visible, .fam-with a:focus-visible, .ffb a:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; border-radius: 4px; }
+@media (prefers-reduced-motion: reduce) { .k-arr { transition: none; } }
+
+/* Top bar */
+.fam-bar { background: var(--k-panel); border-bottom: 1px solid var(--k-line); text-align: center; }
+.fam-bar a { display: inline-flex; align-items: center; gap: 8px; padding: 8px 12px; max-width: 100%; }
+.fam-bar .k-bar-name { font-weight: 500; white-space: nowrap; }
+.fam-bar .k-bar-line { color: var(--k-mute); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fam-bar .k-go { display: inline-flex; align-items: center; gap: 4px; margin-left: 4px; font-weight: 500; white-space: nowrap; }
+.fam-bar .k-go .k-arr { color: inherit; }
+
+/* Works well with: a strip (default) or a card */
+.fam-with .k-label { margin: 0 0 10px; font-size: 12px; color: var(--k-mute); }
+.fam-with ul { list-style: none; margin: 0; padding: 0; }
+.fam-with:not([data-shape="card"]) { border-top: 1px solid var(--k-line); padding-top: 16px; }
+.fam-with:not([data-shape="card"]) ul { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 24px; }
+.fam-with:not([data-shape="card"]) a { display: grid; grid-template-columns: auto 1fr auto; column-gap: 10px; align-items: center; }
+.fam-with:not([data-shape="card"]) .k-mark { grid-row: 1 / 3; align-self: start; margin-top: 1px; }
+.fam-with:not([data-shape="card"]) .k-n { grid-column: 2; grid-row: 1; }
+.fam-with:not([data-shape="card"]) .k-arr { grid-column: 3; grid-row: 1; }
+.fam-with:not([data-shape="card"]) .k-l { grid-column: 2 / 4; grid-row: 2; font-size: 12px; }
+.fam-with[data-shape="card"] { max-width: 380px; border: 1px solid var(--k-line); border-radius: 10px; background: var(--k-panel); padding: 14px 16px 6px; }
+.fam-with[data-shape="card"] li + li { border-top: 1px solid var(--k-line); }
+.fam-with[data-shape="card"] a { display: grid; grid-template-columns: auto 1fr auto; column-gap: 12px; align-items: center; padding: 10px 0; }
+.fam-with[data-shape="card"] .k-mark { grid-row: 1 / 3; }
+.fam-with[data-shape="card"] .k-n, .fam-with[data-shape="card"] .k-l { grid-column: 2; }
+.fam-with[data-shape="card"] .k-l { font-size: 12px; }
+.fam-with[data-shape="card"] .k-arr { grid-column: 3; grid-row: 1 / 3; }
+
+/* Footfall footer: name left, three numbers each over its word, the star and a small credit at the right */
+.ffb { display: flex; align-items: center; gap: 40px; padding: 18px 0; }
+.ffb svg { width: 14px; height: 14px; flex: none; }
+.ffb .k-who { display: flex; flex-direction: column; gap: 2px; min-width: 150px; }
+.ffb .k-who .k-n { font-size: 14px; }
+.ffb .k-who .k-l { font-size: 12px; }
+.ffb .k-nums { display: flex; gap: 32px; margin: 0; flex: 1; }
+.ffb .k-nums div { display: flex; flex-direction: column-reverse; }
+.ffb .k-nums dt { font-size: 12px; color: var(--k-mute); }
+.ffb .k-nums dd { margin: 0; font-size: 14px; font-weight: 500; font-variant-numeric: tabular-nums; }
+.ffb .k-end { display: flex; flex-direction: column; align-items: flex-end; gap: 8px; }
+.ffb .k-star { display: inline-flex; align-items: stretch; height: 32px; border: 1px solid var(--k-line); border-radius: 8px; background: var(--k-panel); font-size: 13px; font-weight: 500; overflow: hidden; white-space: nowrap; }
+.ffb .k-star > svg { align-self: center; margin-left: 11px; }
+.ffb .k-star span { display: flex; align-items: center; padding: 0 10px 0 7px; }
+.ffb .k-star em { display: flex; align-items: center; gap: 4px; padding: 0 10px; border-left: 1px solid var(--k-line); font-style: normal; font-weight: 400; color: var(--k-mute); font-variant-numeric: tabular-nums; }
+.ffb .k-star em svg { width: 11px; height: 11px; }
+.k-pow { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; color: var(--k-mute) !important; opacity: .75; transition: opacity .2s; white-space: nowrap; }
+.k-pow:hover { opacity: 1; }
+.ffb .k-pow svg.k-wm { width: auto; height: 8px; }
+
+/* Phone */
+@media (max-width: 760px) {
+  .fam-bar .k-bar-line { display: none; }
+  .fam-with:not([data-shape="card"]) ul { grid-template-columns: 1fr; gap: 14px; }
+  .ffb { flex-direction: column; align-items: flex-start; gap: 16px; }
+  .ffb .k-nums { gap: 28px; }
+  .ffb .k-end { align-items: flex-start; }
+}

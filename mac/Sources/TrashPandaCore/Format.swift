@@ -1,0 +1,38 @@
+import Foundation
+
+/// Size and time text. Sizes are decimal (1 GB = 1,000,000,000 bytes), as the disk's own total is.
+public enum Format {
+    /// "28.3 GB" with one decimal; "0 GB" for nothing.
+    public static func gb(_ bytes: Int64) -> String {
+        if bytes <= 0 { return "0 GB" }
+        return String(format: "%.1f GB", Double(bytes) / 1e9)
+    }
+
+    /// "494 GB": a disk's total, no decimal.
+    public static func totalGB(_ bytes: Int64) -> String {
+        return String(format: "%.0f GB", Double(bytes) / 1e9)
+    }
+
+    /// "+0.6 GB"
+    public static func gained(_ bytes: Int64) -> String {
+        return "+" + gb(bytes)
+    }
+
+    /// "3:42 PM" in the given zone, always English digits.
+    public static func clock(_ date: Date, _ zone: TimeZone) -> String {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.timeZone = zone
+        f.dateFormat = "h:mm a"
+        return f.string(from: date)
+    }
+
+    /// "3 PM": an hour on the graph's time axis.
+    public static func hour(_ date: Date, _ zone: TimeZone) -> String {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.timeZone = zone
+        f.dateFormat = "h a"
+        return f.string(from: date)
+    }
+}

@@ -1,0 +1,119 @@
+# trash-panda
+
+A coding agent leaves things behind: repo copies it finished with, scratch folders, dependency
+folders, test folders and browser copies. They fill the disk until a long session has to stop.
+trash-panda keeps clearing them up in the background, so you can keep working longer. Claude
+should do this by default; until it does, this tool does.
+
+It removes something only when it can prove it is finished. It starts in preview, so it reports
+first and deletes nothing until you tell it to.
+
+## What it clears
+
+- **Finished worktrees.** Claude's repo copies under a repository's `.claude/worktrees/`, once
+  their work is safe elsewhere, and git's records of worktrees whose folder is already gone.
+- **Rebuildable folders.** `node_modules` and Swift `.build` inside a linked worktree, when git
+  ignores them and the package file and lockfile are committed and unchanged.
+- **Ended sessions' scratch.** A session's scratch folder once its repo copy is gone and nothing
+  uses it, and only after its session is archived or its history is gone.
+- **Test folders and package caches**, only inside the folders you list (`testDirs` and
+  `moduleCacheDirs`). Nothing is listed by default.
+- **Chrome's temporary copies**, which Chrome leaves in the macOS temporary folder.
+- **Unused `uv` downloads**, with `uv cache prune`, never forced.
+- **Old Playwright browser builds** that no installed Playwright needs.
+- **Old entries of the macOS user temp folder**, only those whose names start with a prefix you list
+  (`tempPrefixes`), a small batch at a time with a pause between. Nothing is listed by default.
+
+## How it stays safe
+
+- **Proof, not age.** No rule waits for something to get old. An item goes only when a check
+  proves it is finished, and something made a minute ago can go once it is proven. The one
+  exception is the temp entries you list: there, age (7 days by default) is one more guard, because
+  a name cannot prove that an entry is finished.
+- **When in doubt, it keeps.** It keeps anything in use, unfinished, locked or unclear: a folder a
+  process works in or has a file open in, uncommitted or unpushed work, an open pull request, a
+  locked worktree. A check that fails, or a record it cannot read, keeps every item it could name.
+- **It checks again just before each delete**, GitHub included. Any change keeps the item.
+- **What it never deletes:** a branch, a main checkout, Docker data, a backup, a live browser
+  profile, a model, an archive, app data or session history. A worktree goes only by
+  `git worktree remove`: never forced, never unlocked, and its branch stays.
+
+## Preview first
+
+A new setup is in preview: every start, automatic or by hand, only reports what it would remove.
+Nothing is deleted until you set `"preview": false` in `~/.trash-panda/settings.json`. trash-panda
+never turns preview off itself, and a settings file it cannot read, or a bad value in it, turns
+preview back on and is named in the summary.
+
+## How it runs
+
+- **Three triggers**, each with its own switch: low disk, a schedule (once an hour by default) and
+  the start of a Claude session. With one off, the others still work. Only one cleanup runs at a
+  time.
+- **Two marks.** Free space under the low mark (20% by default) starts a cleanup. Under the
+  critical mark (10% by default) after a cleanup, the summary says so, and an optional critical
+  script of yours runs once for each fall, with a time limit.
+- **Safe Claude settings.** Setup lets new Claude worktrees share a repository's `node_modules`,
+  only where every safety check passes, and never changes a value you set.
+- **A screen.** `trash-panda watch` shows free space against both marks, the cleanup in progress,
+  the space freed, the next run, each trigger's switch and the history. It only reads.
+- **Records.** `trash-panda stats` says how often space fell under each mark and what each run
+  recovered; `trash-panda diagnose` names what went wrong. The records stay on your machine.
+- **Updates.** A notice names a newer version; `trash-panda update` installs it and puts the old
+  one back if any step fails. Automatic updates are off until you turn them on.
+- **Anonymous metrics, off by default.** `trash-panda config metrics on` shares run sizes and free
+  space, never a path or a name. [docs/telemetry.md](docs/telemetry.md) lists every field.
+- **A Mac menu bar app, optional.** It shows free space, each run with the space it got back, and every
+  setting; it changes them only through `trash-panda config`. Quit it or run `trash-panda app off` and the
+  engine keeps running. [mac/README.md](mac/README.md) says how to build it.
+- **Another tool in charge.** A tool can write `~/.trash-panda/in-charge.json`; while it is fresh,
+  the automatic triggers wait and that tool starts cleanups itself.
+
+Each mark, the schedule, every switch and the critical script can be changed in
+`~/.trash-panda/settings.json`, and each mark, the schedule and every switch with
+`trash-panda config <key> <value>`. [docs/reference.md](docs/reference.md) lists every setting, file,
+command and exit code.
+
+## Install
+
+Needs macOS and Node 22 or later. Install it with npm, then run its setup, which adds one launchd
+job and one session-start hook and starts in preview:
+
+```sh
+npm install --global trash-panda
+trash-panda setup
+```
+
+## Example
+
+See what a cleanup would remove. This deletes nothing, whatever the settings say:
+
+```sh
+trash-panda
+```
+
+When the report looks right, set `"preview": false` in `~/.trash-panda/settings.json`. The
+triggers then clean on their own, and `trash-panda run` starts a cleanup by hand. The full command
+list is in [docs/reference.md](docs/reference.md).
+
+## Claude Code's own cleanup, and what this adds
+
+Claude Code cleans up some of its own files. Once they are older than its `cleanupPeriodDays`
+setting, it deletes transcripts, tool results, plans, shell snapshots and similar files under
+`~/.claude/`, and the worktrees it made for subagents and background sessions when they hold no
+work. When a `--worktree` session ends with nothing in its worktree, it removes the worktree or
+asks first.
+
+Its sweep leaves a worktree that holds commits, even after a merged pull request carries them,
+and it does not clear the `node_modules` and `.build` inside a kept worktree, git's records of
+deleted worktrees, test folders, package caches, Chrome's copies, `uv` downloads or old
+Playwright builds. trash-panda clears those, by proof, on low disk, a schedule and session start.
+In my view, an agent that makes these files should clear them by default.
+
+## Limits
+
+macOS only: it uses launchd, the macOS temporary folder and the Claude desktop app's records.
+
+## License
+
+MIT

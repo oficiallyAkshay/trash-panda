@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="242" viewBox="0 0 720 242" role="img" aria-label="The trash-panda update notice after a failed update">
+  <rect width="720" height="242" rx="10" fill="#1e1e1e"/>
+  <g font-family="Menlo, Monaco, 'Courier New', monospace" font-size="14" fill="#d4d4d4">
+    <text x="24" y="34"><tspan fill="#6a9955">$</tspan> trash-panda run</text>
+  </g>
+  <rect x="34" y="64" width="652" height="142" rx="12" fill="none" stroke="#e5c07b" stroke-width="2"/>
+  <g font-family="Menlo, Monaco, 'Courier New', monospace" font-size="14" fill="#d4d4d4" text-anchor="middle">
+    <text x="360" y="118">A new trash-panda is out: 1.0.0 → 1.1.0</text>
+    <text x="360" y="140">Run trash-panda update to install it.</text>
+    <text x="360" y="162">The last update to 1.1.0 failed: install: no space left on device</text>
+  </g>
+</svg>

@@ -1,0 +1,40 @@
+{
+  "name": "trash-panda",
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Keeps cleaning up after your coding agent so you can go longer, removing only what it can prove is safe; a new setup starts in preview and only reports.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/oficiallyAkshay/trash-panda.git"
+  },
+  "bugs": {
+    "url": "https://github.com/oficiallyAkshay/trash-panda/issues"
+  },
+  "homepage": "https://github.com/oficiallyAkshay/trash-panda#readme",
+  "bin": {
+    "trash-panda": "scripts/claude-leftovers-cleanup.mjs"
+  },
+  "files": [
+    "scripts",
+    "src",
+    "docs/reference.md",
+    "examples",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "test": "node --test"
+  },
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  },
+  "dependencies": {
+    "ink": "8.0.0",
+    "react": "19.3.1",
+    "update-notifier": "7.3.1"
+  }
+}

@@ -1,0 +1,12 @@
+{
+  "preview": false,
+  "lowMarkPct": 20,
+  "criticalMarkPct": 10,
+  "triggers": {
+    "lowDisk": { "on": true },
+    "schedule": { "on": true, "everySec": 3600 },
+    "sessionStart": { "on": true }
+  },
+  "autoUpdate": true,
+  "metrics": false
+}

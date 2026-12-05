@@ -1,0 +1,7 @@
+{
+  "format": 1,
+  "tool": "example-tool",
+  "pid": 4242,
+  "at": "2026-12-01T09:00:00.000Z",
+  "ttlSec": 300
+}
