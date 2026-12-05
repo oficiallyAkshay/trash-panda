@@ -84,6 +84,19 @@ test("metrics-off-sends-nothing", async () => {
 	assert.deepEqual(await deliver(dir, spawned), []);
 });
 
+test("metrics-turned-off-while-a-send-is-under-way-sends-nothing", async () => {
+	const dir = newDir({ metrics: true });
+	let posts = 0;
+	// The person turns metrics off while the sender reads the macOS version.
+	const execImpl = () => {
+		M.setMetrics(dir, false);
+		return "26.4.1\n";
+	};
+	assert.equal(await M.send({ dir, name: "daily_report", execImpl, fetchImpl: async () => ((posts += 1), { ok: true }) }), false);
+	assert.equal(posts, 0);
+	assert.deepEqual(readdirSync(dir).filter((f) => f.startsWith("metrics")), []);
+});
+
 test("metrics-on-sends-only-the-listed-fields", async () => {
 	const dir = newDir({ metrics: true, preview: false });
 	const spawned = await run(dir, { by: "secret-repo" });

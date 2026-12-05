@@ -322,6 +322,34 @@ test("one-lock-one-cleanup", async () => {
 	assert.deepEqual([reports, ran], [["busy"], 0]);
 });
 
+test("two-takers-of-a-dead-lock-never-both-win", async () => {
+	const { acquireRunLock, lockHolder } = await T();
+	const dir = newDir();
+	const alive = (pid) => pid !== 11 && pid !== 12;
+	assert.equal(acquireRunLock(dir, { pid: 11, alive: () => true }), true);
+	// The second taker reads the dead owner, and the first one takes the lock before it acts.
+	let first = null;
+	const slow = (pid) => {
+		if (pid === 11 && first === null) first = acquireRunLock(dir, { pid: 21, alive });
+		return alive(pid);
+	};
+	assert.equal(acquireRunLock(dir, { pid: 20, alive: slow }), false);
+	assert.equal(first, true);
+	assert.equal(lockHolder(dir, { alive }).pid, 21);
+	assert.deepEqual(readdirSync(dir), ["lock"]);
+	assert.deepEqual(readdirSync(join(dir, "lock")), ["owner.json"]);
+
+	// A taker that is removing a dead lock holds the others back; one that died doing so is cleared for the next try.
+	writeJson(join(dir, "lock"), "owner.json", JSON.stringify({ pid: 11 }));
+	writeJson(join(dir, "lock"), "reclaim", JSON.stringify({ pid: 21 }));
+	assert.equal(acquireRunLock(dir, { pid: 22, alive }), false);
+	assert.equal(acquireRunLock(dir, { pid: 22, alive }), false);
+	writeJson(join(dir, "lock"), "reclaim", JSON.stringify({ pid: 12 }));
+	assert.equal(acquireRunLock(dir, { pid: 22, alive }), false);
+	assert.equal(acquireRunLock(dir, { pid: 22, alive }), true);
+	assert.equal(lockHolder(dir, { alive }).pid, 22);
+});
+
 test("eperm-process-is-alive-for-the-lock", async () => {
 	const { acquireRunLock, lockHolder, releaseRunLock } = await T();
 	const dir = newDir();
