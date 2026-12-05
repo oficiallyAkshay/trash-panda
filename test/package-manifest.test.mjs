@@ -1,12 +1,24 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 
 test("package.json files list holds src and does not hold shared", () => {
   const manifest = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
   assert.ok(Array.isArray(manifest.files), "files is a list");
   assert.ok(manifest.files.includes("src"), "files holds src");
   assert.ok(!manifest.files.includes("shared"), "files does not hold shared");
+});
+
+test("the npm name is scoped, the command stays trash-panda, and the README names the package to install", () => {
+  const manifest = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
+  assert.equal(manifest.name, "@oficiallyakshay/trash-panda");
+  assert.deepEqual(Object.keys(manifest.bin), ["trash-panda"]);
+  const lock = JSON.parse(readFileSync(new URL("../package-lock.json", import.meta.url), "utf8"));
+  assert.deepEqual([lock.name, lock.packages[""].name], [manifest.name, manifest.name]);
+  assert.ok(readFileSync(new URL("../README.md", import.meta.url), "utf8").includes(manifest.name), "README names the package");
+  const notes = new URL("../.changeset/", import.meta.url);
+  const other = readdirSync(notes).filter((f) => f.endsWith(".md") && !readFileSync(new URL(f, notes), "utf8").includes(`\npackage: ${manifest.name}\n`) && readFileSync(new URL(f, notes), "utf8").includes("\npackage: "));
+  assert.deepEqual(other, [], "every change note names this package");
 });
 
 test("description-names-preview-not-dry-run", () => {

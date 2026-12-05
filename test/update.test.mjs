@@ -19,20 +19,20 @@ import { DAY_MS, execRun, installKind, isNewer, loadNotifier, maybeAutoUpdate, n
 const SCRIPT = "scripts/claude-leftovers-cleanup.mjs";
 const alive = (pid) => pid === 424242 || pid === process.pid;
 
-/** A copy installed by npm at `<tmp>/node_modules/trash-panda`; `inPackage` puts a package.json beside its node_modules. */
-function install({ version = "1.0.0", inPackage = false, npm = true } = {}) {
+/** A copy installed by npm at `<tmp>/node_modules/<name>`; `inPackage` puts a package.json beside its node_modules. */
+function install({ version = "1.0.0", inPackage = false, npm = true, name = "trash-panda" } = {}) {
 	const top = mkdtempSync(join(tmpdir(), "tp-update-"));
 	if (inPackage) writeFileSync(join(top, "package.json"), "{}");
-	const root = npm ? join(top, "node_modules", "trash-panda") : join(top, "trash-panda");
-	writePackage(root, version, "old");
+	const root = npm ? join(top, "node_modules", name) : join(top, "trash-panda");
+	writePackage(root, version, "old", name);
 	const dir = join(top, "home", ".trash-panda");
 	mkdirSync(dir, { recursive: true });
 	return { top, root, dir };
 }
 
-function writePackage(root, version, mark) {
+function writePackage(root, version, mark, name = "trash-panda") {
 	mkdirSync(join(root, "scripts"), { recursive: true });
-	writeFileSync(join(root, "package.json"), JSON.stringify({ name: "trash-panda", version, bin: { "trash-panda": SCRIPT } }));
+	writeFileSync(join(root, "package.json"), JSON.stringify({ name, version, bin: { "trash-panda": SCRIPT } }));
 	writeFileSync(join(root, SCRIPT), mark);
 }
 
@@ -41,7 +41,7 @@ function writePackage(root, version, mark) {
  * registry says; `fail` names the step that fails; `check` replaces the new
  * version's `_check` answer. Each call is recorded with the lock state then.
  */
-function fakeExec({ dir, latest = "1.1.0", fail = null, check = null } = {}) {
+function fakeExec({ dir, latest = "1.1.0", fail = null, check = null, name = "trash-panda" } = {}) {
 	const calls = [];
 	const exec = async (cmd, given) => {
 		// npm may come as `node <npm-cli.js> ...`: record its own arguments.
@@ -51,7 +51,7 @@ function fakeExec({ dir, latest = "1.1.0", fail = null, check = null } = {}) {
 		if (args[0] === "view") return fail === "view" ? { code: 1, stdout: "", stderr: "offline" } : { code: 0, stdout: `${latest}\n`, stderr: "" };
 		if (args[0] === "install") {
 			if (fail === "install") return { code: 1, stdout: "", stderr: "no space" };
-			writePackage(join(args[args.indexOf("--prefix") + 1], "lib", "node_modules", "trash-panda"), latest, "new");
+			writePackage(join(args[args.indexOf("--prefix") + 1], "lib", "node_modules", name), latest, "new", name);
 			return { code: 0, stdout: "", stderr: "" };
 		}
 		call.mark = readFileSync(args[0], "utf8");
@@ -315,6 +315,22 @@ test("a-copy-in-another-package-never-checks-or-updates", async () => {
 	assert.match(lines.join("\n"), /npm install --global trash-panda@latest/);
 	assert.equal(f.calls.length, 0);
 	assert.equal(installKind(install().root), "global");
+});
+
+test("a-scoped-npm-install-is-global-and-updates-itself", async () => {
+	const name = "@oficiallyakshay/trash-panda";
+	const { root, dir } = install({ name });
+	assert.equal(installKind(root), "global");
+	assert.equal(installKind(install({ name, inPackage: true }).root), "nested");
+	const f = fakeExec({ dir, name });
+	assert.equal(await update({ dir, root, exec: f.exec, alive, ...quiet }), 0);
+	assert.deepEqual(f.calls[0].args, ["view", `${name}@latest`, "version"]);
+	assert.equal(readPackage(root).version, "1.1.0");
+
+	const manual = install({ name, npm: false });
+	const lines = [];
+	assert.equal(await update({ dir: manual.dir, root: manual.root, exec: f.exec, alive, log: () => {}, err: (l) => lines.push(l) }), 1);
+	assert.ok(lines.join("\n").includes(`npm install --global ${name}@latest`), lines.join("\n"));
 });
 
 test("update-json-holds-every-key", async () => {
