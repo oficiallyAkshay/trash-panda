@@ -3,8 +3,8 @@
  * a small batch at a time.
  *
  * An entry is a candidate only when its name starts with a prefix the person
- * lists (`tempPrefixes`, empty by default) and its birth and its last change
- * are both older than `tempMinAgeDays`. A name cannot prove who made an entry,
+ * lists (`tempPrefixes`, empty by default) and the birth and last change of it
+ * and of everything inside it are older than `tempMinAgeDays`. A name cannot prove who made an entry,
  * so age is one more guard here, on a list the person writes. An entry stays
  * while a process has a file open in it or it holds a `<pid>-*` child of a
  * running process.
@@ -46,10 +46,15 @@ export async function fseventsdMb({ execImpl = execFileP } = {}) {
 	}
 }
 
-/** True when the entry's birth and last change are both before `cutoff`. */
+/**
+ * True when the birth and last change of the entry, and of everything inside it,
+ * are all before `cutoff`: a write deep in a folder does not touch the folder's
+ * own times. No link is followed; a folder that cannot be read throws.
+ */
 function isOld(path, cutoff) {
 	const st = lstatSync(path);
-	return Math.max(st.birthtimeMs, st.ctimeMs, st.mtimeMs) < cutoff;
+	if (Math.max(st.birthtimeMs, st.ctimeMs, st.mtimeMs) >= cutoff) return false;
+	return !st.isDirectory() || readdirSync(path).every((n) => isOld(join(path, n), cutoff));
 }
 
 /** True when a folder holds a `<pid>-*` child of a running process. */

@@ -41,6 +41,9 @@ when the bin is not on `PATH`.
 | `playwright` | Playwright browser builds that no installed Playwright needs |
 | `temp` | Old entries of the macOS user temp folder whose names start with one of `tempPrefixes` |
 
+A scratch folder stays when a git copy inside it has a local change, an ignored file outside the
+caches, or a commit on any ref (stash included) that no remote outside the scratch folders holds.
+
 A run with `--only` never moves the schedule.
 
 ### `--by`
@@ -76,7 +79,7 @@ and preview turns on. Nothing is deleted because of a bad file.
 
 | Key | Default | Meaning |
 |---|---|---|
-| `preview` | `true` | Every start only reports. Only the person sets it to `false`. |
+| `preview` | `true` | Every start only reports. trash-panda never sets it to `false` by itself. It cannot tell you from another program that runs as you, such as a Claude session, which can set it with `config` or by writing the file. |
 | `lowMarkPct` | `20` | Free space below this percent is low. |
 | `criticalMarkPct` | `10` | Free space below this percent is critical. Always under `lowMarkPct`. |
 | `triggers.lowDisk.on` | `true` | Start when free space is below the low mark. |
@@ -90,7 +93,7 @@ and preview turns on. Nothing is deleted because of a bad file.
 | `testDirs` | `[]` | Folders whose `<pid>-*` children are test folders. |
 | `moduleCacheDirs` | `[]` | Folders whose hash-named children are shared package caches. |
 | `tempPrefixes` | `[]` | Starts of the names in the macOS user temp folder that may go when old. Never empty, never with a slash. |
-| `tempMinAgeDays` | `7` | An entry goes only when its birth and its last change are both older (1 to 3650). |
+| `tempMinAgeDays` | `7` | An entry goes only when the birth and last change of it, and of everything inside it, are older (1 to 3650). |
 | `tempBatchSize` | `2000` | Entries in one batch (1 to 100000). |
 | `tempBatchPauseSec` | `30` | Seconds between two batches (1 to 3600). |
 | `tempMaxBatches` | `20` | Batches in one run; the next run goes on (1 to 1000). |

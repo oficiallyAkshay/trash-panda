@@ -97,6 +97,15 @@ test("an entry that becomes young during the pause stays", async () => {
 	assert.equal(readdirSync(root).length, 1);
 });
 
+test("an entry with a recent write deep inside stays", async () => {
+	const { root, at } = scene(["job-a", "job-b"]);
+	mkdirSync(join(at("job-a"), "sub"));
+	writeFileSync(join(at("job-a"), "sub", "run.log"), "x");
+	utimesSync(join(at("job-a"), "sub", "run.log"), new Date(LATER - DAY), new Date(LATER - DAY));
+	await sweep(root);
+	assert.deepEqual(readdirSync(root), ["job-a"], "the old twin goes");
+});
+
 test("an unlisted prefix stays", async () => {
 	const { root, at } = scene(["job-a", "other-job-a", "JOB-a2", "com.apple.x", "TemporaryItems"]);
 	const { out } = await sweep(root);
