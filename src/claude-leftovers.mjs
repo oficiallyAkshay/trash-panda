@@ -187,15 +187,23 @@ export function freePct(volume = DATA_VOLUME, { statfsImpl = statfsSync } = {}) 
 	}
 }
 
+/** True when `dir` or a folder inside it is on another device than `dev`. No link is followed. */
+function holdsOtherVolume(dir, dev, lstat) {
+	if (lstat(dir).dev !== dev) return true;
+	return readdirSync(dir, { withFileTypes: true }).some((e) => e.isDirectory() && holdsOtherVolume(join(dir, e.name), dev, lstat));
+}
+
 /**
  * Delete one directory: refuses a symlink or non-directory, and re-checks that
  * its resolved path is still directly inside `realRoot` right before the rm.
+ * A folder with a volume mounted in it stays: the rm would empty that volume.
  */
-export async function removeDirectChild(path, realRoot) {
+export async function removeDirectChild(path, realRoot, { lstat = lstatSync } = {}) {
 	const st = lstatSync(path);
 	if (st.isSymbolicLink() || !st.isDirectory()) throw new Error("not a plain directory");
 	const real = realpathSync(path);
 	if (dirname(real) !== realRoot) throw new Error("escapes its root");
+	if (holdsOtherVolume(real, lstat(realRoot).dev, lstat)) throw new Error("holds another volume");
 	await rm(real, { recursive: true, force: false });
 }
 

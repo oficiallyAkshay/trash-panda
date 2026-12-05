@@ -28,12 +28,22 @@ export const LSOF_ARGS = ["-n", "-P", "-w", "-d", "cwd", "-F", "pn"];
 export const LSOF_BIN = "/usr/sbin/lsof";
 const LSOF_OPTS = { maxBuffer: 64 * 1024 * 1024, timeout: 30_000 };
 
-/** Pure: the cwd paths in lsof `-F pn` output. */
+// In the C locale of a scheduled job lsof writes a byte it cannot print as \xHH.
+const unescapeBytes = (path) => path.replace(/(?:\\x[0-9a-f]{2})+/gi, (run) => Buffer.from(run.replace(/\\x/gi, ""), "hex").toString("utf8"));
+
+/**
+ * Pure: the cwd paths in lsof `-F pn` output. An escaped path is listed both as
+ * printed and as read back, since a real name can hold the same characters.
+ */
 export function parseLsofCwds(stdout) {
 	return String(stdout ?? "")
 		.split("\n")
 		.filter((l) => l.startsWith("n") && l.length > 1)
-		.map((l) => l.slice(1));
+		.flatMap((l) => {
+			const printed = l.slice(1);
+			const read = unescapeBytes(printed);
+			return read === printed ? [printed] : [printed, read];
+		});
 }
 
 /** Every live process's cwd, or `null` when lsof could not be run cleanly. */
