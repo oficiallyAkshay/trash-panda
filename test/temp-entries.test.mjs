@@ -15,7 +15,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { runLeftoversCleanup, summaryLine, userTempDir } from "../src/claude-leftovers.mjs";
+import { removeDirectChild, runLeftoversCleanup, summaryLine, userTempDir } from "../src/claude-leftovers.mjs";
 import { DEFAULTS, readSettings } from "../src/settings.mjs";
 import { TEMP_ROOT_RE, TOP_BIN, fseventsdMb, sweepTempEntries } from "../src/temp-entries.mjs";
 import { reportOnly, runOnce } from "../src/triggers.mjs";
@@ -104,6 +104,24 @@ test("an entry with a recent write deep inside stays", async () => {
 	utimesSync(join(at("job-a"), "sub", "run.log"), new Date(LATER - DAY), new Date(LATER - DAY));
 	await sweep(root);
 	assert.deepEqual(readdirSync(root), ["job-a"], "the old twin goes");
+});
+
+test("a folder that holds another volume is not removed", async () => {
+	const { root, at } = scene(["job-a"]);
+	const mount = join(at("job-a"), "sub", "mnt");
+	mkdirSync(mount, { recursive: true });
+	writeFileSync(join(mount, "precious"), "keep");
+	// No test can mount a volume: the inside folder reports another device.
+	const lstat = (p) => {
+		const st = lstatSync(p);
+		if (p === mount) st.dev += 1;
+		return st;
+	};
+	await assert.rejects(removeDirectChild(at("job-a"), root, { lstat }), /another volume/);
+	assert.equal(readFileSync(join(mount, "precious"), "utf8"), "keep");
+	// Without the volume the same folder goes.
+	await removeDirectChild(at("job-a"), root);
+	assert.equal(existsSync(at("job-a")), false);
 });
 
 test("an unlisted prefix stays", async () => {
