@@ -1,0 +1,7 @@
+node_modules/
+*.tgz
+dist/
+coverage/
+lcov.info
+.DS_Store
+mac/.build/

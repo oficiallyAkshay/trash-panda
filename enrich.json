@@ -1,0 +1,82 @@
+[
+  { "id": "settings-file", "summary": "One settings file with a default for every key; bad values and unknown keys are refused by name and keep preview on.", "kind": "additive", "test": "test/settings.test.mjs", "changeset": ".changeset/settings-file.md" },
+  { "id": "triggers", "summary": "Low disk, a schedule and session start each start a cleanup, each with its own switch; tick checks low disk and the schedule.", "kind": "additive", "test": "test/triggers.test.mjs", "changeset": ".changeset/triggers.md" },
+  { "id": "run-command", "summary": "One start command, trash-panda run, that starts the cleanup in its own process session and returns at once with a fixed exit code.", "kind": "additive", "test": "test/triggers.test.mjs", "changeset": ".changeset/run-command.md" },
+  { "id": "one-lock", "summary": "One lock per cleanup, freed only by the end of its process; a start while it is held is refused.", "kind": "additive", "test": "test/triggers.test.mjs", "changeset": ".changeset/one-lock.md" },
+  { "id": "in-charge-signal", "summary": "Another tool can take charge with in-charge.json; the automatic triggers wait while it is fresh.", "kind": "additive", "test": "test/triggers.test.mjs", "changeset": ".changeset/in-charge-signal.md" },
+  { "id": "live-file", "summary": "live.json and history.jsonl describe the state, the last run and the saved command for other tools.", "kind": "additive", "test": "test/triggers.test.mjs", "changeset": ".changeset/live-file.md" },
+  { "id": "critical-script", "summary": "Critical space is said in plain words and an optional script runs once per fall, with a time limit.", "kind": "additive", "test": "test/triggers.test.mjs", "changeset": ".changeset/critical-script.md" },
+  { "id": "setup-command", "summary": "setup and remove add or take away one launchd job and one session-start hook and keep the person's settings.", "kind": "additive", "test": "test/setup.test.mjs", "changeset": ".changeset/setup-command.md" },
+  { "id": "update-command", "summary": "A notice names a newer version; trash-panda update installs it beside the old one and puts the old one back if any step fails; automatic updates are opt-in.", "kind": "additive", "test": "test/update.test.mjs", "changeset": ".changeset/update-command.md" },
+  { "id": "shared-packages", "summary": "Shared node_modules for new Claude worktrees only where every safety check passes.", "kind": "additive", "test": "test/setup.test.mjs", "changeset": ".changeset/shared-packages.md" },
+  {
+    "id": "rebuild-needs-committed-unchanged-lockfile",
+    "summary": "Removes node_modules and Swift .build from linked worktrees when git ignores them, the package file and lockfile are committed and unchanged, and nothing uses the worktree.",
+    "kind": "additive",
+    "test": "test/classes.test.mjs",
+    "changeset": ".changeset/clear-rebuildable-folders.md"
+  },
+  {
+    "id": "test-folder-kept-while-its-id-runs",
+    "summary": "Removes process-named test folders inside the folders listed in testDirs once no process has that id, with --limit to cap one run.",
+    "kind": "additive",
+    "test": "test/classes.test.mjs",
+    "changeset": ".changeset/clear-test-folders.md"
+  },
+  {
+    "id": "linked-or-used-cache-stays",
+    "summary": "Removes unused shared package caches inside the folders listed in moduleCacheDirs, renaming each aside first and putting it back if a check fails.",
+    "kind": "additive",
+    "test": "test/classes.test.mjs",
+    "changeset": ".changeset/clear-module-caches.md"
+  },
+  {
+    "id": "uv-prune-never-forced",
+    "summary": "Runs uv cache prune, never forced, with uv found by a full path.",
+    "kind": "additive",
+    "test": "test/classes.test.mjs",
+    "changeset": ".changeset/prune-uv-cache.md"
+  },
+  {
+    "id": "uv-lock-holders-reported",
+    "summary": "Names the processes that hold the uv cache lock instead of waiting on it.",
+    "kind": "additive",
+    "test": "test/classes.test.mjs",
+    "changeset": ".changeset/report-uv-lock-holders.md"
+  },
+  {
+    "id": "stale-worktree-records-pruned",
+    "summary": "Prunes git worktree records whose folder is already gone, in each repository a run visits.",
+    "kind": "additive",
+    "test": "test/classes.test.mjs",
+    "changeset": ".changeset/prune-stale-worktree-records.md"
+  },
+  {
+    "id": "playwright-keeps-needed-builds",
+    "summary": "Removes Playwright browser builds that no installed Playwright package needs.",
+    "kind": "additive",
+    "test": "test/classes.test.mjs",
+    "changeset": ".changeset/clear-old-playwright-builds.md"
+  },
+  {
+    "id": "preview-lists-every-kind-and-deletes-nothing",
+    "summary": "The summary and the preview list every kind with its count and listed size, and the measured free space gained.",
+    "kind": "additive",
+    "test": "test/classes.test.mjs",
+    "changeset": ".changeset/sizes-per-kind.md"
+  },
+  { "id": "no-age-limit-in-any-rule", "summary": "No cleanup rule waits on age: an item goes only when a check proves it is finished, and a failed or unclear probe keeps it.", "kind": "breaking", "test": "test/rules-proof.test.mjs", "changeset": ".changeset/no-age-limit-in-any-rule.md" },
+  { "id": "chrome-keep-reasons", "summary": "A Chrome copy stays while a process has a file open in it or a Chrome that started before it is still running.", "kind": "fix", "test": "test/rules-proof.test.mjs", "changeset": ".changeset/chrome-keep-reasons.md" },
+  { "id": "worktree-keep-reasons", "summary": "A worktree stays when the registry, a live process or an unarchived app session names it, when it is locked, in use, detached, on the default branch, dirty, holds a nested repository or a link out, or has an open pull request.", "kind": "fix", "test": "test/rules-proof.test.mjs", "changeset": ".changeset/worktree-keep-reasons.md" },
+  { "id": "worktree-low-space-only-without-merged-pr", "summary": "A clean worktree with no owner and no merged pull request, every commit on the live remote, goes only when free space is below lowMarkPct.", "kind": "additive", "test": "test/rules-proof.test.mjs", "changeset": ".changeset/worktree-low-space-only-without-merged-pr.md" },
+  { "id": "worktree-owner-archived-needs-live-remote", "summary": "A worktree whose app session is archived goes only when the live remote, asked directly, has every commit.", "kind": "additive", "test": "test/rules-proof.test.mjs", "changeset": ".changeset/worktree-owner-archived-needs-live-remote.md" },
+  { "id": "github-failure-keeps", "summary": "When gh cannot answer, or is not installed, the worktree stays.", "kind": "fix", "test": "test/rules-proof.test.mjs", "changeset": ".changeset/github-failure-keeps.md" },
+  { "id": "branch-and-lock-are-never-removed", "summary": "Removing a worktree never deletes its branch, never unlocks it and never forces.", "kind": "breaking", "test": "test/rules-proof.test.mjs", "changeset": ".changeset/branch-and-lock-are-never-removed.md" },
+  { "id": "delete-rechecked-before-remove", "summary": "Just before each delete every check for that item runs again, GitHub included; any change keeps the item.", "kind": "fix", "test": "test/rules-proof.test.mjs", "changeset": ".changeset/delete-rechecked-before-remove.md" },
+  { "id": "scratch-keep-reasons", "summary": "A session's scratch folder stays until its app session is archived or its Claude history is gone, and while anything uses it or a git copy inside has unsaved or unpushed work.", "kind": "fix", "test": "test/rules-proof.test.mjs", "changeset": ".changeset/scratch-keep-reasons.md" },
+  { "id": "preview-default-never-deletes", "summary": "Preview is on by default: every start, --apply included, only reports what it would remove until settings.json sets preview to false.", "kind": "breaking", "test": "test/rules-proof.test.mjs", "changeset": ".changeset/preview-default-never-deletes.md" },
+  { "id": "broken-settings-mean-preview", "summary": "A settings file that cannot be read, or a key with the wrong shape, turns preview on and is named in the summary.", "kind": "fix", "test": "test/rules-proof.test.mjs", "changeset": ".changeset/broken-settings-mean-preview.md" },
+  { "id": "watch-screen", "summary": "trash-panda watch shows free space with both marks, the cleanup in progress, space freed, the next run, who starts cleanups, each trigger's switch and a scrolling history; it only reads, and needs Node 22 or later.", "kind": "breaking", "test": "test/watch-format.test.mjs", "changeset": ".changeset/watch-screen.md" },
+  { "id": "report-shows-reason-and-size", "summary": "The printed report and the saved state give the reason and the size of each item that would go.", "kind": "additive", "test": "test/rules-proof.test.mjs", "changeset": ".changeset/report-shows-reason-and-size.md" },
+  { "id": "repo-roots-use-the-same-rules-and-default-to-none", "summary": "The repoRoots setting, empty by default, names folders whose repositories are swept by exactly the worktree rules; a missing folder or a link is refused by name.", "kind": "breaking", "test": "test/rules-proof.test.mjs", "changeset": ".changeset/repo-roots-use-the-same-rules-and-default-to-none.md" }
+]

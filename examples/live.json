@@ -1,0 +1,17 @@
+{
+  "format": 1,
+  "at": "2026-12-01T09:05:00.000Z",
+  "preview": true,
+  "state": "running",
+  "disk": { "freeBytes": 85899345920, "totalBytes": 494384795648, "freePct": 17.4 },
+  "marks": { "lowPct": 20, "criticalPct": 10 },
+  "triggers": { "lowDisk": true, "schedule": true, "sessionStart": true },
+  "everySec": 3600,
+  "run": { "by": "lowDisk", "only": null, "startedAt": "2026-12-01T09:04:58.000Z", "item": null, "freedBytes": 0 },
+  "last": { "by": "schedule", "only": null, "startedAt": "2026-12-01T08:00:01.000Z", "finishedAt": "2026-12-01T08:00:41.000Z", "preview": true, "removed": 3, "freedBytes": 0, "critical": false },
+  "lastFullStartAt": "2026-12-01T09:04:58.000Z",
+  "nextRunAt": "2026-12-01T10:04:58.000Z",
+  "lowDiskWaitPct": null,
+  "inCharge": null,
+  "command": ["/usr/local/bin/node", "/usr/local/lib/node_modules/trash-panda/scripts/claude-leftovers-cleanup.mjs"]
+}

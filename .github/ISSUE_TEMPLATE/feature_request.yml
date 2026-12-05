@@ -1,0 +1,17 @@
+name: Feature request
+description: A change that would make trash-panda more useful.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: The problem
+      description: What you cannot do today.
+    validations:
+      required: true
+  - type: textarea
+    id: change
+    attributes:
+      label: The change you suggest
+    validations:
+      required: true

@@ -1,0 +1,191 @@
+# CI template (installs with npm install because the lockfile arrives in a later pull request): lint, test, package, size, audit, and one aggregate job `ci` (the required status check). Read-only token, no secrets, no publish.
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+# A newer push cancels a pull request's older run; each push to main gets its own group, so a later merge
+# never cancels the run that proves an earlier one.
+concurrency:
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+      - run: npm install --ignore-scripts --no-audit
+      - run: npm run lint --if-present
+
+  # The Node versions to test, from engines.node in package.json (20 and 22 are the candidates; a range that
+  # needs Node 22 or later gets no Node 20 job; no engines field tests both).
+  node-matrix:
+    runs-on: ubuntu-latest
+    outputs:
+      versions: ${{ steps.pick.outputs.versions }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - id: pick
+        run: |
+          node - <<'EOF'
+          const fs = require("node:fs");
+          const range = ((JSON.parse(fs.readFileSync("package.json", "utf8")).engines || {}).node || "").trim();
+          // Each "||" alternative is an interval of major versions [lo, hi): >=N, >N, <N, <=N, =N, ^N, ~N, N, N.x, * and "A - B".
+          const alts = range.replace(/(\S+)\s+-\s+(\S+)/g, ">=$1 <=$2").replace(/(>=|<=|>|<|=|\^|~)\s+/g, "$1").split("||").map((alt) => {
+            let lo = 0;
+            let hi = Infinity;
+            for (const c of alt.trim().split(/\s+/)) {
+              const m = /^(>=|<=|>|<|=|\^|~)?v?(\d+)/.exec(c);
+              if (!m) continue;
+              const n = Number(m[2]);
+              if (m[1] === ">=" || m[1] === ">") lo = Math.max(lo, n);
+              else if (m[1] === "<") hi = Math.min(hi, n);
+              else if (m[1] === "<=") hi = Math.min(hi, n + 1);
+              else { lo = Math.max(lo, n); hi = Math.min(hi, n + 1); }
+            }
+            return [lo, hi];
+          });
+          let versions = [20, 22];
+          if (range) {
+            versions = versions.filter((v) => alts.some(([lo, hi]) => v >= lo && v < hi));
+            if (!versions.length) versions = [Math.max(20, ...alts.map(([lo]) => lo))];
+          }
+          fs.appendFileSync(process.env.GITHUB_OUTPUT, "versions=" + JSON.stringify(versions) + "\n");
+          EOF
+
+  test:
+    needs: node-matrix
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        node: ${{ fromJSON(needs.node-matrix.outputs.versions) }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: ${{ matrix.node }}
+      - run: npm install --ignore-scripts --no-audit
+      - run: npm test --if-present
+      - name: Coverage and the changed-line rule (a changed source line no test runs fails the pull request)
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          npm test --if-present -- --experimental-test-coverage --test-reporter=spec --test-reporter-destination=stdout --test-reporter=lcov --test-reporter-destination=lcov.info
+          node - <<'EOF'
+          const fs = require("node:fs");
+          const path = require("node:path");
+          const cp = require("node:child_process");
+          const diff = cp.execFileSync("git", ["diff", "-U0", "--diff-filter=AMR", "origin/" + process.env.BASE_REF + "...HEAD"], { encoding: "utf8", maxBuffer: 1 << 28 });
+          const changed = {};
+          let file = null;
+          for (const l of diff.split("\n")) {
+            if (l.startsWith("+++ ")) { file = l.startsWith("+++ b/") ? l.slice(6) : null; continue; }
+            const m = /^@@ -\S+ \+(\d+)(?:,(\d+))? @@/.exec(l);
+            if (!m || !file) continue;
+            const n = m[2] === undefined ? 1 : Number(m[2]);
+            for (let i = 0; i < n; i++) (changed[file] ||= new Set()).add(Number(m[1]) + i);
+          }
+          const cov = {};
+          let cur = null;
+          for (const l of fs.readFileSync("lcov.info", "utf8").split("\n")) {
+            if (l.startsWith("SF:")) { cur = path.relative(fs.realpathSync(process.cwd()), l.slice(3)); cov[cur] = {}; }
+            else if (l.startsWith("DA:") && cur) { const [n, h] = l.slice(3).split(","); cov[cur][n] = Number(h); }
+          }
+          // site/ is the landing page: browser scripts Pages serves, never shipped in the package and never run by Node.
+          const skip = (f) => !/\.[cm]?js$/.test(f) || /^site\//.test(f) || /(^|\/)(tests?|__tests__)\//.test(f) || /\.(test|spec|config)\.[cm]?js$/.test(f);
+          const bad = [];
+          for (const [f, lines] of Object.entries(changed)) {
+            if (skip(f)) continue;
+            if (!cov[f]) { bad.push(f + ": changed and never loaded by a test"); continue; }
+            const miss = [...lines].filter((n) => cov[f][n] === 0).sort((a, b) => a - b);
+            if (miss.length) bad.push(f + ": changed lines no test runs: " + miss.join(","));
+          }
+          if (bad.length) { console.error(bad.join("\n")); process.exit(1); }
+          console.log("every changed source line is run by a test");
+          EOF
+
+  # The whole suite on macOS, where the tool runs. macOS minutes are free only in a public repository, so a
+  # private one runs this job on Linux: the job always runs, as the ci job fails on a skipped one.
+  test-macos:
+    runs-on: ${{ github.event.repository.private && 'ubuntu-latest' || 'macos-latest' }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+      - run: npm install --ignore-scripts --no-audit
+      - run: npm test
+
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+      - run: npm install --ignore-scripts --no-audit
+      - name: Pack
+        run: |
+          mkdir -p "$RUNNER_TEMP/pack"
+          npm pack --ignore-scripts --pack-destination "$RUNNER_TEMP/pack"
+      - name: Install the tarball in a scratch directory
+        run: |
+          scratch=$(mktemp -d)
+          cd "$scratch"
+          npm init -y > /dev/null
+          npm install --ignore-scripts --no-audit --no-fund --prefer-offline "$RUNNER_TEMP"/pack/*.tgz
+      - name: Check the package metadata (exact tool version)
+        run: npm exec --yes --package=publint@0.3.25 -- publint
+      - name: Check the types resolve (exact tool version)
+        run: npm exec --yes --package=@arethetypeswrong/cli@0.18.5 -- attw --pack
+
+  size:
+    runs-on: ubuntu-latest
+    env:
+      SIZE_LIMIT_KB: "100"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+      - run: npm install --ignore-scripts --no-audit
+      - name: Packed size within limit
+        run: |
+          size=$(npm pack --dry-run --json --ignore-scripts | node -p 'Math.ceil(JSON.parse(require("fs").readFileSync(0,"utf8"))[0].size/1024)')
+          echo "packed size ${size} KB (limit ${SIZE_LIMIT_KB} KB)"
+          [ "$size" -le "$SIZE_LIMIT_KB" ]
+
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+      - run: npm install --ignore-scripts --no-audit
+      - run: npm audit --audit-level=high
+
+  ci:
+    if: always()
+    needs: [node-matrix, lint, test, test-macos, package, size, audit]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Every job passed
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          # A failed, cancelled or skipped job fails this check: a cancelled job is not a pass.
+          echo "results: $RESULTS"
+          case "$RESULTS" in *failure*|*cancelled*|*skipped*) exit 1 ;; esac

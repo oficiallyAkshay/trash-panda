@@ -1,0 +1,473 @@
+/**
+ * src/triggers.mjs — when a cleanup starts, and the state around it.
+ *
+ * Three triggers start a cleanup: low disk, a schedule, and the start of a
+ * Claude session. Each can be switched off in `~/.trash-panda/settings.json`.
+ * Whichever one fires, the start goes through `startRun`, so there is one lock,
+ * one set of exit codes and one child process that outlives its starter.
+ *
+ * Files in the folder (default `~/.trash-panda`, read at call time):
+ *   settings.json   the person's settings (src/settings.mjs)
+ *   state.json      internal: last full start, low-disk wait, critical flag, lines, last run
+ *   lock/owner.json the run lock: { pid, startedAt }; held while that pid lives
+ *   live.json       public: what is happening now, replaced atomically
+ *   history.jsonl   public: one line per finished run (src/records.mjs)
+ *   events.jsonl    public: one line each time free space crosses a mark (src/records.mjs)
+ *   errors.jsonl    one line per failed command (src/records.mjs)
+ *   in-charge.json  written only by another tool; this package only reads it
+ *   setup.json      written only by setup and remove: the saved command
+ *
+ * Exit codes of a start: 0 started, 3 one is already running, 4 an automatic
+ * start waits for the tool in charge, 1 could not start.
+ */
+
+import { spawn } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { CLASSES, CLEANUP_RULES, diskSpace, formatGb, formatSize, isLowSpace, runLeftoversCleanup, summaryLine } from "./claude-leftovers.mjs";
+import { afterRun } from "./metrics.mjs";
+import { isAlive as isProcessAlive } from "./rebuildables.mjs";
+import { appendRecord, recordCrossings, runDetails, skippedRules } from "./records.mjs";
+import { DEFAULTS, readSettings, settingsPath, trashPandaDir } from "./settings.mjs";
+
+export { trashPandaDir };
+
+/** The cleanup script a start runs, next to this package's other scripts. */
+export const defaultScriptPath = fileURLToPath(new URL("../scripts/claude-leftovers-cleanup.mjs", import.meta.url));
+/** The triggers that start a cleanup by themselves; a tool in charge holds these back. */
+export const AUTOMATIC = ["lowDisk", "schedule", "sessionStart"];
+/** Carries the session's name from the hook to the cleanup child. */
+export const SESSION_ENV = "TRASH_PANDA_SESSION";
+const BY_RE = /^[A-Za-z0-9._-]{1,64}$/;
+const STALE_WAIT_MS = 15_000;
+
+const print = (line) => process.stdout.write(`${line}\n`);
+const sleepMs = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const statePath = (dir) => join(dir, "state.json");
+const lockPath = (dir) => join(dir, "lock");
+// One list (removed or kept) across every cleanup rule, in rule order.
+const acrossRules = (result, list) => CLEANUP_RULES.flatMap(({ key }) => result[key][list]);
+const isCritical = (disk, criticalMarkPct) => disk?.freePct != null && disk.freePct < criticalMarkPct;
+const loadSettings = (dir) => readSettings(settingsPath(dir)).settings;
+
+/** Write `path` whole or not at all: a temp file beside it, then a rename. */
+function writeAtomic(path, text) {
+	const tmp = `${path}.tmp-${process.pid}`;
+	writeFileSync(tmp, text);
+	renameSync(tmp, path);
+}
+
+// ── state ───────────────────────────────────────────────────────────────────
+
+export function readState(dir = trashPandaDir()) {
+	try {
+		return JSON.parse(readFileSync(statePath(dir), "utf8"));
+	} catch {
+		return {};
+	}
+}
+
+export function writeState(dir, state) {
+	mkdirSync(dir, { recursive: true });
+	writeAtomic(statePath(dir), JSON.stringify(state, null, 2));
+}
+
+/** True when no full run has started yet, or `everySec` seconds have passed since the last one started. */
+export function isDue(state, now, everySec) {
+	const last = Date.parse(state.lastFullStartAt);
+	return !Number.isFinite(last) || now >= last + everySec * 1000;
+}
+
+/**
+ * Housekeeping on every tick and every finished run: space back over the low
+ * mark clears the low-disk wait, back over the critical mark re-arms the script.
+ */
+export function housekeeping(state, disk, { lowMarkPct, criticalMarkPct }) {
+	const next = { ...state };
+	if (disk?.freePct != null) {
+		if (disk.freePct >= lowMarkPct) next.lowDiskWaitPct = null;
+		if (disk.freePct >= criticalMarkPct) next.criticalFired = false;
+	}
+	return next;
+}
+
+/**
+ * The next state from a finished run: its summary line, the low-space line (on
+ * every run under the low mark, naming the largest folders, with one recovery
+ * line when it clears) and a plain line while space is critical.
+ */
+export function nextState(prev, result, startedAt, { disk = result.disk, lowMarkPct = DEFAULTS.lowMarkPct, criticalMarkPct = DEFAULTS.criticalMarkPct } = {}) {
+	const low = isLowSpace(disk, lowMarkPct);
+	const lowStreak = low ? (prev.lowStreak ?? 0) + 1 : 0;
+	const lines = [summaryLine(result)];
+	// Unreadable free space prints as "null GB".
+	const freeGb = disk?.freeBytes == null ? "null GB" : formatGb(disk.freeBytes);
+	if (low) {
+		const biggest = (result.largest ?? []).map((f) => `${f.path} ${formatGb(f.bytes)}`).join(", ");
+		lines.push(`Low disk: ${freeGb} free (${disk.freePct}%), under the ${lowMarkPct}% mark${lowStreak > 1 ? ` for ${lowStreak} cleanup runs in a row` : ""}${biggest ? `. Largest folders: ${biggest}` : ""}.`);
+	} else if ((prev.lowStreak ?? 0) >= 1) lines.push(`Disk recovered: ${freeGb} free.`);
+	if (isCritical(disk, criticalMarkPct)) lines.push(`Space is still critical: ${freeGb} free (${disk.freePct}%), under the ${criticalMarkPct}% mark.`);
+	return {
+		startedAt,
+		finishedAt: result.at,
+		lines,
+		duBytes: result.duBytes,
+		dfDeltaBytes: result.dfDeltaBytes,
+		freeBytesAfter: result.freeBytesAfter,
+		lowStreak,
+		removed: acrossRules(result, "removed").map(({ path, reason, bytes }) => ({ path, reason, bytes })),
+		kept: acrossRules(result, "kept"),
+		skipped: skippedRules(result),
+	};
+}
+
+// ── the run lock ────────────────────────────────────────────────────────────
+
+/** The live owner `{ pid, startedAt }` of the run lock, or null when nobody alive holds it. */
+export function lockHolder(dir, { alive = isProcessAlive } = {}) {
+	try {
+		const owner = JSON.parse(readFileSync(join(lockPath(dir), "owner.json"), "utf8"));
+		return Number.isInteger(owner.pid) && owner.pid > 0 && alive(owner.pid) ? owner : null;
+	} catch {
+		return null;
+	}
+}
+
+/**
+ * Take the run lock, or return false when a live process holds it. The owner
+ * file is built in a folder of its own and renamed into place, so the lock
+ * never exists half written. A dead pid, or an owner file that cannot be read,
+ * is moved aside and the take retried once. No age ever makes a live lock stale.
+ */
+export function acquireRunLock(dir, { pid = process.pid, startedAt = new Date().toISOString(), alive = isProcessAlive } = {}) {
+	const lock = lockPath(dir);
+	const rand = randomBytes(4).toString("hex");
+	const tmp = join(dir, `lock.tmp-${pid}-${rand}`);
+	try {
+		mkdirSync(dir, { recursive: true });
+		mkdirSync(tmp);
+		writeFileSync(join(tmp, "owner.json"), JSON.stringify({ pid, startedAt }));
+		for (let attempt = 0; attempt < 2; attempt++) {
+			try {
+				renameSync(tmp, lock);
+				return true;
+			} catch {
+				// the lock folder exists: see who holds it
+			}
+			if (attempt === 1 || lockHolder(dir, { alive })) return false;
+			const aside = `${lock}.stale-${pid}-${rand}`;
+			renameSync(lock, aside);
+			rmSync(aside, { recursive: true, force: true });
+		}
+	} catch {
+		// the folder cannot be written, or the stale lock could not be moved aside: no lock taken
+		return false;
+	} finally {
+		rmSync(tmp, { recursive: true, force: true });
+	}
+}
+
+export function releaseRunLock(dir = trashPandaDir()) {
+	rmSync(lockPath(dir), { recursive: true, force: true });
+}
+
+// ── the tool in charge ──────────────────────────────────────────────────────
+
+/** `{ tool, pid, at, ttlSec }` from in-charge.json, or null when absent or not exactly that shape. */
+export function readInCharge(dir, { readImpl = readFileSync } = {}) {
+	try {
+		const s = JSON.parse(readImpl(join(dir, "in-charge.json"), "utf8"));
+		const ok = s?.format === 1 && typeof s.tool === "string" && s.tool !== "" && Number.isInteger(s.pid) && s.pid > 0 && typeof s.at === "string" && Number.isFinite(Date.parse(s.at)) && Number.isInteger(s.ttlSec) && s.ttlSec >= 10 && s.ttlSec <= 3600;
+		return ok ? { tool: s.tool, pid: s.pid, at: s.at, ttlSec: s.ttlSec } : null;
+	} catch {
+		return null;
+	}
+}
+
+/** True when the signal's process is alive and it was written within its ttl. */
+export function inChargeFresh(sig, { now, alive = isProcessAlive }) {
+	return Boolean(sig) && alive(sig.pid) && now - Date.parse(sig.at) <= sig.ttlSec * 1000;
+}
+
+/**
+ * The tool in charge, or null. A signal whose process is dead is none. A stale
+ * signal with a live process may only mean the machine slept: wait 15 s, read
+ * it again, and only a refreshed one counts.
+ */
+export async function whoIsInCharge({ dir = trashPandaDir(), now = Date.now, alive = isProcessAlive, sleep = sleepMs, readImpl } = {}) {
+	const sig = readInCharge(dir, { readImpl });
+	if (!sig || !alive(sig.pid)) return null;
+	if (inChargeFresh(sig, { now: now(), alive })) return sig.tool;
+	await sleep(STALE_WAIT_MS);
+	const again = readInCharge(dir, { readImpl });
+	return inChargeFresh(again, { now: now(), alive }) ? again.tool : null;
+}
+
+// ── the decision ────────────────────────────────────────────────────────────
+
+/** Which trigger starts a cleanup now: "lowDisk", "schedule" or null. Pure. */
+export function decideStart({ settings, state, disk, inCharge, now }) {
+	if (inCharge) return null;
+	const { lowDisk, schedule } = settings.triggers;
+	if (lowDisk.on && isLowSpace(disk, settings.lowMarkPct) && (state.lowDiskWaitPct == null || disk.freePct < state.lowDiskWaitPct)) return "lowDisk";
+	if (schedule.on && isDue(state, now, schedule.everySec)) return "schedule";
+	return null;
+}
+
+// ── starting a run ──────────────────────────────────────────────────────────
+
+/** The first line the child prints, or "" when it ends or fails without one. */
+const firstLine = (child) =>
+	new Promise((resolve) => {
+		let buf = "";
+		child.stdout.on("data", (d) => {
+			buf += d;
+			const i = buf.indexOf("\n");
+			if (i >= 0) resolve(buf.slice(0, i).trim());
+		});
+		child.on("error", () => resolve(""));
+		child.on("close", () => resolve(buf.trim()));
+	});
+
+const CHILD_SAYS = { started: 0, busy: 3, waits: 4 };
+
+/**
+ * The one way every start happens. Spawns the cleanup as a child in its own
+ * process session and returns once it has said whether it began, so the child
+ * keeps going when this process ends. Exit codes: 0 started, 3 one is already
+ * running (nothing is kept for later), 4 an automatic start waits for the tool
+ * in charge, 1 could not start.
+ */
+export async function startRun({ dir = trashPandaDir(), by = "hand", only = null, limit = null, scriptPath = defaultScriptPath, spawnImpl = spawn, whoIsInChargeImpl = whoIsInCharge, alive = isProcessAlive } = {}) {
+	if ((only !== null && !Object.hasOwn(CLASSES, only)) || !BY_RE.test(by) || (limit !== null && !(Number.isInteger(limit) && limit > 0))) return 1;
+	if (AUTOMATIC.includes(by) && (await whoIsInChargeImpl({ dir }))) return 4;
+	if (lockHolder(dir, { alive })) return 3;
+	let child;
+	try {
+		child = spawnImpl(process.execPath, [scriptPath, "_cleanup", "--by", by, ...(only === null ? [] : ["--only", only]), ...(limit === null ? [] : ["--limit", String(limit)])], { detached: true, stdio: ["ignore", "pipe", "ignore"] });
+	} catch {
+		return 1;
+	}
+	const said = await firstLine(child);
+	child.unref();
+	child.stdout.destroy();
+	return CHILD_SAYS[said] ?? 1;
+}
+
+// ── the critical script ─────────────────────────────────────────────────────
+
+/**
+ * Run the person's critical script in its own process group; after `timeoutSec`
+ * kill the whole group. Resolves `{ code, timedOut }` and never throws: a script
+ * that cannot start has code null.
+ */
+export function runCritical(cmd, { timeoutSec, freeGb, freePct, spawnImpl = spawn, killImpl = process.kill }) {
+	return new Promise((resolve) => {
+		let timedOut = false;
+		let timer;
+		const done = (code) => {
+			clearTimeout(timer);
+			resolve({ code, timedOut });
+		};
+		let child;
+		try {
+			child = spawnImpl(cmd[0], cmd.slice(1), { detached: true, stdio: "ignore", env: { ...process.env, TRASH_PANDA_FREE_GB: String(freeGb), TRASH_PANDA_FREE_PCT: String(freePct) } });
+		} catch {
+			resolve({ code: null, timedOut });
+			return;
+		}
+		child.on("error", () => done(null));
+		child.on("close", (code) => done(code));
+		timer = setTimeout(() => {
+			timedOut = true;
+			try {
+				killImpl(-child.pid, "SIGKILL");
+			} catch {
+				// the group is already gone
+			}
+		}, timeoutSec * 1000);
+	});
+}
+
+// ── live.json ───────────────────────────────────────────────────────────────
+
+/** The saved command from setup.json, or null. Only setup and remove write that file. */
+function readSavedCommand(dir) {
+	try {
+		const s = JSON.parse(readFileSync(join(dir, "setup.json"), "utf8"));
+		const ok = s?.format === 1 && Array.isArray(s.command) && s.command.length === 2 && s.command.every((c) => typeof c === "string" && c !== "");
+		return ok ? s.command : null;
+	} catch {
+		return null;
+	}
+}
+
+/** The live.json content. Pure. */
+export function buildLive({ now, settings, disk, state, holder, inCharge, command }) {
+	const { lowDisk, schedule, sessionStart: session } = settings.triggers;
+	const lastMs = Date.parse(state.lastFullStartAt);
+	const hasLast = Number.isFinite(lastMs);
+	const running = Boolean(holder && state.run);
+	return {
+		format: 1,
+		at: new Date(now).toISOString(),
+		preview: settings.preview,
+		state: running ? "running" : "idle",
+		disk: { freeBytes: disk.freeBytes, totalBytes: disk.totalBytes, freePct: disk.freePct },
+		marks: { lowPct: settings.lowMarkPct, criticalPct: settings.criticalMarkPct },
+		triggers: { lowDisk: lowDisk.on, schedule: schedule.on, sessionStart: session.on },
+		everySec: schedule.everySec,
+		run: running ? { by: state.run.by, only: state.run.only, startedAt: state.run.startedAt, item: state.run.item, freedBytes: state.run.freedBytes } : null,
+		last: state.last ?? null,
+		lastFullStartAt: hasLast ? state.lastFullStartAt : null,
+		nextRunAt: schedule.on ? new Date(hasLast ? lastMs + schedule.everySec * 1000 : now).toISOString() : null,
+		lowDiskWaitPct: state.lowDiskWaitPct ?? null,
+		inCharge,
+		command,
+	};
+}
+
+/** Rebuild live.json from the folder and write it atomically; returns what it wrote. */
+export function refreshLive({ dir = trashPandaDir(), now = Date.now, diskImpl = diskSpace, alive = isProcessAlive } = {}) {
+	mkdirSync(dir, { recursive: true });
+	const t = now();
+	const sig = readInCharge(dir);
+	const live = buildLive({
+		now: t,
+		settings: loadSettings(dir),
+		disk: diskImpl(),
+		state: readState(dir),
+		holder: lockHolder(dir, { alive }),
+		inCharge: inChargeFresh(sig, { now: t, alive }) ? sig.tool : null,
+		command: readSavedCommand(dir),
+	});
+	writeAtomic(join(dir, "live.json"), `${JSON.stringify(live, null, 2)}\n`);
+	return live;
+}
+
+/** Add one finished run to history.jsonl. */
+export function appendHistory(dir, line) {
+	appendRecord(dir, "history.jsonl", line);
+}
+
+// ── one cleanup (the child) ─────────────────────────────────────────────────
+
+/**
+ * The cleanup child. Takes the lock, tells the starter through `report`
+ * ("busy", "waits" or "started") and then never reports again, runs the rules,
+ * writes state, history and live.json, runs the critical script once per fall
+ * and lets the lock go, then starts the opt-in metrics sender (src/metrics.mjs)
+ * without waiting for it. `now` is a clock function; `session` names the
+ * session behind a session-start run.
+ */
+export async function runOnce({ dir = trashPandaDir(), by = "hand", only = null, limit = null, session = null, report, runImpl = runLeftoversCleanup, now = Date.now, alive = isProcessAlive, diskImpl = diskSpace, criticalImpl = runCritical, spawnImpl = spawn } = {}) {
+	mkdirSync(dir, { recursive: true });
+	if (!acquireRunLock(dir, { alive })) {
+		report?.("busy");
+		return;
+	}
+	let waits = false;
+	let done = null;
+	try {
+		waits = AUTOMATIC.includes(by) && inChargeFresh(readInCharge(dir), { now: now(), alive });
+		if (!waits) done = await runLocked({ dir, by, only, limit, session, report, runImpl, now, alive, diskImpl, criticalImpl });
+	} finally {
+		releaseRunLock(dir);
+	}
+	if (waits) {
+		report?.("waits");
+		refreshLive({ dir, now, alive, diskImpl });
+	} else afterRun({ dir, ...done, now, spawnImpl });
+}
+
+// `limit` (test folders per run) goes to the rules only when it is set.
+const withLimit = (opts, limit) => (limit === null || limit === undefined ? opts : { ...opts, limit });
+
+async function runLocked({ dir, by, only, limit, session, report, runImpl, now, alive, diskImpl, criticalImpl }) {
+	const startedAt = new Date(now()).toISOString();
+	report?.("started");
+	const settings = loadSettings(dir);
+	const marks = { lowMarkPct: settings.lowMarkPct, criticalMarkPct: settings.criticalMarkPct };
+	let state = { ...readState(dir), run: { by, only, startedAt, item: null, freedBytes: 0 } };
+	// A run limited to one class never moves the schedule.
+	if (only === null) state.lastFullStartAt = startedAt;
+	writeState(dir, state);
+	const freePctBefore = refreshLive({ dir, now, alive, diskImpl }).disk.freePct;
+
+	const apply = !settings.preview;
+	const before = diskImpl();
+	recordCrossings(dir, { disk: before, settings, now: now() });
+	const result = await runImpl(withLimit({ apply, only, lowMarkPct: settings.lowMarkPct }, limit));
+	const disk = diskImpl();
+	recordCrossings(dir, { disk, settings, now: now() });
+	const critical = isCritical(disk, settings.criticalMarkPct);
+	if (critical && !state.criticalFired && settings.onCritical) {
+		await criticalImpl(settings.onCritical, { timeoutSec: settings.onCriticalTimeoutSec, freeGb: (disk.freeBytes / 1024 ** 3).toFixed(1), freePct: disk.freePct });
+	}
+	// Temp entries are counted, never listed.
+	const removed = acrossRules(result, "removed").length + (result.temp.removedCount ?? 0);
+	const last = { by, only, startedAt, finishedAt: new Date(now()).toISOString(), preview: settings.preview, removed, freedBytes: apply ? result.duBytes : 0, critical };
+	// The session's name stays in this file: live.json and state.json, which other tools read, never hold it.
+	appendHistory(dir, { ...last, ...(by === "sessionStart" ? { session } : {}), ...runDetails(result, { before, after: disk, deleted: apply }) });
+	state = {
+		...state,
+		...nextState(state, result, startedAt, { disk, ...marks }),
+		lowDiskWaitPct: isLowSpace(disk, marks.lowMarkPct) ? Math.round((disk.freePct - 1) * 10) / 10 : null,
+		criticalFired: critical,
+		last,
+		run: null,
+	};
+	writeState(dir, state);
+	refreshLive({ dir, now, alive, diskImpl });
+	return { last, result, freePctBefore, freePctAfter: disk.freePct };
+}
+
+/** The report-only run: what the cleanup would remove and what it keeps, each with why, printed. */
+export async function reportOnly({ runImpl = runLeftoversCleanup, log = print, only = null, limit = null } = {}) {
+	const result = await runImpl(withLimit(only === null ? { apply: false } : { apply: false, only }, limit));
+	log(summaryLine(result));
+	for (const k of acrossRules(result, "kept")) log(`  keep ${k.path}: ${k.reason}`);
+	for (const r of acrossRules(result, "removed")) log(`  would remove ${r.path} (${formatSize(r.bytes)}): ${r.reason}`);
+}
+
+// ── the tick and the session-start hook ─────────────────────────────────────
+
+/**
+ * One look, from the scheduled job: housekeeping, a fresh live.json, and at
+ * most one cleanup started when a trigger says so. `now` is a clock function;
+ * `startOptions` go to the start (tests give the script path there).
+ */
+export async function tick({ dir = trashPandaDir(), now = Date.now, diskImpl = diskSpace, alive = isProcessAlive, startImpl = startRun, startOptions } = {}) {
+	mkdirSync(dir, { recursive: true });
+	const t = now();
+	const settings = loadSettings(dir);
+	const disk = diskImpl();
+	const state = housekeeping(readState(dir), disk, settings);
+	writeState(dir, state);
+	recordCrossings(dir, { disk, settings, now: t });
+	const sig = readInCharge(dir);
+	const inCharge = inChargeFresh(sig, { now: t, alive });
+	refreshLive({ dir, now, diskImpl, alive });
+	const by = decideStart({ settings, state, disk, inCharge, now: t });
+	if (!by) return { by: null, code: null };
+	return { by, code: await startImpl({ dir, by, ...startOptions }) };
+}
+
+/**
+ * The SessionStart hook: print the last lines, start a detached run when that
+ * trigger is on, never fail. The session's name goes in the environment, never
+ * in the arguments: a rule that keeps what a process names reads arguments.
+ */
+export function sessionStart({ dir = trashPandaDir(), session = null, spawnImpl = spawn, log = print, scriptPath = defaultScriptPath } = {}) {
+	try {
+		for (const line of readState(dir).lines ?? []) log(line);
+		if (loadSettings(dir).triggers.sessionStart.on) {
+			const env = session === null ? {} : { env: { ...process.env, [SESSION_ENV]: session } };
+			spawnImpl(process.execPath, [scriptPath, "run", "--by", "sessionStart"], { detached: true, stdio: "ignore", ...env }).unref();
+		}
+	} catch {
+		// a cleanup never blocks a session
+	}
+}
