@@ -1,6 +1,6 @@
 {
   "name": "@oficiallyakshay/trash-panda",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "type": "module",
   "description": "Keeps cleaning up after your coding agent so you can go longer, removing only what it can prove is safe; a new setup starts in preview and only reports.",
   "license": "MIT",
