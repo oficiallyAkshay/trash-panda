@@ -154,7 +154,7 @@ jobs:
         run: |
           if [ -z "$PKG_NAME" ] || [ -z "$PKG_VERSION" ] || [ -z "$EXPECTED" ]; then echo "failed: the publish job gave no name, version or integrity"; exit 1; fi
           got=""
-          for try in 1 2 3 4 5; do
+          for try in $(seq 1 18); do # up to 3 minutes: npm listed a new version after more than 50 seconds on 2026-12-05
             got=$(npm view "$PKG_NAME@$PKG_VERSION" dist.integrity 2>/dev/null || true)
             [ -n "$got" ] && break
             sleep 10
@@ -162,7 +162,7 @@ jobs:
           if [ -z "$got" ]; then echo "failed: the registry does not hold this version"; exit 1; fi
           if [ "$got" != "$EXPECTED" ]; then echo "failed: the registry integrity differs from the built tarball"; exit 1; fi
           latest=""
-          for try in 1 2 3 4 5; do
+          for try in $(seq 1 18); do # up to 3 minutes: npm listed a new version after more than 50 seconds on 2026-12-05
             latest=$(npm view "$PKG_NAME" dist-tags.latest 2>/dev/null || true)
             [ "$latest" = "$PKG_VERSION" ] && break
             sleep 10
