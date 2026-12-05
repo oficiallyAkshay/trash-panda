@@ -132,7 +132,7 @@ jobs:
           h=$(sha256sum "$f" | cut -d' ' -f1)
           if [ "$h" != "$APPROVED" ]; then echo "refused: tarball sha256 differs from the approved hash"; exit 1; fi
       - name: Publish to next with provenance
-        run: npm publish dist/*.tgz --provenance --access public --tag next
+        run: npm publish ./dist/*.tgz --provenance --access public --tag next
 
   promote:
     needs: publish
