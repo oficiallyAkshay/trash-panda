@@ -39,8 +39,9 @@
  *     non-alphanumeric character becomes `-`) after a worktree that no longer
  *     exists. An ended session can resume, so one goes only once its app
  *     session is archived or its Claude history is gone, and nothing uses it:
- *     no process inside, no open file, no git copy inside with a local change
- *     or a commit its live remote lacks.
+ *     no process inside, no open file, no git copy inside with a local change,
+ *     an ignored file outside the caches, or a commit on any ref that its live
+ *     remote lacks.
  *
  *   - Rebuildable folders: a `node_modules` or Swift `.build` in a linked
  *     worktree, only when git ignores it, the worktree has no unfinished work,
@@ -65,7 +66,8 @@ import { execFile, execFileSync } from "node:child_process";
 import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync, statSync, statfsSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { homedir } from "node:os";
-import { basename, dirname, join } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { PLAYWRIGHT_ROOT, findUv, pruneUvCache, pruneWorktreeRecords, sweepModuleCaches, sweepPlaywright, sweepRebuildables, sweepTestFolders } from "./rebuildables.mjs";
 import { DEFAULTS, readSettings } from "./settings.mjs";
@@ -482,7 +484,8 @@ async function filesThatKeep(path, execImpl) {
 		return DIRTY_REASON;
 	}
 	if (lines.some((l) => !l.startsWith("!! "))) return DIRTY_REASON;
-	if (lines.some((l) => !l.slice(3).split("/").some((seg) => CACHE_SEGMENTS.has(seg)))) return "ignored files outside caches";
+	// The ignored entry itself must be a cache: a file only under a folder with such a name is not one.
+	if (lines.some((l) => !CACHE_SEGMENTS.has(basename(l.slice(3))))) return "ignored files outside caches";
 	return null;
 }
 
@@ -496,23 +499,34 @@ async function mergedCarriesAll(branch, { repo, gh, execImpl }) {
 	return { ok: true, prNumber: info.prNumber };
 }
 
+/** True when a remote of the copy at `path` is a folder on this disk at or under `dir`. */
+async function remoteIsUnder(path, remote, dir, execImpl) {
+	const url = (await git(["-C", path, "remote", "get-url", remote], execImpl)).trim();
+	// A host (`scheme://` or `host:path`) is somewhere else.
+	if (!url.startsWith("file://") && /^[^/]+:/.test(url)) return false;
+	const real = realpathSync(url.startsWith("file://") ? fileURLToPath(url) : resolve(path, url));
+	return real === dir || real.startsWith(`${dir}/`);
+}
+
 /**
- * Commits on HEAD that no branch of any live remote holds, asked of the
+ * Commits on `revs` that no branch of any live remote holds, asked of the
  * remotes themselves (`git ls-remote`), never the local copy of them; null when
- * any remote could not be read. No remote at all means every commit is missing.
+ * any remote could not be read. A remote under `doomed`, a folder about to be
+ * removed, holds nothing. No remote at all means every commit is missing.
  */
-export async function commitsMissingFromLiveRemote(path, execImpl) {
+export async function commitsMissingFromLiveRemote(path, execImpl, { revs = ["HEAD"], doomed = null } = {}) {
 	try {
 		const remotes = (await git(["-C", path, "remote"], execImpl)).split("\n").filter(Boolean);
 		const shas = [];
 		for (const r of remotes) {
+			if (doomed && (await remoteIsUnder(path, r, doomed, execImpl))) continue;
 			for (const line of (await git(["-C", path, "ls-remote", "--heads", r], execImpl)).split("\n")) {
 				const sha = line.split(/\s/)[0];
 				if (/^[0-9a-f]{40,64}$/.test(sha)) shas.push(sha);
 			}
 		}
 		// A live tip this copy never fetched cannot hold its commits: --ignore-missing drops it.
-		const n = Number.parseInt(await git(["-C", path, "rev-list", "--ignore-missing", "--count", "HEAD", "--not", ...shas], execImpl), 10);
+		const n = Number.parseInt(await git(["-C", path, "rev-list", "--ignore-missing", "--count", ...revs, "--not", ...shas], execImpl), 10);
 		return Number.isInteger(n) && n >= 0 ? n : null;
 	} catch {
 		return null;
@@ -755,12 +769,10 @@ async function scratchKeeps(path, name, look, execImpl) {
 	const used = inUse(path, look);
 	if (used) return used;
 	for (const copy of gitCopiesIn(path)) {
-		try {
-			if (await git(["-C", copy, "status", "--porcelain", "--untracked-files=all"], execImpl)) return "a git copy inside has a local change";
-		} catch {
-			return "a git copy inside has a local change";
-		}
-		if ((await commitsMissingFromLiveRemote(copy, execImpl)) !== 0) return "a git copy inside has commits its live remote lacks";
+		const files = await filesThatKeep(copy, execImpl);
+		if (files) return files === DIRTY_REASON ? "a git copy inside has a local change" : `a git copy inside has ${files}`;
+		// Every branch and the stash go with the folder, not only HEAD.
+		if ((await commitsMissingFromLiveRemote(copy, execImpl, { revs: ["--all"], doomed: dirname(path) })) !== 0) return "a git copy inside has commits its live remote lacks";
 	}
 	return null;
 }

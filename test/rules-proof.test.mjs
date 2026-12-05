@@ -16,9 +16,10 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSy
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { runOnce } from "../scripts/claude-leftovers-cleanup.mjs";
-import { claudeScratchName, runLeftoversCleanup, stillGoes, summaryLine } from "../src/claude-leftovers.mjs";
+import { claudeScratchName, commitsMissingFromLiveRemote, runLeftoversCleanup, stillGoes, summaryLine } from "../src/claude-leftovers.mjs";
 import { DEFAULTS, readSettings } from "../src/settings.mjs";
 import { LSOF_BIN } from "../src/worktree-liveness.mjs";
 
@@ -416,7 +417,7 @@ test("force-check-reads-arguments-not-path-text", async () => {
 const scratchKeeps = (async () => {
 	const fx = scene();
 	fx.writeRegistry();
-	const s = scratchDirs(fx, ["resumable", "app-session", "cwd", "open-file", "git-change", "git-unpushed", "git-broken", "git-no-remote", "archived", "twin"]);
+	const s = scratchDirs(fx, ["resumable", "app-session", "cwd", "open-file", "git-change", "git-unpushed", "git-broken", "git-no-remote", "git-ignored", "git-other-branch", "git-stash", "git-inner-remote", "archived", "twin"]);
 	// Claude history still holds these, so they can resume.
 	for (const n of ["resumable", "archived"]) mkdirSync(join(fx.history, claudeScratchName(s[n].gonePath)));
 	fx.session(s["app-session"].gonePath, false);
@@ -436,6 +437,29 @@ const scratchKeeps = (async () => {
 	const sub3 = join(s["git-no-remote"].dir, "copy");
 	git(fx.root, "clone", "-q", fx.remote, sub3);
 	git(sub3, "remote", "set-url", "origin", join(fx.root, "no-such-remote.git"));
+	// Work a plain status and HEAD do not show: an ignored file, another branch, a stash.
+	const clone = (n) => {
+		const dir = join(s[n].dir, "copy");
+		git(fx.root, "clone", "-q", fx.remote, dir);
+		return dir;
+	};
+	const sub4 = clone("git-ignored");
+	writeFileSync(join(sub4, ".git", "info", "exclude"), ".env\n");
+	writeFileSync(join(sub4, ".env"), "made-up\n");
+	const sub5 = clone("git-other-branch");
+	git(sub5, "checkout", "-q", "-b", "side");
+	writeFileSync(join(sub5, "c.txt"), "c\n");
+	git(sub5, "add", ".");
+	git(sub5, "commit", "-q", "-m", "side only");
+	git(sub5, "checkout", "-q", "-");
+	const sub6 = clone("git-stash");
+	writeFileSync(join(sub6, "d.txt"), "d\n");
+	git(sub6, "stash", "push", "-q", "-u");
+	// Its only remote is a bare repository inside the folder that would be removed.
+	const sub7 = clone("git-inner-remote");
+	const inner = join(s["git-inner-remote"].dir, "remote.git");
+	git(fx.root, "clone", "-q", "--bare", fx.remote, inner);
+	git(sub7, "remote", "set-url", "origin", inner);
 	const exec = fakeExec({ cwds: [s.cwd.dir], openFiles: [join(s["open-file"].dir, "tasks", "out.txt")], merged: fx.merged });
 	return { fx, s, r: await run(fx, exec) };
 })();
@@ -449,6 +473,10 @@ for (const [name, why] of [
 	["git-unpushed", /live remote lacks/],
 	["git-broken", /local change/],
 	["git-no-remote", /live remote lacks/],
+	["git-ignored", /ignored files outside caches/],
+	["git-other-branch", /live remote lacks/],
+	["git-stash", /live remote lacks/],
+	["git-inner-remote", /live remote lacks/],
 ]) {
 	test(`scratch-keep-reasons: ${name} keeps the scratch folder, its twin goes`, async () => {
 		const { s, r } = await scratchKeeps;
@@ -457,6 +485,23 @@ for (const [name, why] of [
 		assert.ok(gone(s.twin.dir), keptReason(r.scratch, s.twin.dir));
 	});
 }
+
+test("scratch-keep-reasons: only a remote outside the doomed folder counts, by path, file URL or host", async () => {
+	const root = realpathSync(mkdtempSync(join(tmpdir(), "doomed-")));
+	const asked = async (url) => {
+		const calls = [];
+		const exec = async (_cmd, args) => {
+			calls.push(args[2]);
+			return { stdout: args[2] === "remote" ? (args[3] ? url : "origin") : "0" };
+		};
+		await commitsMissingFromLiveRemote(root, exec, { doomed: root });
+		return calls.includes("ls-remote");
+	};
+	assert.equal(await asked("https://example.invalid/r.git"), true);
+	assert.equal(await asked("example.invalid:r.git"), true);
+	assert.equal(await asked(String(pathToFileURL(root))), false);
+	assert.equal(await asked("."), false);
+});
 
 test("scratch-keep-reasons: an archived app session lets the folder go though its history remains", async () => {
 	const { s, r } = await scratchKeeps;
