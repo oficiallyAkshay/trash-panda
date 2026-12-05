@@ -1,5 +1,9 @@
 # trash-panda
 
+**Keeps cleaning up after your coding agent, so you can keep working longer.**
+
+![An embroidered file-folder patch with a raccoon that looks over the folder's front edge and the wordmark trash-panda](assets/banner.png)
+
 A coding agent leaves things behind: repo copies it finished with, scratch folders, dependency
 folders, test folders and browser copies. They fill the disk until a long session has to stop.
 trash-panda keeps clearing them up in the background, so you can keep working longer. Claude
@@ -19,7 +23,7 @@ first and deletes nothing until you tell it to.
 - **Test folders and package caches**, only inside the folders you list (`testDirs` and
   `moduleCacheDirs`). Nothing is listed by default.
 - **Chrome's temporary copies**, which Chrome leaves in the macOS temporary folder.
-- **Unused `uv` downloads**, with `uv cache prune`, never forced.
+- **Unused `uv` downloads**, with uv's own cache prune, never forced.
 - **Old Playwright browser builds** that no installed Playwright needs.
 - **Old entries of the macOS user temp folder**, only those whose names start with a prefix you list
   (`tempPrefixes`), a small batch at a time with a pause between. Nothing is listed by default.
@@ -35,8 +39,8 @@ first and deletes nothing until you tell it to.
   locked worktree. A check that fails, or a record it cannot read, keeps every item it could name.
 - **It checks again just before each delete**, GitHub included. Any change keeps the item.
 - **What it never deletes:** a branch, a main checkout, Docker data, a backup, a live browser
-  profile, a model, an archive, app data or session history. A worktree goes only by
-  `git worktree remove`: never forced, never unlocked, and its branch stays.
+  profile, a model, an archive, app data or session history. A worktree goes only through git's
+  own worktree removal: never forced, never unlocked, and its branch stays.
 
 ## Preview first
 
@@ -76,25 +80,18 @@ command and exit code.
 
 ## Install
 
-Needs macOS and Node 22 or later. Install it with npm, then run its setup, which adds one launchd
-job and one session-start hook and starts in preview:
+Needs macOS and Node 22 or later. It is macOS only: it uses launchd, the macOS temporary folder
+and the Claude desktop app's records.
 
-```sh
-npm install --global trash-panda
-trash-panda setup
-```
+1. Install the trash-panda package globally with npm.
+2. Run its setup command, which adds one launchd job and one session-start hook and starts in
+   preview.
+3. See what a cleanup would remove: run trash-panda with no command. This deletes nothing, whatever
+   the settings say.
+4. When the report looks right, turn preview off in the settings file. The triggers then clean on
+   their own, and you can also start a cleanup by hand.
 
-## Example
-
-See what a cleanup would remove. This deletes nothing, whatever the settings say:
-
-```sh
-trash-panda
-```
-
-When the report looks right, set `"preview": false` in `~/.trash-panda/settings.json`. The
-triggers then clean on their own, and `trash-panda run` starts a cleanup by hand. The full command
-list is in [docs/reference.md](docs/reference.md).
+[docs/reference.md](docs/reference.md) lists the exact commands and settings.
 
 ## Claude Code's own cleanup, and what this adds
 
@@ -109,11 +106,3 @@ and it does not clear the `node_modules` and `.build` inside a kept worktree, gi
 deleted worktrees, test folders, package caches, Chrome's copies, `uv` downloads or old
 Playwright builds. trash-panda clears those, by proof, on low disk, a schedule and session start.
 In my view, an agent that makes these files should clear them by default.
-
-## Limits
-
-macOS only: it uses launchd, the macOS temporary folder and the Claude desktop app's records.
-
-## License
-
-MIT
