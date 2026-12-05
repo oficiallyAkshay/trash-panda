@@ -41,6 +41,9 @@ when the bin is not on `PATH`.
 | `playwright` | Playwright browser builds that no installed Playwright needs |
 | `temp` | Old entries of the macOS user temp folder whose names start with one of `tempPrefixes` |
 
+A folder that holds a mounted disk or share is not removed. Repo copies are not checked for this:
+`git worktree remove` deletes them.
+
 A scratch folder stays when a git copy inside it has a local change, an ignored file outside the
 caches, or a commit on any ref (stash included) that no remote outside the scratch folders holds.
 
