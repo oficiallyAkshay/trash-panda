@@ -1,0 +1,168 @@
+# Mac app release: each npm version also becomes a GitHub Release that holds the menu bar app as a disk image.
+# The site's Download buttons fetch the fixed name: https://github.com/<repo>/releases/latest/download/TrashPanda.dmg
+# always resolves to the newest release.
+#
+# Runs after `ci` passes on a push to main, or by hand. It is due when package.json's version has no GitHub Release
+# yet. The app is built from the version's tag (made by the npm release) when it exists, else from the tip of main,
+# and the release is created on that commit. A version is never reused: an existing release means nothing is due.
+# The build needs Xcode (SwiftUI's macros are not in the Command Line Tools), so it runs on a macOS runner.
+# The app is signed ad hoc (mac/bundle.sh) and not notarized: Gatekeeper asks the person to allow it on first open.
+# Dry run (builds and checks, publishes nothing): gh workflow run app-release.yml -f dry_run=true
+name: app-release
+
+on:
+  # Only a push to main that ci passed starts a release, and the release job holds no secret beyond this run's token.
+  workflow_run: # zizmor: ignore[dangerous-triggers]
+    workflows: [ci]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Build and check the disk image, publish nothing
+        type: boolean
+        default: true
+
+permissions: {}
+
+concurrency:
+  group: app-release
+  cancel-in-progress: false
+
+jobs:
+  decide:
+    if: ${{ github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.head_repository.full_name == github.repository) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      due: ${{ steps.decide.outputs.due }}
+      version: ${{ steps.decide.outputs.version }}
+      sha: ${{ steps.decide.outputs.sha }}
+      dry: ${{ steps.decide.outputs.dry }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - id: decide
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+          DRY: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run || 'false' }}
+        run: |
+          echo "dry=$DRY" >> "$GITHUB_OUTPUT"
+          echo "due=false" >> "$GITHUB_OUTPUT"
+          TIP="$(git ls-remote origin refs/heads/main | cut -f1)"
+          if [ "$RUN_SHA" != "$TIP" ]; then
+            echo "::notice::${RUN_SHA:0:7} is no longer the tip of main (${TIP:0:7}); the run for the newer commit decides"
+            exit 0
+          fi
+          VERSION="$(git show "$RUN_SHA:package.json" | node -p 'JSON.parse(require("fs").readFileSync(0, "utf8")).version')"
+          case "$VERSION" in [0-9]*.[0-9]*.[0-9]*) ;; *) echo "::error::package.json version $VERSION is not major.minor.patch"; exit 1 ;; esac
+          if gh release view "v$VERSION" >/dev/null 2>&1 && [ "$DRY" != "true" ]; then
+            echo "::notice::nothing due: v$VERSION already has a GitHub Release"
+            exit 0
+          fi
+          # Build from the version's tag when the npm release made one, so the app matches the published package.
+          SHA="$RUN_SHA"
+          if git rev-parse -q --verify "refs/tags/v$VERSION" >/dev/null; then
+            SHA="$(git rev-list -n 1 "v$VERSION")"
+            git merge-base --is-ancestor "$SHA" "$RUN_SHA" || { echo "::error::v$VERSION is not an ancestor of main's tip"; exit 1; }
+          fi
+          echo "::notice::app release due: v$VERSION from ${SHA:0:7} (dry run: $DRY)"
+          { echo "due=true"; echo "version=$VERSION"; echo "sha=$SHA"; } >> "$GITHUB_OUTPUT"
+
+  release:
+    needs: decide
+    if: ${{ needs.decide.outputs.due == 'true' }}
+    runs-on: macos-26
+    timeout-minutes: 45
+    permissions:
+      contents: write # the GitHub Release and, when the npm release made none, its tag
+    env:
+      VERSION: ${{ needs.decide.outputs.version }}
+      SHA: ${{ needs.decide.outputs.sha }}
+      DRY: ${{ needs.decide.outputs.dry }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ needs.decide.outputs.sha }}
+          persist-credentials: false
+
+      - name: Toolchain
+        run: |
+          xcodebuild -version
+          swift --version
+
+      - name: Build the app (mac/bundle.sh)
+        run: |
+          mkdir -p build
+          bash mac/bundle.sh build 2>&1 | tee build/bundle.log
+          APP="build/Trash Panda.app"
+          [ -x "$APP/Contents/MacOS/TrashPanda" ] || { echo "::error::the app was not built"; exit 1; }
+          GOT="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Contents/Info.plist")"
+          [ "$GOT" = "$VERSION" ] || { echo "::error::the app says $GOT, not $VERSION"; exit 1; }
+          codesign --verify --deep --strict "$APP"
+
+      - name: Make the disk image
+        run: |
+          STAGE="build/dmg-stage"
+          DMG="build/TrashPanda-$VERSION.dmg"
+          rm -rf "$STAGE" "$DMG"
+          mkdir -p "$STAGE"
+          ditto "build/Trash Panda.app" "$STAGE/Trash Panda.app"
+          ln -s /Applications "$STAGE/Applications"
+          hdiutil create -volname "Trash Panda $VERSION" -srcfolder "$STAGE" -ov -format UDZO "$DMG"
+          hdiutil verify "$DMG"
+          (cd build && shasum -a 256 "TrashPanda-$VERSION.dmg" > "TrashPanda-$VERSION.dmg.sha256")
+          cp "$DMG" build/TrashPanda.dmg
+          ls -l build/*.dmg
+
+      - name: Publish the GitHub Release
+        if: ${{ needs.decide.outputs.dry != 'true' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          PREV="$(git ls-remote --tags --refs "https://github.com/$GH_REPO" 'v*' | sed 's#.*refs/tags/##' | grep -vx "v$VERSION" | sort -V | tail -1 || true)"
+          {
+            echo "Trash Panda $VERSION."
+            echo
+            echo "- **Mac menu bar app:** open TrashPanda.dmg and drag Trash Panda to Applications. It is not notarized: on first open, allow it in System Settings, Privacy & Security."
+            echo "- **Engine:** \`npm install --global @oficiallyakshay/trash-panda\`, then \`trash-panda setup\`."
+            [ -z "$PREV" ] || echo "- **Changes:** https://github.com/$GH_REPO/compare/$PREV...v$VERSION"
+          } > "$RUNNER_TEMP/notes.md"
+          gh release create "v$VERSION" "build/TrashPanda-$VERSION.dmg" "build/TrashPanda-$VERSION.dmg.sha256" build/TrashPanda.dmg \
+            --target "$SHA" --title "Trash Panda $VERSION" --notes-file "$RUNNER_TEMP/notes.md" --latest
+
+      - name: Check that the download resolves
+        if: ${{ needs.decide.outputs.dry != 'true' }}
+        env:
+          GH_REPO: ${{ github.repository }}
+        run: |
+          URL="https://github.com/$GH_REPO/releases/latest/download/TrashPanda.dmg"
+          for _ in $(seq 1 12); do
+            CODE="$(curl -sSL -o /dev/null -w '%{http_code}' --max-time 60 "$URL" || true)"
+            [ "$CODE" = 200 ] && { echo "::notice::released v$VERSION: $URL answers 200"; exit 0; }
+            sleep 10
+          done
+          echo "::error::$URL answers $CODE"; exit 1
+
+      - name: Keep the logs
+        if: ${{ always() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: app-release-logs
+          path: build/bundle.log
+          if-no-files-found: ignore
+          retention-days: 7
