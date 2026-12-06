@@ -1,0 +1,237 @@
+# Mac app release (open-sourcerer templates/app-release.yml): each version also becomes a GitHub Release that holds
+# the Mac app as a disk image. The site's Download buttons fetch the fixed name
+# https://github.com/<repo>/releases/latest/download/<DMG_BASE>.dmg, which always resolves to the newest release.
+# Per app, only the four values under `env:` below change.
+#
+# Runs after `ci` passes on a push to main, or by hand. It is due when package.json's version has no GitHub Release
+# yet. The app is built from the version's tag (made by the npm release) when it exists, else from the tip of main,
+# and the release is created on that commit. A version is never reused: an existing release means nothing is due.
+# The build needs Xcode (SwiftUI's macros are not in the Command Line Tools), so it runs on a macOS runner.
+# The app and the disk image are signed with the Developer ID Application certificate, notarized and stapled, so
+# Gatekeeper opens them with no warning. Secrets live only in the `release` environment: MACOS_SIGN_P12_BASE64,
+# MACOS_SIGN_P12_PASSWORD (the certificate and its key), ASC_KEY_P8, ASC_KEY_ID, ASC_ISSUER_ID (the App Store Connect
+# API key that notarytool uses). A dry run signs and notarizes too, and publishes nothing.
+# Dry run (builds and checks, publishes nothing): gh workflow run app-release.yml -f dry_run=true
+name: app-release
+
+on:
+  # Only a push to main that ci passed starts a release, and the release job holds no secret beyond this run's token.
+  workflow_run: # zizmor: ignore[dangerous-triggers]
+    workflows: [ci]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Build and check the disk image, publish nothing
+        type: boolean
+        default: true
+
+permissions: {}
+
+env:
+  APP_NAME: Trash Panda            # the bundle is "<APP_NAME>.app" and the release title "<APP_NAME> <version>"
+  APP_BINARY: TrashPanda           # Contents/MacOS/<APP_BINARY>
+  DMG_BASE: TrashPanda             # <DMG_BASE>-<version>.dmg and the fixed <DMG_BASE>.dmg
+  BUILD_COMMAND: bash mac/bundle.sh build   # must leave build/<APP_NAME>.app
+  INSTALL_NOTE: "Engine: `npm install --global @oficiallyakshay/trash-panda`, then `trash-panda setup`."
+
+concurrency:
+  group: app-release
+  cancel-in-progress: false
+
+jobs:
+  decide:
+    if: ${{ github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.head_repository.full_name == github.repository) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      due: ${{ steps.decide.outputs.due }}
+      version: ${{ steps.decide.outputs.version }}
+      sha: ${{ steps.decide.outputs.sha }}
+      dry: ${{ steps.decide.outputs.dry }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - id: decide
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+          DRY: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run || 'false' }}
+        run: |
+          echo "dry=$DRY" >> "$GITHUB_OUTPUT"
+          echo "due=false" >> "$GITHUB_OUTPUT"
+          TIP="$(git ls-remote origin refs/heads/main | cut -f1)"
+          if [ "$RUN_SHA" != "$TIP" ]; then
+            echo "::notice::${RUN_SHA:0:7} is no longer the tip of main (${TIP:0:7}); the run for the newer commit decides"
+            exit 0
+          fi
+          VERSION="$(git show "$RUN_SHA:package.json" | node -p 'JSON.parse(require("fs").readFileSync(0, "utf8")).version')"
+          case "$VERSION" in [0-9]*.[0-9]*.[0-9]*) ;; *) echo "::error::package.json version $VERSION is not major.minor.patch"; exit 1 ;; esac
+          if gh release view "v$VERSION" >/dev/null 2>&1 && [ "$DRY" != "true" ]; then
+            echo "::notice::nothing due: v$VERSION already has a GitHub Release"
+            exit 0
+          fi
+          # Build from the version's tag when the npm release made one, so the app matches the published package.
+          SHA="$RUN_SHA"
+          if git rev-parse -q --verify "refs/tags/v$VERSION" >/dev/null; then
+            SHA="$(git rev-list -n 1 "v$VERSION")"
+            git merge-base --is-ancestor "$SHA" "$RUN_SHA" || { echo "::error::v$VERSION is not an ancestor of main's tip"; exit 1; }
+          fi
+          echo "::notice::app release due: v$VERSION from ${SHA:0:7} (dry run: $DRY)"
+          { echo "due=true"; echo "version=$VERSION"; echo "sha=$SHA"; } >> "$GITHUB_OUTPUT"
+
+  release:
+    needs: decide
+    if: ${{ needs.decide.outputs.due == 'true' }}
+    runs-on: macos-26
+    timeout-minutes: 60
+    environment: release
+    permissions:
+      contents: write # the GitHub Release and, when the npm release made none, its tag
+    env:
+      VERSION: ${{ needs.decide.outputs.version }}
+      SHA: ${{ needs.decide.outputs.sha }}
+      DRY: ${{ needs.decide.outputs.dry }}
+      # The one certificate the app is signed with. Any other identity in the imported file stops the run.
+      EXPECTED_SHA1: 47665743685FFE7EBA085B238DF1714B730E55AD
+      KEYCHAIN: ${{ github.workspace }}/../signing.keychain-db
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ needs.decide.outputs.sha }}
+          persist-credentials: false
+
+      - name: Toolchain
+        run: |
+          xcodebuild -version
+          swift --version
+
+      - name: Build the app
+        run: |
+          mkdir -p build
+          $BUILD_COMMAND 2>&1 | tee build/bundle.log
+          APP="build/$APP_NAME.app"
+          [ -x "$APP/Contents/MacOS/$APP_BINARY" ] || { echo "::error::the app was not built"; exit 1; }
+          GOT="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Contents/Info.plist")"
+          [ "$GOT" = "$VERSION" ] || { echo "::error::the app says $GOT, not $VERSION"; exit 1; }
+
+      - name: Import the signing identity into a temporary keychain
+        env:
+          MACOS_SIGN_P12_BASE64: ${{ secrets.MACOS_SIGN_P12_BASE64 }}
+          MACOS_SIGN_P12_PASSWORD: ${{ secrets.MACOS_SIGN_P12_PASSWORD }}
+        run: |
+          [ -n "$MACOS_SIGN_P12_BASE64" ] && [ -n "$MACOS_SIGN_P12_PASSWORD" ] || { echo "::error::the signing secrets are not set in the release environment"; exit 1; }
+          KEYCHAIN_PASSWORD="$(openssl rand -base64 24)"
+          printf '%s' "$MACOS_SIGN_P12_BASE64" | base64 --decode > "$RUNNER_TEMP/signing.p12"
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security import "$RUNNER_TEMP/signing.p12" -P "$MACOS_SIGN_P12_PASSWORD" -f pkcs12 -A -T /usr/bin/codesign -k "$KEYCHAIN" >/dev/null
+          rm -f "$RUNNER_TEMP/signing.p12"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN" >/dev/null
+          # shellcheck disable=SC2046
+          security list-keychains -d user -s "$KEYCHAIN" $(security list-keychains -d user | tr -d '"')
+          FOUND="$(security find-identity -v -p codesigning "$KEYCHAIN" | grep -F 'Developer ID Application' | awk '{print $2}')"
+          [ "$FOUND" = "$EXPECTED_SHA1" ] || { echo "::error::the imported identity is not the pinned Developer ID Application certificate"; exit 1; }
+          echo "signing identity $FOUND imported"
+
+      - name: Sign the app with Developer ID and notarize it
+        env:
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+        run: |
+          [ -n "$ASC_KEY_P8" ] && [ -n "$ASC_KEY_ID" ] && [ -n "$ASC_ISSUER_ID" ] || { echo "::error::the notarization secrets are not set in the release environment"; exit 1; }
+          printf '%s\n' "$ASC_KEY_P8" > "$RUNNER_TEMP/notary.p8"
+          APP="build/$APP_NAME.app"
+          codesign --force --options runtime --timestamp --keychain "$KEYCHAIN" --sign "$EXPECTED_SHA1" "$APP"
+          codesign --verify --deep --strict --verbose=2 "$APP"
+          ditto -c -k --keepParent "$APP" build/notarize.zip
+          xcrun notarytool submit build/notarize.zip --key "$RUNNER_TEMP/notary.p8" --key-id "$ASC_KEY_ID" --issuer "$ASC_ISSUER_ID" --wait --timeout 30m --output-format json > build/notary-app.json || { cat build/notary-app.json; exit 1; }
+          STATUS="$(plutil -extract status raw -o - build/notary-app.json)"
+          [ "$STATUS" = "Accepted" ] || { cat build/notary-app.json; xcrun notarytool log "$(plutil -extract id raw -o - build/notary-app.json)" --key "$RUNNER_TEMP/notary.p8" --key-id "$ASC_KEY_ID" --issuer "$ASC_ISSUER_ID" || true; echo "::error::notarization of the app ended with $STATUS"; exit 1; }
+          xcrun stapler staple "$APP"
+          spctl -a -t exec -vv "$APP"
+          rm -f build/notarize.zip
+
+      - name: Make, sign and notarize the disk image
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+        run: |
+          STAGE="build/dmg-stage"
+          DMG="build/$DMG_BASE-$VERSION.dmg"
+          rm -rf "$STAGE" "$DMG"
+          mkdir -p "$STAGE"
+          ditto "build/$APP_NAME.app" "$STAGE/$APP_NAME.app"
+          ln -s /Applications "$STAGE/Applications"
+          hdiutil create -volname "$APP_NAME $VERSION" -srcfolder "$STAGE" -ov -format UDZO "$DMG"
+          hdiutil verify "$DMG"
+          codesign --force --timestamp --keychain "$KEYCHAIN" --sign "$EXPECTED_SHA1" "$DMG"
+          xcrun notarytool submit "$DMG" --key "$RUNNER_TEMP/notary.p8" --key-id "$ASC_KEY_ID" --issuer "$ASC_ISSUER_ID" --wait --timeout 30m --output-format json > build/notary-dmg.json || { cat build/notary-dmg.json; exit 1; }
+          [ "$(plutil -extract status raw -o - build/notary-dmg.json)" = "Accepted" ] || { cat build/notary-dmg.json; echo "::error::notarization of the disk image was not accepted"; exit 1; }
+          xcrun stapler staple "$DMG"
+          spctl -a -t open --context context:primary-signature -vv "$DMG"
+          (cd build && shasum -a 256 "$DMG_BASE-$VERSION.dmg" > "$DMG_BASE-$VERSION.dmg.sha256")
+          cp "$DMG" "build/$DMG_BASE.dmg"
+          ls -l build/*.dmg
+
+      - name: Publish the GitHub Release
+        if: ${{ needs.decide.outputs.dry != 'true' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          PREV="$(git ls-remote --tags --refs "https://github.com/$GH_REPO" 'v*' | sed 's#.*refs/tags/##' | grep -vx "v$VERSION" | sort -V | tail -1 || true)"
+          {
+            echo "$APP_NAME $VERSION."
+            echo
+            echo "- **Mac menu bar app:** open $DMG_BASE.dmg and drag $APP_NAME to Applications. It is signed with Developer ID and notarized by Apple."
+            [ -z "$INSTALL_NOTE" ] || echo "- $INSTALL_NOTE"
+            [ -z "$PREV" ] || echo "- **Changes:** https://github.com/$GH_REPO/compare/$PREV...v$VERSION"
+          } > "$RUNNER_TEMP/notes.md"
+          gh release create "v$VERSION" "build/$DMG_BASE-$VERSION.dmg" "build/$DMG_BASE-$VERSION.dmg.sha256" "build/$DMG_BASE.dmg" \
+            --target "$SHA" --title "$APP_NAME $VERSION" --notes-file "$RUNNER_TEMP/notes.md" --latest
+
+      - name: Check that the download resolves
+        if: ${{ needs.decide.outputs.dry != 'true' }}
+        env:
+          GH_REPO: ${{ github.repository }}
+        run: |
+          URL="https://github.com/$GH_REPO/releases/latest/download/$DMG_BASE.dmg"
+          for _ in $(seq 1 12); do
+            CODE="$(curl -sSL -o /dev/null -w '%{http_code}' --max-time 60 "$URL" || true)"
+            [ "$CODE" = 200 ] && { echo "::notice::released v$VERSION: $URL answers 200"; exit 0; }
+            sleep 10
+          done
+          echo "::error::$URL answers $CODE"; exit 1
+
+      - name: Remove the temporary keychain and key
+        if: ${{ always() }}
+        run: |
+          security delete-keychain "$KEYCHAIN" 2>/dev/null || true
+          rm -f "$RUNNER_TEMP/signing.p12" "$RUNNER_TEMP/notary.p8"
+
+      - name: Keep the logs
+        if: ${{ always() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: app-release-logs
+          path: |
+            build/bundle.log
+            build/notary-*.json
+          if-no-files-found: ignore
+          retention-days: 7
