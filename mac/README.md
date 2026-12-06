@@ -38,6 +38,8 @@ The package needs macOS 14 and the Swift tools. It adds no package dependency. O
 swift build --package-path mac
 ```
 
+The build needs Xcode: the Command Line Tools have no SwiftUI macro plugin, so `@State` does not compile with them. Each release's disk image is built on a macOS runner by `.github/workflows/app-release.yml`, and the site's Download buttons fetch `TrashPanda.dmg` from the newest GitHub Release.
+
 ## Test
 
 The tests use Swift Testing. With only the command line tools installed (no Xcode), point the compiler and linker at the tools' frameworks:
