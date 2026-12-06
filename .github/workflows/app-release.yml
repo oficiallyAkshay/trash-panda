@@ -203,10 +203,10 @@ jobs:
             [ -z "$INSTALL_NOTE" ] || echo "- $INSTALL_NOTE"
             [ -z "$PREV" ] || echo "- **Changes:** https://github.com/$GH_REPO/compare/$PREV...v$VERSION"
           } > "$RUNNER_TEMP/notes.md"
-          gh release create "v$VERSION" "build/$DMG_BASE-$VERSION.dmg" "build/$DMG_BASE-$VERSION.dmg.sha256" "build/$DMG_BASE.dmg" \
-            $(git ls-remote --exit-code --tags "https://github.com/$GH_REPO" "refs/tags/v$VERSION" >/dev/null && echo --verify-tag || echo --target "$SHA") \
-            --title "$APP_NAME $VERSION" --notes-file "$RUNNER_TEMP/notes.md" --latest
           # An existing tag gets no --target: GitHub refuses the run token a release that names an older commit when workflow files changed after it.
+          if git ls-remote --exit-code --tags "https://github.com/$GH_REPO" "refs/tags/v$VERSION" >/dev/null; then at=(--verify-tag); else at=(--target "$SHA"); fi
+          gh release create "v$VERSION" "build/$DMG_BASE-$VERSION.dmg" "build/$DMG_BASE-$VERSION.dmg.sha256" "build/$DMG_BASE.dmg" "${at[@]}" \
+            --title "$APP_NAME $VERSION" --notes-file "$RUNNER_TEMP/notes.md" --latest
 
       - name: Check that the download resolves
         if: ${{ needs.decide.outputs.dry != 'true' }}
