@@ -94,7 +94,7 @@ jobs:
     needs: decide
     if: ${{ needs.decide.outputs.due == 'true' }}
     runs-on: macos-26
-    timeout-minutes: 60
+    timeout-minutes: 330  # the first notarization of a new developer account can take hours; later ones take minutes
     environment: release
     permissions:
       contents: write # the GitHub Release and, when the npm release made none, its tag
@@ -160,7 +160,7 @@ jobs:
           codesign --force --options runtime --timestamp --keychain "$KEYCHAIN" --sign "$EXPECTED_SHA1" "$APP"
           codesign --verify --deep --strict --verbose=2 "$APP"
           ditto -c -k --keepParent "$APP" build/notarize.zip
-          xcrun notarytool submit build/notarize.zip --key "$RUNNER_TEMP/notary.p8" --key-id "$ASC_KEY_ID" --issuer "$ASC_ISSUER_ID" --wait --timeout 30m --output-format json > build/notary-app.json || { cat build/notary-app.json; exit 1; }
+          xcrun notarytool submit build/notarize.zip --key "$RUNNER_TEMP/notary.p8" --key-id "$ASC_KEY_ID" --issuer "$ASC_ISSUER_ID" --wait --timeout 150m --output-format json > build/notary-app.json || { cat build/notary-app.json; exit 1; }
           STATUS="$(plutil -extract status raw -o - build/notary-app.json)"
           [ "$STATUS" = "Accepted" ] || { cat build/notary-app.json; xcrun notarytool log "$(plutil -extract id raw -o - build/notary-app.json)" --key "$RUNNER_TEMP/notary.p8" --key-id "$ASC_KEY_ID" --issuer "$ASC_ISSUER_ID" || true; echo "::error::notarization of the app ended with $STATUS"; exit 1; }
           xcrun stapler staple "$APP"
@@ -181,7 +181,7 @@ jobs:
           hdiutil create -volname "$APP_NAME $VERSION" -srcfolder "$STAGE" -ov -format UDZO "$DMG"
           hdiutil verify "$DMG"
           codesign --force --timestamp --keychain "$KEYCHAIN" --sign "$EXPECTED_SHA1" "$DMG"
-          xcrun notarytool submit "$DMG" --key "$RUNNER_TEMP/notary.p8" --key-id "$ASC_KEY_ID" --issuer "$ASC_ISSUER_ID" --wait --timeout 30m --output-format json > build/notary-dmg.json || { cat build/notary-dmg.json; exit 1; }
+          xcrun notarytool submit "$DMG" --key "$RUNNER_TEMP/notary.p8" --key-id "$ASC_KEY_ID" --issuer "$ASC_ISSUER_ID" --wait --timeout 150m --output-format json > build/notary-dmg.json || { cat build/notary-dmg.json; exit 1; }
           [ "$(plutil -extract status raw -o - build/notary-dmg.json)" = "Accepted" ] || { cat build/notary-dmg.json; echo "::error::notarization of the disk image was not accepted"; exit 1; }
           xcrun stapler staple "$DMG"
           spctl -a -t open --context context:primary-signature -vv "$DMG"
