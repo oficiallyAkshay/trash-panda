@@ -1,6 +1,7 @@
-# Mac app release: each npm version also becomes a GitHub Release that holds the menu bar app as a disk image.
-# The site's Download buttons fetch the fixed name: https://github.com/<repo>/releases/latest/download/TrashPanda.dmg
-# always resolves to the newest release.
+# Mac app release (open-sourcerer templates/app-release.yml): each version also becomes a GitHub Release that holds
+# the Mac app as a disk image. The site's Download buttons fetch the fixed name
+# https://github.com/<repo>/releases/latest/download/<DMG_BASE>.dmg, which always resolves to the newest release.
+# Per app, only the four values under `env:` below change.
 #
 # Runs after `ci` passes on a push to main, or by hand. It is due when package.json's version has no GitHub Release
 # yet. The app is built from the version's tag (made by the npm release) when it exists, else from the tip of main,
@@ -27,6 +28,13 @@ on:
         default: true
 
 permissions: {}
+
+env:
+  APP_NAME: Trash Panda            # the bundle is "<APP_NAME>.app" and the release title "<APP_NAME> <version>"
+  APP_BINARY: TrashPanda           # Contents/MacOS/<APP_BINARY>
+  DMG_BASE: TrashPanda             # <DMG_BASE>-<version>.dmg and the fixed <DMG_BASE>.dmg
+  BUILD_COMMAND: bash mac/bundle.sh build   # must leave build/<APP_NAME>.app
+  INSTALL_NOTE: "Engine: `npm install --global @oficiallyakshay/trash-panda`, then `trash-panda setup`."
 
 concurrency:
   group: app-release
@@ -111,12 +119,12 @@ jobs:
           xcodebuild -version
           swift --version
 
-      - name: Build the app (mac/bundle.sh)
+      - name: Build the app
         run: |
           mkdir -p build
-          bash mac/bundle.sh build 2>&1 | tee build/bundle.log
-          APP="build/Trash Panda.app"
-          [ -x "$APP/Contents/MacOS/TrashPanda" ] || { echo "::error::the app was not built"; exit 1; }
+          $BUILD_COMMAND 2>&1 | tee build/bundle.log
+          APP="build/$APP_NAME.app"
+          [ -x "$APP/Contents/MacOS/$APP_BINARY" ] || { echo "::error::the app was not built"; exit 1; }
           GOT="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Contents/Info.plist")"
           [ "$GOT" = "$VERSION" ] || { echo "::error::the app says $GOT, not $VERSION"; exit 1; }
 
@@ -148,7 +156,7 @@ jobs:
         run: |
           [ -n "$ASC_KEY_P8" ] && [ -n "$ASC_KEY_ID" ] && [ -n "$ASC_ISSUER_ID" ] || { echo "::error::the notarization secrets are not set in the release environment"; exit 1; }
           printf '%s\n' "$ASC_KEY_P8" > "$RUNNER_TEMP/notary.p8"
-          APP="build/Trash Panda.app"
+          APP="build/$APP_NAME.app"
           codesign --force --options runtime --timestamp --keychain "$KEYCHAIN" --sign "$EXPECTED_SHA1" "$APP"
           codesign --verify --deep --strict --verbose=2 "$APP"
           ditto -c -k --keepParent "$APP" build/notarize.zip
@@ -165,20 +173,20 @@ jobs:
           ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
         run: |
           STAGE="build/dmg-stage"
-          DMG="build/TrashPanda-$VERSION.dmg"
+          DMG="build/$DMG_BASE-$VERSION.dmg"
           rm -rf "$STAGE" "$DMG"
           mkdir -p "$STAGE"
-          ditto "build/Trash Panda.app" "$STAGE/Trash Panda.app"
+          ditto "build/$APP_NAME.app" "$STAGE/$APP_NAME.app"
           ln -s /Applications "$STAGE/Applications"
-          hdiutil create -volname "Trash Panda $VERSION" -srcfolder "$STAGE" -ov -format UDZO "$DMG"
+          hdiutil create -volname "$APP_NAME $VERSION" -srcfolder "$STAGE" -ov -format UDZO "$DMG"
           hdiutil verify "$DMG"
           codesign --force --timestamp --keychain "$KEYCHAIN" --sign "$EXPECTED_SHA1" "$DMG"
           xcrun notarytool submit "$DMG" --key "$RUNNER_TEMP/notary.p8" --key-id "$ASC_KEY_ID" --issuer "$ASC_ISSUER_ID" --wait --timeout 30m --output-format json > build/notary-dmg.json || { cat build/notary-dmg.json; exit 1; }
           [ "$(plutil -extract status raw -o - build/notary-dmg.json)" = "Accepted" ] || { cat build/notary-dmg.json; echo "::error::notarization of the disk image was not accepted"; exit 1; }
           xcrun stapler staple "$DMG"
           spctl -a -t open --context context:primary-signature -vv "$DMG"
-          (cd build && shasum -a 256 "TrashPanda-$VERSION.dmg" > "TrashPanda-$VERSION.dmg.sha256")
-          cp "$DMG" build/TrashPanda.dmg
+          (cd build && shasum -a 256 "$DMG_BASE-$VERSION.dmg" > "$DMG_BASE-$VERSION.dmg.sha256")
+          cp "$DMG" "build/$DMG_BASE.dmg"
           ls -l build/*.dmg
 
       - name: Publish the GitHub Release
@@ -189,21 +197,21 @@ jobs:
         run: |
           PREV="$(git ls-remote --tags --refs "https://github.com/$GH_REPO" 'v*' | sed 's#.*refs/tags/##' | grep -vx "v$VERSION" | sort -V | tail -1 || true)"
           {
-            echo "Trash Panda $VERSION."
+            echo "$APP_NAME $VERSION."
             echo
-            echo "- **Mac menu bar app:** open TrashPanda.dmg and drag Trash Panda to Applications. It is signed with Developer ID and notarized by Apple."
-            echo "- **Engine:** \`npm install --global @oficiallyakshay/trash-panda\`, then \`trash-panda setup\`."
+            echo "- **Mac menu bar app:** open $DMG_BASE.dmg and drag $APP_NAME to Applications. It is signed with Developer ID and notarized by Apple."
+            [ -z "$INSTALL_NOTE" ] || echo "- $INSTALL_NOTE"
             [ -z "$PREV" ] || echo "- **Changes:** https://github.com/$GH_REPO/compare/$PREV...v$VERSION"
           } > "$RUNNER_TEMP/notes.md"
-          gh release create "v$VERSION" "build/TrashPanda-$VERSION.dmg" "build/TrashPanda-$VERSION.dmg.sha256" build/TrashPanda.dmg \
-            --target "$SHA" --title "Trash Panda $VERSION" --notes-file "$RUNNER_TEMP/notes.md" --latest
+          gh release create "v$VERSION" "build/$DMG_BASE-$VERSION.dmg" "build/$DMG_BASE-$VERSION.dmg.sha256" "build/$DMG_BASE.dmg" \
+            --target "$SHA" --title "$APP_NAME $VERSION" --notes-file "$RUNNER_TEMP/notes.md" --latest
 
       - name: Check that the download resolves
         if: ${{ needs.decide.outputs.dry != 'true' }}
         env:
           GH_REPO: ${{ github.repository }}
         run: |
-          URL="https://github.com/$GH_REPO/releases/latest/download/TrashPanda.dmg"
+          URL="https://github.com/$GH_REPO/releases/latest/download/$DMG_BASE.dmg"
           for _ in $(seq 1 12); do
             CODE="$(curl -sSL -o /dev/null -w '%{http_code}' --max-time 60 "$URL" || true)"
             [ "$CODE" = 200 ] && { echo "::notice::released v$VERSION: $URL answers 200"; exit 0; }
