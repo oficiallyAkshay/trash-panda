@@ -94,7 +94,7 @@ jobs:
     needs: decide
     if: ${{ needs.decide.outputs.due == 'true' }}
     runs-on: macos-26
-    timeout-minutes: 60
+    timeout-minutes: 330  # the first notarization of a new developer account can take hours; later ones take minutes
     environment: release
     permissions:
       contents: write # the GitHub Release and, when the npm release made none, its tag
@@ -134,14 +134,14 @@ jobs:
           MACOS_SIGN_P12_PASSWORD: ${{ secrets.MACOS_SIGN_P12_PASSWORD }}
         run: |
           [ -n "$MACOS_SIGN_P12_BASE64" ] && [ -n "$MACOS_SIGN_P12_PASSWORD" ] || { echo "::error::the signing secrets are not set in the release environment"; exit 1; }
-          KEYCHAIN_PASSWORD="$(openssl rand -base64 24)"
+          KEYCHAIN_UNLOCK="$(openssl rand -base64 24)"
           printf '%s' "$MACOS_SIGN_P12_BASE64" | base64 --decode > "$RUNNER_TEMP/signing.p12"
-          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security create-keychain -p "$KEYCHAIN_UNLOCK" "$KEYCHAIN"
           security set-keychain-settings -lut 21600 "$KEYCHAIN"
-          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security unlock-keychain -p "$KEYCHAIN_UNLOCK" "$KEYCHAIN"
           security import "$RUNNER_TEMP/signing.p12" -P "$MACOS_SIGN_P12_PASSWORD" -f pkcs12 -A -T /usr/bin/codesign -k "$KEYCHAIN" >/dev/null
           rm -f "$RUNNER_TEMP/signing.p12"
-          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN" >/dev/null
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KEYCHAIN_UNLOCK" "$KEYCHAIN" >/dev/null
           # shellcheck disable=SC2046
           security list-keychains -d user -s "$KEYCHAIN" $(security list-keychains -d user | tr -d '"')
           FOUND="$(security find-identity -v -p codesigning "$KEYCHAIN" | grep -F 'Developer ID Application' | awk '{print $2}')"
@@ -160,7 +160,7 @@ jobs:
           codesign --force --options runtime --timestamp --keychain "$KEYCHAIN" --sign "$EXPECTED_SHA1" "$APP"
           codesign --verify --deep --strict --verbose=2 "$APP"
           ditto -c -k --keepParent "$APP" build/notarize.zip
-          xcrun notarytool submit build/notarize.zip --key "$RUNNER_TEMP/notary.p8" --key-id "$ASC_KEY_ID" --issuer "$ASC_ISSUER_ID" --wait --timeout 30m --output-format json > build/notary-app.json || { cat build/notary-app.json; exit 1; }
+          xcrun notarytool submit build/notarize.zip --key "$RUNNER_TEMP/notary.p8" --key-id "$ASC_KEY_ID" --issuer "$ASC_ISSUER_ID" --wait --timeout 150m --output-format json > build/notary-app.json || { cat build/notary-app.json; exit 1; }
           STATUS="$(plutil -extract status raw -o - build/notary-app.json)"
           [ "$STATUS" = "Accepted" ] || { cat build/notary-app.json; xcrun notarytool log "$(plutil -extract id raw -o - build/notary-app.json)" --key "$RUNNER_TEMP/notary.p8" --key-id "$ASC_KEY_ID" --issuer "$ASC_ISSUER_ID" || true; echo "::error::notarization of the app ended with $STATUS"; exit 1; }
           xcrun stapler staple "$APP"
@@ -181,7 +181,7 @@ jobs:
           hdiutil create -volname "$APP_NAME $VERSION" -srcfolder "$STAGE" -ov -format UDZO "$DMG"
           hdiutil verify "$DMG"
           codesign --force --timestamp --keychain "$KEYCHAIN" --sign "$EXPECTED_SHA1" "$DMG"
-          xcrun notarytool submit "$DMG" --key "$RUNNER_TEMP/notary.p8" --key-id "$ASC_KEY_ID" --issuer "$ASC_ISSUER_ID" --wait --timeout 30m --output-format json > build/notary-dmg.json || { cat build/notary-dmg.json; exit 1; }
+          xcrun notarytool submit "$DMG" --key "$RUNNER_TEMP/notary.p8" --key-id "$ASC_KEY_ID" --issuer "$ASC_ISSUER_ID" --wait --timeout 150m --output-format json > build/notary-dmg.json || { cat build/notary-dmg.json; exit 1; }
           [ "$(plutil -extract status raw -o - build/notary-dmg.json)" = "Accepted" ] || { cat build/notary-dmg.json; echo "::error::notarization of the disk image was not accepted"; exit 1; }
           xcrun stapler staple "$DMG"
           spctl -a -t open --context context:primary-signature -vv "$DMG"
@@ -203,8 +203,10 @@ jobs:
             [ -z "$INSTALL_NOTE" ] || echo "- $INSTALL_NOTE"
             [ -z "$PREV" ] || echo "- **Changes:** https://github.com/$GH_REPO/compare/$PREV...v$VERSION"
           } > "$RUNNER_TEMP/notes.md"
-          gh release create "v$VERSION" "build/$DMG_BASE-$VERSION.dmg" "build/$DMG_BASE-$VERSION.dmg.sha256" "build/$DMG_BASE.dmg" \
-            --target "$SHA" --title "$APP_NAME $VERSION" --notes-file "$RUNNER_TEMP/notes.md" --latest
+          # An existing tag gets no --target: GitHub refuses the run token a release that names an older commit when workflow files changed after it.
+          if git ls-remote --exit-code --tags "https://github.com/$GH_REPO" "refs/tags/v$VERSION" >/dev/null; then at=(--verify-tag); else at=(--target "$SHA"); fi
+          gh release create "v$VERSION" "build/$DMG_BASE-$VERSION.dmg" "build/$DMG_BASE-$VERSION.dmg.sha256" "build/$DMG_BASE.dmg" "${at[@]}" \
+            --title "$APP_NAME $VERSION" --notes-file "$RUNNER_TEMP/notes.md" --latest
 
       - name: Check that the download resolves
         if: ${{ needs.decide.outputs.dry != 'true' }}
