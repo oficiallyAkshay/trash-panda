@@ -6,7 +6,10 @@
 # yet. The app is built from the version's tag (made by the npm release) when it exists, else from the tip of main,
 # and the release is created on that commit. A version is never reused: an existing release means nothing is due.
 # The build needs Xcode (SwiftUI's macros are not in the Command Line Tools), so it runs on a macOS runner.
-# The app is signed ad hoc (mac/bundle.sh) and not notarized: Gatekeeper asks the person to allow it on first open.
+# The app and the disk image are signed with the Developer ID Application certificate, notarized and stapled, so
+# Gatekeeper opens them with no warning. Secrets live only in the `release` environment: MACOS_SIGN_P12_BASE64,
+# MACOS_SIGN_P12_PASSWORD (the certificate and its key), ASC_KEY_P8, ASC_KEY_ID, ASC_ISSUER_ID (the App Store Connect
+# API key that notarytool uses). A dry run signs and notarizes too, and publishes nothing.
 # Dry run (builds and checks, publishes nothing): gh workflow run app-release.yml -f dry_run=true
 name: app-release
 
@@ -83,13 +86,17 @@ jobs:
     needs: decide
     if: ${{ needs.decide.outputs.due == 'true' }}
     runs-on: macos-26
-    timeout-minutes: 45
+    timeout-minutes: 60
+    environment: release
     permissions:
       contents: write # the GitHub Release and, when the npm release made none, its tag
     env:
       VERSION: ${{ needs.decide.outputs.version }}
       SHA: ${{ needs.decide.outputs.sha }}
       DRY: ${{ needs.decide.outputs.dry }}
+      # The one certificate the app is signed with. Any other identity in the imported file stops the run.
+      EXPECTED_SHA1: 47665743685FFE7EBA085B238DF1714B730E55AD
+      KEYCHAIN: ${{ github.workspace }}/../signing.keychain-db
     defaults:
       run:
         shell: bash
@@ -112,9 +119,50 @@ jobs:
           [ -x "$APP/Contents/MacOS/TrashPanda" ] || { echo "::error::the app was not built"; exit 1; }
           GOT="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Contents/Info.plist")"
           [ "$GOT" = "$VERSION" ] || { echo "::error::the app says $GOT, not $VERSION"; exit 1; }
-          codesign --verify --deep --strict "$APP"
 
-      - name: Make the disk image
+      - name: Import the signing identity into a temporary keychain
+        env:
+          MACOS_SIGN_P12_BASE64: ${{ secrets.MACOS_SIGN_P12_BASE64 }}
+          MACOS_SIGN_P12_PASSWORD: ${{ secrets.MACOS_SIGN_P12_PASSWORD }}
+        run: |
+          [ -n "$MACOS_SIGN_P12_BASE64" ] && [ -n "$MACOS_SIGN_P12_PASSWORD" ] || { echo "::error::the signing secrets are not set in the release environment"; exit 1; }
+          KEYCHAIN_PASSWORD="$(openssl rand -base64 24)"
+          printf '%s' "$MACOS_SIGN_P12_BASE64" | base64 --decode > "$RUNNER_TEMP/signing.p12"
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security import "$RUNNER_TEMP/signing.p12" -P "$MACOS_SIGN_P12_PASSWORD" -f pkcs12 -A -T /usr/bin/codesign -k "$KEYCHAIN" >/dev/null
+          rm -f "$RUNNER_TEMP/signing.p12"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN" >/dev/null
+          # shellcheck disable=SC2046
+          security list-keychains -d user -s "$KEYCHAIN" $(security list-keychains -d user | tr -d '"')
+          FOUND="$(security find-identity -v -p codesigning "$KEYCHAIN" | grep -F 'Developer ID Application' | awk '{print $2}')"
+          [ "$FOUND" = "$EXPECTED_SHA1" ] || { echo "::error::the imported identity is not the pinned Developer ID Application certificate"; exit 1; }
+          echo "signing identity $FOUND imported"
+
+      - name: Sign the app with Developer ID and notarize it
+        env:
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+        run: |
+          [ -n "$ASC_KEY_P8" ] && [ -n "$ASC_KEY_ID" ] && [ -n "$ASC_ISSUER_ID" ] || { echo "::error::the notarization secrets are not set in the release environment"; exit 1; }
+          printf '%s\n' "$ASC_KEY_P8" > "$RUNNER_TEMP/notary.p8"
+          APP="build/Trash Panda.app"
+          codesign --force --options runtime --timestamp --keychain "$KEYCHAIN" --sign "$EXPECTED_SHA1" "$APP"
+          codesign --verify --deep --strict --verbose=2 "$APP"
+          ditto -c -k --keepParent "$APP" build/notarize.zip
+          xcrun notarytool submit build/notarize.zip --key "$RUNNER_TEMP/notary.p8" --key-id "$ASC_KEY_ID" --issuer "$ASC_ISSUER_ID" --wait --timeout 30m --output-format json > build/notary-app.json || { cat build/notary-app.json; exit 1; }
+          STATUS="$(plutil -extract status raw -o - build/notary-app.json)"
+          [ "$STATUS" = "Accepted" ] || { cat build/notary-app.json; xcrun notarytool log "$(plutil -extract id raw -o - build/notary-app.json)" --key "$RUNNER_TEMP/notary.p8" --key-id "$ASC_KEY_ID" --issuer "$ASC_ISSUER_ID" || true; echo "::error::notarization of the app ended with $STATUS"; exit 1; }
+          xcrun stapler staple "$APP"
+          spctl -a -t exec -vv "$APP"
+          rm -f build/notarize.zip
+
+      - name: Make, sign and notarize the disk image
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
         run: |
           STAGE="build/dmg-stage"
           DMG="build/TrashPanda-$VERSION.dmg"
@@ -124,6 +172,11 @@ jobs:
           ln -s /Applications "$STAGE/Applications"
           hdiutil create -volname "Trash Panda $VERSION" -srcfolder "$STAGE" -ov -format UDZO "$DMG"
           hdiutil verify "$DMG"
+          codesign --force --timestamp --keychain "$KEYCHAIN" --sign "$EXPECTED_SHA1" "$DMG"
+          xcrun notarytool submit "$DMG" --key "$RUNNER_TEMP/notary.p8" --key-id "$ASC_KEY_ID" --issuer "$ASC_ISSUER_ID" --wait --timeout 30m --output-format json > build/notary-dmg.json || { cat build/notary-dmg.json; exit 1; }
+          [ "$(plutil -extract status raw -o - build/notary-dmg.json)" = "Accepted" ] || { cat build/notary-dmg.json; echo "::error::notarization of the disk image was not accepted"; exit 1; }
+          xcrun stapler staple "$DMG"
+          spctl -a -t open --context context:primary-signature -vv "$DMG"
           (cd build && shasum -a 256 "TrashPanda-$VERSION.dmg" > "TrashPanda-$VERSION.dmg.sha256")
           cp "$DMG" build/TrashPanda.dmg
           ls -l build/*.dmg
@@ -138,7 +191,7 @@ jobs:
           {
             echo "Trash Panda $VERSION."
             echo
-            echo "- **Mac menu bar app:** open TrashPanda.dmg and drag Trash Panda to Applications. It is not notarized: on first open, allow it in System Settings, Privacy & Security."
+            echo "- **Mac menu bar app:** open TrashPanda.dmg and drag Trash Panda to Applications. It is signed with Developer ID and notarized by Apple."
             echo "- **Engine:** \`npm install --global @oficiallyakshay/trash-panda\`, then \`trash-panda setup\`."
             [ -z "$PREV" ] || echo "- **Changes:** https://github.com/$GH_REPO/compare/$PREV...v$VERSION"
           } > "$RUNNER_TEMP/notes.md"
@@ -158,11 +211,19 @@ jobs:
           done
           echo "::error::$URL answers $CODE"; exit 1
 
+      - name: Remove the temporary keychain and key
+        if: ${{ always() }}
+        run: |
+          security delete-keychain "$KEYCHAIN" 2>/dev/null || true
+          rm -f "$RUNNER_TEMP/signing.p12" "$RUNNER_TEMP/notary.p8"
+
       - name: Keep the logs
         if: ${{ always() }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: app-release-logs
-          path: build/bundle.log
+          path: |
+            build/bundle.log
+            build/notary-*.json
           if-no-files-found: ignore
           retention-days: 7
