@@ -177,9 +177,21 @@ jobs:
       - run: npm install --ignore-scripts --no-audit
       - run: npm audit --audit-level=high
 
+  # The Mac app's build and tests. SwiftUI needs a macOS runner, free in a public repository; a private one takes
+  # Linux and skips the steps: the job always runs, as the ci job fails on a skipped one.
+  mac:
+    runs-on: ${{ github.event.repository.private && 'ubuntu-latest' || 'macos-26' }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - if: runner.os == 'macOS'
+        run: swift test --package-path mac
+
   ci:
     if: always()
-    needs: [node-matrix, lint, test, test-macos, package, size, audit]
+    needs: [node-matrix, lint, test, test-macos, package, size, audit, mac]
     runs-on: ubuntu-latest
     steps:
       - name: Every job passed

@@ -84,7 +84,7 @@ public struct PanelView: View {
     private var chart: some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack {
-                Text("FREE SPACE").font(.system(size: 11)).tracking(0.5)
+                Text("Free space").font(.system(size: 11)).tracking(0.5)
                 Spacer()
                 Text("Today").font(.system(size: 11)).foregroundStyle(.primary)
                     .padding(.horizontal, 7).padding(.vertical, 1)
@@ -164,8 +164,8 @@ struct FreeSpaceChart: View {
                 ctx.draw(Text(name).font(.system(size: 9.5)).foregroundColor(color),
                          at: CGPoint(x: pl + w + 4, y: y(bytes)), anchor: .leading)
             }
-            mark(graph.lowBytes, "low", Color(white: 0.35))
-            mark(graph.criticalBytes, "critical", Palette.critical)
+            mark(graph.lowBytes, "Low", Color(white: 0.35))
+            mark(graph.criticalBytes, "Critical", Palette.critical)
 
             if let first = graph.points.first, let last = graph.points.last {
                 var area = Path()

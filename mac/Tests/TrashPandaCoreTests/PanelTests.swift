@@ -16,9 +16,9 @@ import Testing
 
     @Test func figures() {
         #expect(Runs.figure(Run(by: "hand", removed: 4, freedBytes: 600_000_000)).text == "+0.6 GB")
-        #expect(Runs.figure(Run(by: "hand")).text == "nothing to clear")
-        #expect(Runs.figure(Run(by: "schedule", preview: true, removed: 46)).text == "preview \u{B7} 46 items")
-        #expect(Runs.figure(Run(by: "schedule", preview: true, removed: 0)).text == "nothing to clear")
+        #expect(Runs.figure(Run(by: "hand")).text == "Nothing to clear")
+        #expect(Runs.figure(Run(by: "schedule", preview: true, removed: 46)).text == "Preview \u{B7} 46 items")
+        #expect(Runs.figure(Run(by: "schedule", preview: true, removed: 0)).text == "Nothing to clear")
     }
 
     @Test func rowsStartWithNextRunThenNewestFirst() {
@@ -26,8 +26,8 @@ import Testing
         #expect(rows.count == 7)
         #expect(rows[0].title == "Next run")
         #expect(rows[0].subtext == "4:42 PM \u{B7} every hour")
-        #expect(rows[0].figure == "in 52 min")
-        #expect(rows[1].title == "Garden planner" && rows[1].subtext == "3:48 PM" && rows[1].figure == "nothing to clear")
+        #expect(rows[0].figure == "In 52 min")
+        #expect(rows[1].title == "Garden planner" && rows[1].subtext == "3:48 PM" && rows[1].figure == "Nothing to clear")
         #expect(rows[2].title == "Mac menu bar app bundler" && rows[2].subtext == "3:42 PM" && rows[2].figure == "+0.6 GB")
         #expect(rows[2].hasGain)
         #expect(rows[6].title == "By hand" && rows[6].subtext == "3:04 PM" && rows[6].figure == "+28.3 GB")
@@ -192,10 +192,10 @@ import Testing
     @Test func panelSummaryForTheFixtureDay() {
         let s = PanelSummary.make(live: Fx.live, history: Fx.history, update: UpdateInfo.load(dir: Fx.dir), now: Fx.now, zone: Fx.utc)
         #expect(s.setUp && !s.running)
-        #expect(s.freeText == "56.7 GB" && s.ofText == "free of 494 GB")
+        #expect(s.freeText == "56.7 GB" && s.ofText == "Free of 494 GB")
         #expect(s.level == .low)
         #expect(s.clearedText == "28.9 GB cleared today")
-        #expect(s.updateText == "Up to date" && s.versionText == "v0.4.2" && !s.updateReady)
+        #expect(s.updateText == "Up to date" && s.versionText == "Version 0.4.2" && !s.updateReady)
     }
 
     @Test func panelSummaryWithoutLiveIsNotSetUp() {
