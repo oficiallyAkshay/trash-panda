@@ -205,6 +205,38 @@ import Testing
         #expect(s.updateText == "0.5.0 is ready" && s.updateReady)
     }
 
+    // MARK: the stopped engine
+
+    @Test func aLiveRecordOlderThanThreeTicksShowsTheEngineStopped() {
+        // The fixture's live.json was written at Fx.now; its next run is at 4:42 PM.
+        var live = Fx.live
+        live.running = true
+        let edge = Fx.now.addingTimeInterval(900), late = Fx.now.addingTimeInterval(901)
+        func summary(_ now: Date, _ tick: Int = 300) -> PanelSummary {
+            return PanelSummary.make(live: live, history: [], update: UpdateInfo(), now: now, zone: Fx.utc, tickSec: tick)
+        }
+        #expect(summary(edge).stoppedText == nil && summary(edge).running)
+        #expect(summary(late, 600).stoppedText == nil)
+        #expect(summary(late).stoppedText == "Cleanup has stopped. It last looked Dec 2, 3:50 PM. Run trash-panda setup in a terminal to fix it.")
+        #expect(!summary(late).running)
+        #expect(Runs.rows(live: live, history: [], now: edge, zone: Fx.utc).first?.title == "Next run")
+        #expect(Runs.rows(live: live, history: [], now: late, zone: Fx.utc).isEmpty)
+        #expect(MenuBarState.make(live: live, update: UpdateInfo(), now: edge) != .stopped)
+        #expect(MenuBarState.make(live: live, update: UpdateInfo(), now: late) == .stopped)
+        #expect(MenuBarState.make(live: live, update: UpdateInfo(), now: late, tickSec: 600) != .stopped)
+        #expect(MenuBarState.stopped.text == "Stopped")
+        // Not set up is its own message, never "stopped".
+        live.command = nil
+        #expect(summary(late).stoppedText == nil)
+    }
+
+    @Test func theTickIntervalComesFromTheSettings() {
+        #expect(Settings.parse(nil).tickSec == 300)
+        #expect(Settings.parse(Data(#"{"tickSec": 900, "preview": false}"#.utf8)).tickSec == 900)
+        let bad = Settings.parse(Data(#"{"tickSec": 5, "preview": false}"#.utf8))
+        #expect(bad.tickSec == 300 && bad.preview)
+    }
+
     // MARK: island or pill
 
     @Test func notchedScreenGetsAnIsland() {

@@ -1,7 +1,7 @@
 /**
  * test/update.test.mjs — the update notice, `trash-panda update` and the
  * opt-in automatic update, src/update.mjs. Every outside effect (npm, the new
- * version's commands, the notifier, a spawned process) is a stand-in.
+ * version's commands, a spawned process) is a stand-in.
  * Feature: update-command.
  */
 
@@ -14,7 +14,7 @@ import { test } from "node:test";
 import { DEFAULTS } from "../src/settings.mjs";
 import { acquireRunLock, lockHolder } from "../src/triggers.mjs";
 import { main } from "../scripts/claude-leftovers-cleanup.mjs";
-import { DAY_MS, execRun, installKind, isNewer, loadNotifier, maybeAutoUpdate, noticeAllowed, npmCommand, readPackage, readUpdateJson, showNotice, update, writeUpdateJson } from "../src/update.mjs";
+import { DAY_MS, checkUpdate, execRun, installKind, isNewer, maybeAutoUpdate, noticeAllowed, npmCommand, readPackage, readUpdateJson, showNotice, update, writeUpdateJson } from "../src/update.mjs";
 
 const SCRIPT = "scripts/claude-leftovers-cleanup.mjs";
 const alive = (pid) => pid === 424242 || pid === process.pid;
@@ -73,17 +73,18 @@ function fakeExec({ dir, latest = "1.1.0", fail = null, check = null, name = "tr
 const quiet = { log: () => {}, err: () => {} };
 const saveSetup = (dir) => writeFileSync(join(dir, "setup.json"), JSON.stringify({ format: 1, command: ["/opt/node/bin/node", "/x/scripts/claude-leftovers-cleanup.mjs"] }));
 
-function fakeNotifier(update) {
-	const made = [];
-	const factory = (opts) => {
-		const n = { opts, update, shown: null, notify(o) { n.shown = o; return n; } };
-		made.push(n);
-		return n;
+/** Stand-ins for the notice: what it printed and what it started. */
+function notice() {
+	const printed = [];
+	const spawned = [];
+	const spawnImpl = (cmd, args, opts) => {
+		spawned.push({ cmd, args, opts });
+		return { unref() {} };
 	};
-	return { factory, made };
+	return { printed, spawned, spawnImpl, print: (t) => printed.push(t), env: {}, isTTY: true, columns: 120 };
 }
 
-test("no-notice-without-a-terminal-in-json-or-with-the-notifier-off", async () => {
+test("no-notice-without-a-terminal-in-json-or-with-the-notifier-off", () => {
 	const { root, dir } = install();
 	const base = { argv: ["run"], env: {}, isTTY: true, kind: "global" };
 	assert.equal(noticeAllowed(base), true);
@@ -91,40 +92,52 @@ test("no-notice-without-a-terminal-in-json-or-with-the-notifier-off", async () =
 	assert.equal(noticeAllowed({ ...base, argv: ["--json"] }), false);
 	assert.equal(noticeAllowed({ ...base, env: { NO_UPDATE_NOTIFIER: "1" } }), false);
 	assert.equal(noticeAllowed({ ...base, env: { CI: "true" } }), false);
-	for (const argv of [["tick"], ["session-start"], ["--session-start"], ["watch"], ["_cleanup"], ["update"]]) assert.equal(noticeAllowed({ ...base, argv }), false, argv[0]);
+	for (const argv of [["tick"], ["session-start"], ["--session-start"], ["watch"], ["_cleanup"], ["_latest"], ["update"]]) assert.equal(noticeAllowed({ ...base, argv }), false, argv[0]);
 
-	// Silent cases never even load the notifier.
-	const off = fakeNotifier({ current: "1.0.0", latest: "1.1.0" });
-	assert.equal(await showNotice({ argv: ["run"], root, dir, env: {}, isTTY: false, notifierImpl: off.factory }), null);
-	assert.equal(await showNotice({ argv: ["run", "--json"], root, dir, env: {}, isTTY: true, notifierImpl: off.factory }), null);
-	assert.equal(await showNotice({ argv: ["run"], root, dir, env: { NO_UPDATE_NOTIFIER: "1" }, isTTY: true, notifierImpl: off.factory }), null);
-	assert.equal(off.made.length, 0);
+	writeUpdateJson(dir, { latest: "1.1.0" });
+	// Silent cases print nothing and start no check.
+	const off = notice();
+	assert.equal(showNotice({ ...off, argv: ["run"], root, dir, isTTY: false }), null);
+	assert.equal(showNotice({ ...off, argv: ["run", "--json"], root, dir }), null);
+	assert.equal(showNotice({ ...off, argv: ["run"], root, dir, env: { NO_UPDATE_NOTIFIER: "1" } }), null);
+	assert.deepEqual([off.printed, off.spawned], [[], []]);
 
-	// A terminal: one bordered notice naming both versions and the command.
-	const on = fakeNotifier({ current: "1.0.0", latest: "1.1.0" });
-	const text = await showNotice({ argv: ["run"], root, dir, env: {}, isTTY: true, notifierImpl: on.factory });
+	// A terminal: one notice naming both versions and the command.
+	const on = notice();
+	const text = showNotice({ ...on, argv: ["run"], root, dir });
 	assert.match(text, /1\.0\.0/);
 	assert.match(text, /1\.1\.0/);
 	assert.match(text, /trash-panda update/);
-	assert.equal(on.made[0].shown.message, text);
-	assert.equal(on.made[0].shown.defer, false);
+	assert.equal(on.printed.length, 1);
 
-	// A failed check prints nothing.
-	const broken = async () => {
-		throw new Error("no network");
+	// A failure prints nothing.
+	const broken = () => {
+		throw new Error("no spawn");
 	};
-	assert.equal(await showNotice({ argv: ["run"], root, dir, env: {}, isTTY: true, notifierImpl: broken }), null);
+	writeUpdateJson(dir, { checkedAt: null });
+	assert.equal(showNotice({ ...notice(), argv: ["run"], root, dir, spawnImpl: broken }), null);
 });
 
 test("one-background-check-a-day", async () => {
 	const { root, dir } = install();
-	const n = fakeNotifier(undefined);
-	assert.equal(await showNotice({ argv: [], root, dir, env: {}, isTTY: true, notifierImpl: n.factory }), null);
-	assert.equal(n.made.length, 1);
-	assert.equal(n.made[0].opts.updateCheckInterval, DAY_MS);
-	assert.deepEqual(n.made[0].opts.pkg, { name: "trash-panda", version: "1.0.0" });
-	assert.equal(n.made[0].shown, null, "no result yet: nothing shown, and nothing waited for");
-	assert.equal(DAY_MS, 24 * 60 * 60 * 1000);
+	const n = notice();
+	let t = Date.parse("2026-12-01T10:00:00Z");
+	const run = () => showNotice({ ...n, argv: [], root, dir, now: () => t });
+	assert.equal(run(), null, "no result yet: nothing shown, and nothing waited for");
+	assert.deepEqual(n.spawned[0].args, [join(root, SCRIPT), "_latest"]);
+	assert.deepEqual(n.spawned[0].opts, { detached: true, stdio: "ignore" });
+	t += DAY_MS - 1;
+	run();
+	assert.equal(n.spawned.length, 1);
+	t += 1;
+	run();
+	assert.equal(n.spawned.length, 2);
+
+	// The check saves what npm says; with no answer the last known version stays.
+	await checkUpdate({ dir, root, exec: fakeExec({ dir }).exec, now: () => t });
+	assert.deepEqual([readUpdateJson(dir).current, readUpdateJson(dir).latest], ["1.0.0", "1.1.0"]);
+	assert.deepEqual(await checkUpdate({ dir, root, exec: fakeExec({ dir, fail: "view" }).exec }), { error: "offline" });
+	assert.equal(readUpdateJson(dir).latest, "1.1.0");
 });
 
 test("a-failed-update-puts-everything-back", async () => {
@@ -187,6 +200,7 @@ test("a-swap-that-fails-halfway-keeps-the-installed-copy", async () => {
 	const kept = join(g.staging(), "old");
 	assert.equal(readFileSync(join(kept, SCRIPT), "utf8"), "old");
 	assert.ok(said.join("\n").includes(kept), said.join("\n"));
+	assert.ok(readUpdateJson(second.dir).lastError.includes(`kept in ${kept}`), readUpdateJson(second.dir).lastError);
 	assert.doesNotMatch(said.join("\n"), /still in place/);
 	assert.equal(readUpdateJson(second.dir).lastResult, "failed");
 	assert.equal(existsSync(join(second.dir, "lock")), false);
@@ -298,9 +312,10 @@ test("auto-update-off-does-nothing-and-on-runs-once-a-day", () => {
 test("a-copy-in-another-package-never-checks-or-updates", async () => {
 	const nested = install({ inPackage: true });
 	assert.equal(installKind(nested.root), "nested");
-	const n = fakeNotifier({ current: "1.0.0", latest: "1.1.0" });
-	assert.equal(await showNotice({ argv: [], root: nested.root, dir: nested.dir, env: {}, isTTY: true, notifierImpl: n.factory }), null);
-	assert.equal(n.made.length, 0, "no check");
+	const n = notice();
+	writeUpdateJson(nested.dir, { latest: "1.1.0" });
+	assert.equal(showNotice({ ...n, argv: [], root: nested.root, dir: nested.dir }), null);
+	assert.equal(n.spawned.length, 0, "no check");
 	const f = fakeExec({ dir: nested.dir });
 	assert.equal(await update({ dir: nested.dir, root: nested.root, exec: f.exec, alive, ...quiet }), 1);
 	assert.equal(f.calls.length, 0, "no update");
@@ -362,10 +377,9 @@ test("update-json-holds-every-key", async () => {
 	assert.equal(readUpdateJson(off.dir).lastResult, "none");
 
 	// A failed automatic update shows in the next notice.
-	writeUpdateJson(dir, { lastResult: "failed", lastTo: "1.2.0", lastError: "no space" });
-	const n = fakeNotifier({ current: "1.1.0", latest: "1.2.0" });
+	writeUpdateJson(dir, { latest: "1.2.0", lastResult: "failed", lastTo: "1.2.0", lastError: "no space" });
 	writePackage(root, "1.1.0", "new");
-	const text = await showNotice({ argv: [], root, dir, env: {}, isTTY: true, notifierImpl: n.factory });
+	const text = showNotice({ ...notice(), argv: [], root, dir });
 	assert.match(text, /update to 1\.2\.0 failed: no space/);
 });
 
@@ -390,6 +404,9 @@ test("the command line wires update, --version, _check, the automatic update and
 	assert.equal(await main(["update"], { ...deps, update: fakeUpdate }), 3);
 	assert.equal(await main(["update", "--auto"], { ...deps, update: fakeUpdate }), 3);
 	assert.deepEqual(asked, [false, true]);
+	const checks = [];
+	assert.equal(await main(["_latest"], { ...deps, checkUpdate: async (o) => checks.push(o.dir) }), 0);
+	assert.deepEqual(checks, [dir]);
 	assert.equal(await main(["update", "--now"], { ...deps, update: fakeUpdate }), 1, "a bad option is the usage");
 
 	// The tick looks for an automatic update only when it started no cleanup.
@@ -400,13 +417,13 @@ test("the command line wires update, --version, _check, the automatic update and
 	assert.deepEqual(autos, ["/x/cli.mjs"]);
 
 	// The notice comes last, after every command.
-	assert.deepEqual(notices, [["--version"], ["_check"], ["update"], ["update", "--auto"], ["update", "--now"], ["tick"], ["tick"]]);
+	assert.deepEqual(notices, [["--version"], ["_check"], ["update"], ["update", "--auto"], ["_latest"], ["update", "--now"], ["tick"], ["tick"]]);
 	out.length = 0;
 	assert.equal(await main(["--version"], { dir, log: (l) => out.push(l) }), 0, "the real notice is silent outside a terminal");
 	assert.deepEqual(out, [version]);
 });
 
-test("the helpers: versions, npm beside Node, a program run, the real notifier", async () => {
+test("the helpers: versions, npm beside Node, a program run", async () => {
 	assert.equal(isNewer("1.10.0", "1.9.9"), true);
 	assert.equal(isNewer("1.0.0", "1.0.0"), false);
 	assert.equal(isNewer("1.0.0-beta.1", "1.0.1"), false);
@@ -423,48 +440,28 @@ test("the helpers: versions, npm beside Node, a program run, the real notifier",
 	assert.equal((await execRun(process.execPath, ["-e", "process.exit(5)"])).code, 5);
 	assert.equal((await execRun("/no/such/program", [])).code, 1);
 
-	// The real package, switched off so it reads and writes nothing: it loads and has no result.
-	const before = process.env.NO_UPDATE_NOTIFIER;
-	process.env.NO_UPDATE_NOTIFIER = "1";
-	try {
-		const real = await loadNotifier({ pkg: { name: "trash-panda", version: "1.0.0" }, updateCheckInterval: DAY_MS });
-		assert.equal(typeof real.notify, "function");
-		assert.equal(real.update, undefined);
-	} finally {
-		if (before === undefined) delete process.env.NO_UPDATE_NOTIFIER;
-		else process.env.NO_UPDATE_NOTIFIER = before;
-	}
 	assert.equal(readUpdateJson(join(prefix, "none")).lastResult, "none");
 	writeFileSync(join(prefix, "update.json"), "[1]");
 	assert.equal(readUpdateJson(prefix).lastResult, "none");
 });
 
-test("the real notice is one bordered box naming both versions and the command", async (t) => {
+test("the real notice is one bordered box naming both versions and the command", (t) => {
 	const { root, dir } = install();
-	writeUpdateJson(dir, { lastResult: "failed", lastTo: "1.1.0", lastError: "install: no space left on device" });
-	const before = { env: process.env.NO_UPDATE_NOTIFIER, tty: process.stdout.isTTY, error: console.error };
-	const printed = [];
-	process.env.NO_UPDATE_NOTIFIER = "1";
-	try {
-		// The real package, with its check switched off and one found result put in by hand.
-		// The suite runs under `npm test`, where the package hides its notice unless told not to.
-		const realWithResult = async (o) =>
-			Object.assign(await loadNotifier({ ...o, shouldNotifyInNpmScript: true }), { update: { current: "1.0.0", latest: "1.1.0" } });
-		process.stdout.isTTY = true;
-		console.error = (text) => printed.push(text);
-		await showNotice({ argv: ["run"], root, dir, env: {}, isTTY: true, notifierImpl: realWithResult });
-	} finally {
-		console.error = before.error;
-		process.stdout.isTTY = before.tty;
-		if (before.env === undefined) delete process.env.NO_UPDATE_NOTIFIER;
-		else process.env.NO_UPDATE_NOTIFIER = before.env;
-	}
-	assert.equal(printed.length, 1);
-	const box = printed[0];
+	writeUpdateJson(dir, { latest: "1.1.0", lastResult: "failed", lastTo: "1.1.0", lastError: "install: no space left on device" });
+	const n = notice();
+	showNotice({ ...n, argv: ["run"], root, dir });
+	assert.equal(n.printed.length, 1);
+	const box = n.printed[0];
 	t.diagnostic(`\n${box}`);
 	assert.match(box, /╭─+╮/);
 	assert.match(box, /╰─+╯/);
 	assert.match(box, /1\.0\.0 → 1\.1\.0/);
 	assert.match(box, /Run trash-panda update to install it\./);
 	assert.match(box, /The last update to 1\.1\.0 failed: install: no space left on device/);
+
+	// Too narrow for the border: the lines print whole, with no box.
+	const narrow = notice();
+	showNotice({ ...narrow, argv: ["run"], root, dir, columns: 40 });
+	assert.doesNotMatch(narrow.printed[0], /╭/);
+	assert.match(narrow.printed[0], /no space left on device/);
 });

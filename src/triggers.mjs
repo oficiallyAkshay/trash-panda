@@ -484,13 +484,16 @@ export async function tick({ dir = trashPandaDir(), now = Date.now, diskImpl = d
 
 /**
  * The SessionStart hook: print the last lines, start a detached run when that
- * trigger is on, never fail. The session's name goes in the environment, never
- * in the arguments: a rule that keeps what a process names reads arguments.
+ * trigger is on and the last full run started at least one tick ago, never fail.
+ * The session's name goes in the environment, never in the arguments: a rule
+ * that keeps what a process names reads arguments.
  */
-export function sessionStart({ dir = trashPandaDir(), session = null, spawnImpl = spawn, log = print, scriptPath = defaultScriptPath } = {}) {
+export function sessionStart({ dir = trashPandaDir(), session = null, spawnImpl = spawn, log = print, scriptPath = defaultScriptPath, now = Date.now } = {}) {
 	try {
-		for (const line of readState(dir).lines ?? []) log(line);
-		if (loadSettings(dir).triggers.sessionStart.on) {
+		const state = readState(dir);
+		for (const line of state.lines ?? []) log(line);
+		const settings = loadSettings(dir);
+		if (settings.triggers.sessionStart.on && isDue(state, now(), settings.tickSec)) {
 			const env = session === null ? {} : { env: { ...process.env, [SESSION_ENV]: session } };
 			spawnImpl(process.execPath, [scriptPath, "run", "--by", "sessionStart"], { detached: true, stdio: "ignore", ...env }).unref();
 		}
