@@ -11,7 +11,7 @@ const settle = () => new Promise((r) => setImmediate(r));
 
 test('the footer shows the Footfall clone total, and its floor for a number the file lacks', async () => {
   const el = { dataset: { repo: 'owner/name', name: 'name' }, innerHTML: '' };
-  const document = { querySelectorAll: (s) => (s === '.ffb' ? [el] : []), currentScript: { dataset: {}, src:'https://example.test/family/family.js' } };
+  const document = { querySelectorAll: (s) => (s === '.ffb' ? [el] : []), currentScript: { dataset: {}, src: '/family/family.js' } };
   vm.runInNewContext(read('family/family.js'), { document, fetch: fetchNumbers, URL });
   await settle();
   const shown = [...el.innerHTML.matchAll(/<dd>(.*?)<\/dd>/g)].map((m) => m[1]);

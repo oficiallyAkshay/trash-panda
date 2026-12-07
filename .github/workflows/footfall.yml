@@ -1,9 +1,10 @@
 # Footfall runs beside Clonometer (counter.yml). It starts by itself once a day and by hand. No secret here.
 # The footfall job holds contents: write because Footfall pushes its numbers to its own store branch, never main.
 #
-# Footfall reads the Clonometer ledger from the ledger branch with no token. The guard job tries that read first.
-# Until the ledger can be read, the footfall job is skipped and the run passes: an unreadable ledger is a skip,
-# never a failure. A run with no observation would end red, which is why the guard comes first.
+# Footfall reads the Clonometer ledger from the ledger branch with no token, so it works only on a public
+# repository. The guard job reads the visibility and then the ledger file with the job's own read token.
+# On a private repository, or with no ledger yet, the footfall job is skipped and the run passes. A run with no
+# observation would end red, which is why the guard comes first.
 name: footfall
 
 on:
@@ -16,19 +17,26 @@ permissions: {}
 jobs:
   guard:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     outputs:
       present: ${{ steps.ledger.outputs.present }}
     steps:
       - name: Look for the Clonometer ledger
         id: ledger
         env:
+          GH_TOKEN: ${{ github.token }}
           REPOSITORY: ${{ github.repository }}
         run: |
-          if curl --fail --silent --location --output /dev/null "https://raw.githubusercontent.com/${REPOSITORY}/badges/clones.json"; then
+          private=$(gh api "repos/${REPOSITORY}" --jq .private)
+          if [ "$private" = "true" ]; then
+            echo "present=false" >> "$GITHUB_OUTPUT"
+            echo "Private repository: Footfall skipped"
+          elif gh api "repos/${REPOSITORY}/contents/clones.json?ref=badges" --silent; then
             echo "present=true" >> "$GITHUB_OUTPUT"
           else
             echo "present=false" >> "$GITHUB_OUTPUT"
-            echo "No Clonometer ledger could be read without a token yet: Footfall skipped"
+            echo "No Clonometer ledger could be read yet: Footfall skipped"
           fi
 
   footfall:
