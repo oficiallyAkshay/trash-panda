@@ -233,7 +233,7 @@ async function updateLocked({ dir, root, auto, exec, alive, now, log, err }) {
 			setupRan = true;
 			step(await exec(nodePath, [scriptOf(root), "setup"]), "setup");
 		}
-		writeUpdateJson(dir, { lastResult: "ok", lastAt: stamp(), lastFrom: current, lastTo: latest, lastError: null });
+		writeUpdateJson(dir, { current: latest, lastResult: "ok", lastAt: stamp(), lastFrom: current, lastTo: latest, lastError: null });
 		log(`trash-panda updated: ${current} → ${latest}.`);
 		return 0;
 	} catch (e) {

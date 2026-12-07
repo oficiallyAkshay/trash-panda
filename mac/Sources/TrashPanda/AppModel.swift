@@ -106,7 +106,9 @@ final class AppModel: ObservableObject {
             settings = Settings.load(dir: dir)
         case .appLogin:
             openAtLogin = FileManager.default.fileExists(atPath: Engine.loginItemURL(home: home).path)
-        case .cleanNow, .update, .read:
+        case .update:
+            update = UpdateInfo.load(dir: dir)
+        case .cleanNow, .read:
             break
         }
         refresh()

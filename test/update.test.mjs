@@ -341,7 +341,7 @@ test("update-json-holds-every-key", async () => {
 	const rec = JSON.parse(readFileSync(join(dir, "update.json"), "utf8"));
 	for (const k of keys) assert.ok(k in rec, k);
 	assert.equal(rec.lastResult, "ok");
-	assert.equal(rec.current, "1.0.0");
+	assert.equal(rec.current, "1.1.0", "the installed version is current, so no update shows as ready");
 	assert.equal(rec.latest, "1.1.0");
 	assert.equal(rec.lastTo, "1.1.0");
 	assert.equal(rec.lastError, null);
