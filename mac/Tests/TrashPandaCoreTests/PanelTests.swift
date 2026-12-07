@@ -150,6 +150,12 @@ import Testing
 
     // MARK: menu bar icon
 
+    @Test func iconHidesOnlyWhileViramaRuns() {
+        #expect(!MenuBarIcon.shown { $0 == "io.github.virama.app" })
+        #expect(MenuBarIcon.shown { _ in false })
+        #expect(MenuBarIcon.shown { $0 == "com.example.other" })
+    }
+
     private func live(freePct: Double, running: Bool = false, freed: Int64 = 0) -> Live {
         let total: Int64 = 1_000_000_000_000
         return Live(running: running, disk: Disk(freeBytes: Int64(freePct * 1e10), totalBytes: total),
