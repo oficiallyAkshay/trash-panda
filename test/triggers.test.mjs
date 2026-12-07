@@ -800,3 +800,14 @@ test("the-session-start-hook-prints-and-starts-one-run", async () => {
 	// It never throws, whatever breaks.
 	assert.doesNotThrow(() => sessionStart({ dir, spawnImpl: () => { throw new Error("no"); }, log: () => {} }));
 });
+
+test("a-session-start-waits-one-tick-after-the-last-full-run", async () => {
+	const { sessionStart } = await T();
+	const dir = newDir();
+	writeJson(dir, "state.json", { lastFullStartAt: new Date(NOW).toISOString() });
+	writeJson(dir, "settings.json", { tickSec: 600 });
+	const spawned = [];
+	const at = (sec) => sessionStart({ dir, now: () => NOW + sec * 1000, log: () => {}, spawnImpl: () => (spawned.push(sec), { unref: () => {} }) });
+	for (const sec of [0, 599, 600]) at(sec);
+	assert.deepEqual(spawned, [600]);
+});

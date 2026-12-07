@@ -6,7 +6,7 @@ The app reads the files in `~/.trash-panda/` and runs the `trash-panda` command.
 
 ## What it shows
 
-- The menu bar icon. A raccoon alone is normal. "11%" beside it means free space is under the low mark. A solid black capsule with "8%" means under the critical mark. "+4.1 GB" on a highlight means a cleanup is running. "Update" means a new version is ready.
+- The menu bar icon. A raccoon alone is normal. "11%" beside it means free space is under the low mark. A solid black capsule with "8%" means under the critical mark. "+4.1 GB" on a highlight means a cleanup is running. "Update" means a new version is ready. "Stopped" means the engine has not looked for three ticks; the panel says when it last did and how to fix it.
 - The panel: free space, a small graph of today, the next run and the recent runs, and Clean now.
 - The settings, always beside the panel: what starts a run, the low and critical marks, open at login, update automatically, and share anonymous metrics.
 - After a run you start by hand: a card with the raccoon, the space freed and what was cleared.

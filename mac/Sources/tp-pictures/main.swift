@@ -75,7 +75,7 @@ func renderAll() -> Int32 {
     let update = UpdateInfo.load(dir: fixtures)
     let zone = TimeZone(identifier: "UTC")!
     let now = live.at ?? Date()
-    let menuState = MenuBarState.make(live: live, update: update)
+    let menuState = MenuBarState.make(live: live, update: update, now: now)
     let clock = "Wed " + Format.clock(now, zone)
 
     do {

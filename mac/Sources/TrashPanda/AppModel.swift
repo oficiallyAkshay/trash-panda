@@ -33,12 +33,12 @@ final class AppModel: ObservableObject {
     var zone: TimeZone { return .current }
 
     var summary: PanelSummary {
-        return PanelSummary.make(live: live, history: history, update: update, now: now, zone: zone)
+        return PanelSummary.make(live: live, history: history, update: update, now: now, zone: zone, tickSec: settings.tickSec)
     }
 
-    var rows: [RunRow] { return Runs.rows(live: live, history: history, now: now, zone: zone) }
+    var rows: [RunRow] { return Runs.rows(live: live, history: history, now: now, zone: zone, tickSec: settings.tickSec) }
     var graph: Graph { return Graph.today(history: history, live: live, now: now, zone: zone) }
-    var menuState: MenuBarState { return MenuBarState.make(live: live, update: update) }
+    var menuState: MenuBarState { return MenuBarState.make(live: live, update: update, now: now, tickSec: settings.tickSec) }
 
     var settingsModel: SettingsModel {
         return SettingsModel(settings: settings, totalBytes: live?.disk?.totalBytes ?? 0, openAtLogin: openAtLogin)
@@ -57,7 +57,11 @@ final class AppModel: ObservableObject {
     func refresh() {
         now = Date()
         let newLive = Live.load(dir: dir)
-        if newLive != live { live = newLive }
+        if newLive != live {
+            live = newLive
+            // A new tick interval rewrites live.json, and the stopped rule needs it.
+            settings = Settings.load(dir: dir)
+        }
         let finished = newLive?.last?.finishedAt
         if finished != lastFinishedAt || !primed {
             history = History.load(dir: dir)

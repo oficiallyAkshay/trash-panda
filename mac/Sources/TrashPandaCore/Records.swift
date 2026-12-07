@@ -221,6 +221,13 @@ public struct Live: Equatable, Sendable {
         self.command = command
     }
 
+    /// The engine writes this file on every tick: older than three ticks, it has stopped, as on the watch screen.
+    /// A copy that is not set up has its own message.
+    public func stopped(now: Date, tickSec: Int) -> Bool {
+        guard command != nil, let at else { return false }
+        return now.timeIntervalSince(at) > Double(3 * tickSec)
+    }
+
     /// nil when the data is not a live.json object.
     public static func parse(_ data: Data) -> Live? {
         guard let o = J.object(data) else { return nil }
@@ -253,9 +260,10 @@ public struct Live: Equatable, Sendable {
 
 // MARK: settings.json
 
-/// The switches the panel shows. Defaults equal DEFAULTS in src/settings.mjs.
+/// The switches the panel shows, and the tick interval the stopped rule needs. Defaults equal DEFAULTS in src/settings.mjs.
 public struct Settings: Equatable, Sendable {
     public var preview = true
+    public var tickSec = 300
     public var lowMarkPct = 20
     public var criticalMarkPct = 10
     public var lowDiskOn = true
@@ -281,12 +289,16 @@ public struct Settings: Equatable, Sendable {
             guard v != nil else { return }
             if let x = read(v) { set(x) } else { problems += 1 }
         }
-        let known: Set<String> = ["preview", "lowMarkPct", "criticalMarkPct", "triggers", "autoUpdate", "metrics"]
+        let known: Set<String> = ["preview", "lowMarkPct", "criticalMarkPct", "triggers", "autoUpdate", "metrics", "tickSec"]
         take(o["preview"], J.bool) { s.preview = $0 }
         take(o["lowMarkPct"], pct) { s.lowMarkPct = $0 }
         take(o["criticalMarkPct"], pct) { s.criticalMarkPct = $0 }
         take(o["autoUpdate"], J.bool) { s.autoUpdate = $0 }
         take(o["metrics"], J.bool) { s.metrics = $0 }
+        take(o["tickSec"], { (v: Any?) -> Int? in
+            guard let n = J.int(v), (60...86_400).contains(n) else { return nil }
+            return n
+        }) { s.tickSec = $0 }
         if let t = o["triggers"] as? [String: Any] {
             take((t["lowDisk"] as? [String: Any])?["on"], J.bool) { s.lowDiskOn = $0 }
             take((t["schedule"] as? [String: Any])?["on"], J.bool) { s.scheduleOn = $0 }
@@ -299,7 +311,7 @@ public struct Settings: Equatable, Sendable {
             problems += 1
         }
         // Keys the engine knows and the panel does not show are not problems here; only a truly unknown one is.
-        let engineOnly: Set<String> = ["tickSec", "onCritical", "onCriticalTimeoutSec", "repoRoots", "testDirs", "moduleCacheDirs",
+        let engineOnly: Set<String> = ["onCritical", "onCriticalTimeoutSec", "repoRoots", "testDirs", "moduleCacheDirs",
                                        "tempPrefixes", "tempMinAgeDays", "tempBatchSize", "tempBatchPauseSec", "tempMaxBatches",
                                        "tempStopFseventsdMb"]
         problems += o.keys.filter { !known.contains($0) && !engineOnly.contains($0) }.count

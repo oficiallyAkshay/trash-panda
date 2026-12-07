@@ -52,10 +52,10 @@ public enum Runs {
         return minutes < 120 ? "in \(minutes) min" : "in \(Int((Double(minutes) / 60).rounded())) h"
     }
 
-    /// The next run first (only when the schedule is on and has a time), then runs newest first.
-    public static func rows(live: Live?, history: [Run], now: Date, zone: TimeZone, limit: Int = 6) -> [RunRow] {
+    /// The next run first (only when the schedule is on, has a time and the engine has not stopped), then runs newest first.
+    public static func rows(live: Live?, history: [Run], now: Date, zone: TimeZone, limit: Int = 6, tickSec: Int = 300) -> [RunRow] {
         var rows: [RunRow] = []
-        if let live, live.scheduleOn, let next = live.nextRunAt {
+        if let live, live.scheduleOn, !live.stopped(now: now, tickSec: tickSec), let next = live.nextRunAt {
             var sub = Format.clock(next, zone)
             if let every = live.everySec { sub += " \u{B7} " + everyText(every) }
             rows.append(RunRow(id: "next", title: "Next run", subtext: sub, figure: inText(next.timeIntervalSince(now)),
@@ -247,6 +247,7 @@ public enum MenuBarState: Equatable, Sendable {
     case critical(percent: Int)
     case running(freed: String)
     case updateReady
+    case stopped
 
     /// Text beside the raccoon, nil for the raccoon alone.
     public var text: String? {
@@ -255,11 +256,13 @@ public enum MenuBarState: Equatable, Sendable {
         case .low(let p), .critical(let p): return "\(p)%"
         case .running(let freed): return freed
         case .updateReady: return "Update"
+        case .stopped: return "Stopped"
         }
     }
 
-    /// Priority: running, critical, low, update ready, normal.
-    public static func make(live: Live?, update: UpdateInfo) -> MenuBarState {
+    /// Priority: stopped, running, critical, low, update ready, normal.
+    public static func make(live: Live?, update: UpdateInfo, now: Date = Date(), tickSec: Int = 300) -> MenuBarState {
+        if let live, live.stopped(now: now, tickSec: tickSec) { return .stopped }
         if let live, live.running {
             return .running(freed: Format.gained(live.run?.freedBytes ?? 0))
         }
@@ -293,17 +296,21 @@ public struct PanelSummary: Equatable, Sendable {
     public var updateReady: Bool
     /// "v0.4.2"
     public var versionText: String?
+    /// Set when the engine has stopped: when it last looked, and the command that fixes it.
+    public var stoppedText: String?
 
     public static let notSetUpText = "trash-panda is not set up yet. Run trash-panda setup in a terminal."
 
-    public static func make(live: Live?, history: [Run], update: UpdateInfo, now: Date, zone: TimeZone) -> PanelSummary {
+    public static func make(live: Live?, history: [Run], update: UpdateInfo, now: Date, zone: TimeZone, tickSec: Int = 300) -> PanelSummary {
         let disk = live?.disk
         var level = Level.normal
         if let live, let disk {
             if disk.freePct < live.criticalPct { level = .critical } else if disk.freePct < live.lowPct { level = .low }
         }
+        // A stopped engine's "running" is left over, so Clean now stays usable.
+        let stopped = live?.stopped(now: now, tickSec: tickSec) ?? false
         return PanelSummary(
-            setUp: live?.command != nil, running: live?.running ?? false,
+            setUp: live?.command != nil, running: !stopped && (live?.running ?? false),
             freeText: disk.map { Format.gb($0.freeBytes) },
             ofText: disk.map { "free of " + Format.totalGB($0.totalBytes) },
             level: level,
@@ -311,7 +318,10 @@ public struct PanelSummary: Equatable, Sendable {
             clearedText: Format.gb(Runs.dayTotal(history: history, now: now, zone: zone)) + " cleared today",
             updateText: update.ready ? "\(update.latest ?? "") is ready" : "Up to date",
             updateReady: update.ready,
-            versionText: update.current.map { "v" + $0 })
+            versionText: update.current.map { "v" + $0 },
+            stoppedText: stopped ? live?.at.map {
+                "Cleanup has stopped. It last looked \(Format.dayClock($0, zone)). Run trash-panda setup in a terminal to fix it."
+            } : nil)
     }
 }
 

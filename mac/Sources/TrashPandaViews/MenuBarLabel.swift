@@ -3,7 +3,7 @@ import TrashPandaCore
 
 /// The menu bar icon. The states differ by shape and text, not by color alone:
 /// raccoon only, raccoon and "11%", a solid black capsule with "8%", raccoon and "+4.1 GB" on a highlight,
-/// raccoon and "Update".
+/// raccoon and "Update", raccoon and "Stopped".
 public struct MenuBarLabel: View {
     let state: MenuBarState
 
@@ -49,6 +49,7 @@ public struct MenuBarLabel: View {
         case .critical(let p): return "trash-panda, free space critical, \(p) percent"
         case .running(let freed): return "trash-panda, cleaning, \(freed) so far"
         case .updateReady: return "trash-panda, update ready"
+        case .stopped: return "trash-panda, cleanup stopped"
         }
     }
 }
