@@ -4,7 +4,7 @@ import TrashPandaCore
 import TrashPandaViews
 
 // tp-pictures <art dir> <fixtures dir> <out dir> [system]
-// Renders recap.png, island.png, pill.png and panel.png from the fixture records with ImageRenderer at scale 2.
+// Renders recap.png, island.png, pill.png, panel.png and virama.png from the fixture records with ImageRenderer at scale 2.
 // Glass and materials can draw blank offscreen, so the pictures use a plain fill unless the fourth argument is
 // "system". One line per picture says which surface it used.
 
@@ -22,6 +22,8 @@ struct Backdrop: View {
 struct MenuBarStrip: View {
     let state: MenuBarState
     let clock: String
+    /// Draws a plain stand-in for Virama's own icon, and asks the app's own rule whether this one still shows.
+    var viramaRuns = false
 
     var body: some View {
         HStack(spacing: 18) {
@@ -30,7 +32,8 @@ struct MenuBarStrip: View {
             Text("File")
             Text("Edit")
             Spacer()
-            MenuBarLabel(state: state)
+            if viramaRuns { Text("[Virama]").fontWeight(.semibold) }
+            if MenuBarIcon.shown(isRunning: { _ in viramaRuns }) { MenuBarLabel(state: state) }
             Text(clock)
         }
         .font(.system(size: 13)).foregroundStyle(Color(white: 0.07))
@@ -114,6 +117,14 @@ func renderAll() -> Int32 {
                 SettingsView(model: model)
             }.padding(16)
         }.background(Backdrop()), to: out.appendingPathComponent("panel.png"), system: system)
+
+        try png(VStack(alignment: .leading, spacing: 8) {
+            Text("Virama runs: one icon, Virama's")
+            MenuBarStrip(state: menuState, clock: clock, viramaRuns: true)
+            Text("Virama quit: Trash Panda's icon is back")
+            MenuBarStrip(state: menuState, clock: clock)
+        }.font(.system(size: 13, weight: .semibold)).padding(16).frame(width: 760).background(Backdrop()),
+            to: out.appendingPathComponent("virama.png"), system: system)
     } catch {
         print("failed: \(error)")
         return 1

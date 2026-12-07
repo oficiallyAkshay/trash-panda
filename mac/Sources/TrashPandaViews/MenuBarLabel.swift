@@ -44,12 +44,12 @@ public struct MenuBarLabel: View {
 
     private var accessibilityText: String {
         switch state {
-        case .normal: return "trash-panda"
-        case .low(let p): return "trash-panda, free space low, \(p) percent"
-        case .critical(let p): return "trash-panda, free space critical, \(p) percent"
-        case .running(let freed): return "trash-panda, cleaning, \(freed) so far"
-        case .updateReady: return "trash-panda, update ready"
-        case .stopped: return "trash-panda, cleanup stopped"
+        case .normal: return "Trash Panda"
+        case .low(let p): return "Trash Panda, free space low, \(p) percent"
+        case .critical(let p): return "Trash Panda, free space critical, \(p) percent"
+        case .running(let freed): return "Trash Panda, cleaning, \(freed) so far"
+        case .updateReady: return "Trash Panda, update ready"
+        case .stopped: return "Trash Panda, cleanup stopped"
         }
     }
 }

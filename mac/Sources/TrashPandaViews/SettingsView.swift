@@ -33,7 +33,7 @@ public struct SettingsView: View {
                     SwitchView(on: s.scheduleOn)
                         .onTapGesture { onAction(.on(.scheduleOn, !s.scheduleOn)) }
                         .accessibilityElement().accessibilityLabel("Run on a schedule")
-                        .accessibilityValue(s.scheduleOn ? "on" : "off").accessibilityAddTraits(.isButton)
+                        .accessibilityValue(s.scheduleOn ? "On" : "Off").accessibilityAddTraits(.isButton)
                 }
                 .font(.system(size: 12.5)).padding(.vertical, 6)
                 Divider().opacity(0.5)
@@ -71,7 +71,7 @@ public struct SettingsView: View {
 
     private func block<C: View>(_ title: String, @ViewBuilder _ content: () -> C) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text(title.uppercased()).font(.system(size: 11)).tracking(0.5).foregroundStyle(.secondary).padding(.vertical, 2)
+            Text(title).font(.system(size: 11)).tracking(0.5).foregroundStyle(.secondary).padding(.vertical, 2)
             content()
         }
         .padding(.horizontal, 10).padding(.vertical, 8)
@@ -88,7 +88,7 @@ public struct SettingsView: View {
             .font(.system(size: 12.5)).padding(.vertical, 6).contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityValue(on ? "on" : "off")
+        .accessibilityValue(on ? "On" : "Off")
         .accessibilityAddTraits(.isToggle)
     }
 
