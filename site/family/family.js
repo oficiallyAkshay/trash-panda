@@ -67,9 +67,11 @@
     }
     draw(N);
     fetch('https://raw.githubusercontent.com/' + repo + '/footfall/footfall.numbers.json').then(function (r) { if (!r.ok) throw 0; return r.json(); })
-      .then(function (j) { draw({ clones: fmt(j.clones), views: fmt(j.views), forks: fmt(j.forks), stars: fmt(j.stars) }); }).catch(function () {});
+      .then(function (j) {
+        function v(metric, field) { var m = j.metrics && j.metrics[metric]; return m && typeof m.display === 'string' ? m.display : N[field]; }
+        draw({ clones: v('clonometer.clones_total', 'clones'), views: v('github.page_views', 'views'), forks: v('github.forks', 'forks'), stars: v('github.stars', 'stars') });
+      }).catch(function () {});
   }
-  function fmt(v) { return typeof v === 'number' ? v.toLocaleString('en-US') : (v == null ? '' : String(v)); }
 
   function all(sel, fn) { [].forEach.call(document.querySelectorAll(sel), fn); }
   all('.fam-bar', bar); all('.fam-with', withList); all('.ffb', ffb);
