@@ -26,7 +26,7 @@ Quit it from the menu bar, or run `trash-panda app off`. The engine keeps runnin
 | `Sources/TrashPandaCore` | All the logic, Foundation only: reading the files, sizes, run rows, the graph, the recap, the icon state, island or pill, the engine commands, the settings view model |
 | `Sources/TrashPandaViews` | The SwiftUI views. They take the pictures as input |
 | `Sources/TrashPanda` | The app: menu bar item, file watching, the window for the card, island and pill |
-| `Sources/tp-pictures` | Makes the four pictures below |
+| `Sources/tp-pictures` | Makes the five pictures below |
 | `Tests/TrashPandaCoreTests` | Tests for the core |
 | `Tests/Fixtures` | Made-up `live.json`, `history.jsonl`, `settings.json` and `update.json` for one day |
 | `bundle.sh` | Makes `Trash Panda.app` |
@@ -52,7 +52,9 @@ swift test --package-path mac --enable-swift-testing \
   -Xlinker -rpath -Xlinker $F/Frameworks -Xlinker -rpath -Xlinker $F/usr/lib
 ```
 
-With Xcode installed, `swift test --package-path mac` is enough.
+With Xcode installed, `swift test --package-path mac` is enough, and the `mac` job of `ci` runs it.
+
+Every label is in sentence case. `Format.label` is the one rule for it, and the tests fail on a label it would change.
 
 ## Pictures
 
@@ -60,7 +62,7 @@ With Xcode installed, `swift test --package-path mac` is enough.
 swift run --package-path mac tp-pictures site/art mac/Tests/Fixtures mac/.build/pictures
 ```
 
-This writes `recap.png`, `island.png`, `pill.png` and `panel.png` from the fixtures, and prints which surface each one used. Glass and materials draw blank when rendered offscreen, so the pictures use a plain fill. Add `system` as a fourth argument to try the real surfaces.
+This writes `recap.png`, `island.png`, `pill.png`, `panel.png` and `virama.png` (the menu bar with and without Virama running; "[Virama]" stands in for its icon) from the fixtures, and prints which surface each one used. Glass and materials draw blank when rendered offscreen, so the pictures use a plain fill. Add `system` as a fourth argument to try the real surfaces.
 
 ## Bundle
 

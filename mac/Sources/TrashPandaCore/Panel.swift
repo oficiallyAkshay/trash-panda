@@ -28,7 +28,7 @@ public enum Runs {
 
     public static func title(_ run: Run) -> String {
         switch run.by {
-        case "sessionStart": return run.session ?? "Session start"
+        case "sessionStart": return run.session.map(Format.label) ?? "Session start"
         case "hand": return "By hand"
         case "lowDisk": return "Low disk"
         case "schedule": return "Scheduled"
@@ -39,17 +39,17 @@ public enum Runs {
     /// The run's main figure.
     public static func figure(_ run: Run) -> (text: String, gain: Bool) {
         if run.preview {
-            return run.removed > 0 ? ("preview \u{B7} \(run.removed) items", false) : ("nothing to clear", false)
+            return run.removed > 0 ? ("Preview \u{B7} \(run.removed) items", false) : ("Nothing to clear", false)
         }
         if run.freedBytes > 0 { return (Format.gained(run.freedBytes), true) }
         if run.removed > 0 { return ("\(run.removed) \(run.removed == 1 ? "item" : "items")", false) }
-        return ("nothing to clear", false)
+        return ("Nothing to clear", false)
     }
 
-    /// "in 52 min", "in 2 h".
+    /// "In 52 min", "In 2 h".
     public static func inText(_ seconds: TimeInterval) -> String {
         let minutes = max(1, Int((seconds / 60).rounded()))
-        return minutes < 120 ? "in \(minutes) min" : "in \(Int((Double(minutes) / 60).rounded())) h"
+        return minutes < 120 ? "In \(minutes) min" : "In \(Int((Double(minutes) / 60).rounded())) h"
     }
 
     /// The next run first (only when the schedule is on, has a time and the engine has not stopped), then runs newest first.
@@ -292,7 +292,7 @@ public struct PanelSummary: Equatable, Sendable {
     public var running: Bool
     /// "56.7 GB"; nil when the disk is not known.
     public var freeText: String?
-    /// "free of 494 GB"
+    /// "Free of 494 GB"
     public var ofText: String?
     public var level: Level
     public var usedFraction: Double
@@ -301,12 +301,12 @@ public struct PanelSummary: Equatable, Sendable {
     /// "Up to date", or "0.5.0 is ready".
     public var updateText: String
     public var updateReady: Bool
-    /// "v0.4.2"
+    /// "Version 0.4.2"
     public var versionText: String?
     /// Set when the engine has stopped: when it last looked, and the command that fixes it.
     public var stoppedText: String?
 
-    public static let notSetUpText = "trash-panda is not set up yet. Run trash-panda setup in a terminal."
+    public static let notSetUpText = "Trash Panda is not set up yet. Run trash-panda setup in a terminal."
 
     public static func make(live: Live?, history: [Run], update: UpdateInfo, now: Date, zone: TimeZone, tickSec: Int = 300) -> PanelSummary {
         let disk = live?.disk
@@ -319,13 +319,13 @@ public struct PanelSummary: Equatable, Sendable {
         return PanelSummary(
             setUp: live?.command != nil, running: !stopped && (live?.running ?? false),
             freeText: disk.map { Format.gb($0.freeBytes) },
-            ofText: disk.map { "free of " + Format.totalGB($0.totalBytes) },
+            ofText: disk.map { "Free of " + Format.totalGB($0.totalBytes) },
             level: level,
             usedFraction: disk.map { 1 - Double($0.freeBytes) / Double($0.totalBytes) } ?? 0,
             clearedText: Format.gb(Runs.dayTotal(history: history, now: now, zone: zone)) + " cleared today",
             updateText: update.ready ? "\(update.latest ?? "") is ready" : "Up to date",
             updateReady: update.ready,
-            versionText: update.current.map { "v" + $0 },
+            versionText: update.current.map { "Version " + $0 },
             stoppedText: stopped ? live?.at.map {
                 "Cleanup has stopped. It last looked \(Format.dayClock($0, zone)). Run trash-panda setup in a terminal to fix it."
             } : nil)
