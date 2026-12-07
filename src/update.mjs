@@ -2,8 +2,8 @@
  * src/update.mjs — the update notice, `trash-panda update`, and the opt-in
  * automatic update.
  *
- * The notice comes from update-notifier: at most one background check a day,
- * never waited for, shown last and only in a terminal. `update` installs the
+ * The notice comes from update.json, shown last and only in a terminal; it
+ * starts at most one background check a day, never waited for. `update` installs the
  * new version beside the old one, checks it (its version, how it reads the
  * settings, one report-only run) before it takes the run lock, then swaps the
  * two folders under the run lock and runs the new version's `setup` with the
@@ -15,7 +15,7 @@
  * `<dir>/update.json` holds the last check and the last update; the update
  * never writes settings.json.
  *
- * Network: the notice check (update-notifier), `npm view` and
+ * Network: `npm view` (the daily check and `update`) and
  * `npm install --global` reach one host, the npm registry registry.npmjs.org
  * (or the registry the person's npm config names).
  */
@@ -24,6 +24,7 @@ import { execFile, spawn } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { styleText } from "node:util";
 import { readSettings, settingsPath, trashPandaDir } from "./settings.mjs";
 import { acquireRunLock, lockHolder, releaseRunLock } from "./triggers.mjs";
 
@@ -31,7 +32,7 @@ export const DAY_MS = 24 * 60 * 60 * 1000;
 const packageRoot = dirname(dirname(fileURLToPath(import.meta.url)));
 const VERSION_RE = /^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.+-]+)?$/;
 // Commands that a person does not run in a terminal, or whose output a script reads.
-const QUIET = new Set(["tick", "session-start", "--session-start", "watch", "_cleanup", "_check", "_metrics", "update", "--version"]);
+const QUIET = new Set(["tick", "session-start", "--session-start", "watch", "_cleanup", "_check", "_latest", "_metrics", "update", "--version"]);
 const BUSY = new Error("busy");
 const RECORD = { checkedAt: null, current: null, latest: null, lastResult: "none", lastAt: null, lastFrom: null, lastTo: null, lastError: null, autoAt: null };
 
@@ -107,30 +108,56 @@ export function noticeAllowed({ argv, env, isTTY, kind }) {
 	return Boolean(isTTY) && kind === "global" && !QUIET.has(argv[0]) && !argv.includes("--json") && !("NO_UPDATE_NOTIFIER" in env) && !("CI" in env);
 }
 
-/** The notice's lines; no braces, since the notifier fills `{name}` fields. */
+/** The notice's lines. */
 export function noticeText({ current, latest, record }) {
 	const lines = [`A new trash-panda is out: ${current} → ${latest}`, "Run trash-panda update to install it."];
 	if (record.lastResult === "failed") lines.push(`The last update to ${record.lastTo} failed: ${record.lastError}`);
-	return lines.join("\n").replace(/[{}]/g, "");
+	return lines.join("\n");
 }
 
-export const loadNotifier = async (options) => (await import("update-notifier")).default(options);
+/** The notice in a round border, centred; plain when the terminal is too narrow for it, so a path stays whole. */
+function boxed(message, columns = 80) {
+	const lines = message.split("\n");
+	const width = Math.max(...lines.map((l) => l.length)) + 6;
+	if (width + 3 > columns) return `\n${message}\n`;
+	const side = styleText("yellow", "│");
+	const row = (l) => {
+		const left = Math.floor((width - l.length) / 2);
+		return ` ${side}${" ".repeat(left)}${l}${" ".repeat(width - left - l.length)}${side}`;
+	};
+	const edge = (a, b) => ` ${styleText("yellow", `${a}${"─".repeat(width)}${b}`)}`;
+	return ["", edge("╭", "╮"), ...["", ...lines, ""].map(row), edge("╰", "╯"), ""].join("\n");
+}
+
+/** Read the newest version with npm and save the check; `{ latest }`, or `{ error }` when there is no answer. */
+export async function checkUpdate({ dir = trashPandaDir(), root = packageRoot, exec = execRun, now = Date.now } = {}) {
+	const { name, version: current } = readPackage(root);
+	const [npm, ...npmArgs] = npmCommand(savedNode(dir) ?? process.execPath);
+	const view = await exec(npm, [...npmArgs, "view", `${name}@latest`, "version"]);
+	const latest = view.stdout.trim();
+	const ok = view.code === 0 && VERSION_RE.test(latest);
+	writeUpdateJson(dir, { checkedAt: new Date(now()).toISOString(), current, ...(ok ? { latest } : {}) });
+	return ok ? { latest } : { error: firstLine(view.stderr) || "no answer" };
+}
 
 /**
- * Print the bordered notice when the last background check found a newer
- * version; start at most one new check a day, never waited for. Returns the
+ * Print the bordered notice when the last check found a newer version; start at
+ * most one new check a day in its own process, never waited for. Returns the
  * text shown, or null. Any failure prints nothing.
  */
-export async function showNotice({ argv = [], root = packageRoot, dir = trashPandaDir(), env = process.env, isTTY = process.stdout.isTTY, notifierImpl = loadNotifier, now = Date.now } = {}) {
+export function showNotice({ argv = [], root = packageRoot, dir = trashPandaDir(), env = process.env, isTTY = process.stdout.isTTY, columns = process.stdout.columns, spawnImpl = spawn, print = console.error, now = Date.now } = {}) {
 	try {
 		if (!noticeAllowed({ argv, env, isTTY, kind: installKind(root) })) return null;
-		const { name, version } = readPackage(root);
-		const notifier = await notifierImpl({ pkg: { name, version }, updateCheckInterval: DAY_MS });
-		const found = notifier.update;
-		if (!found || !isNewer(found.latest, version)) return null;
-		const record = writeUpdateJson(dir, { checkedAt: new Date(now()).toISOString(), current: version, latest: found.latest });
-		const message = noticeText({ current: version, latest: found.latest, record });
-		notifier.notify({ defer: false, isGlobal: true, message });
+		const { version } = readPackage(root);
+		const record = readUpdateJson(dir);
+		if (!(now() - Date.parse(record.checkedAt) < DAY_MS)) {
+			// Stamped before the start, so a check with no answer also counts for the day.
+			writeUpdateJson(dir, { checkedAt: new Date(now()).toISOString() });
+			spawnImpl(process.execPath, [scriptOf(root), "_latest"], { detached: true, stdio: "ignore" }).unref();
+		}
+		if (!VERSION_RE.test(record.latest) || !isNewer(record.latest, version)) return null;
+		const message = noticeText({ current: version, latest: record.latest, record });
+		print(boxed(message, columns));
 		return message;
 	} catch {
 		return null;
@@ -188,14 +215,11 @@ async function updateLocked({ dir, root, auto, exec, alive, now, log, err }) {
 	const { name, version: current } = readPackage(root);
 	const nodePath = savedNode(dir) ?? process.execPath;
 	const [npm, ...npmArgs] = npmCommand(nodePath);
-	const view = await exec(npm, [...npmArgs, "view", `${name}@latest`, "version"]);
-	const latest = view.stdout.trim();
-	if (view.code !== 0 || !VERSION_RE.test(latest)) {
-		writeUpdateJson(dir, { checkedAt: stamp(), current });
-		err(`Could not read the newest version: ${firstLine(view.stderr) || "no answer"}`);
+	const { latest, error } = await checkUpdate({ dir, root, exec, now });
+	if (error) {
+		err(`Could not read the newest version: ${error}`);
 		return 1;
 	}
-	writeUpdateJson(dir, { checkedAt: stamp(), current, latest });
 	if (!isNewer(latest, current)) {
 		log(`trash-panda ${current} is the newest version.`);
 		return 0;
@@ -252,8 +276,9 @@ async function updateLocked({ dir, root, auto, exec, alive, now, log, err }) {
 				if (back.code !== 0) problems.push(`putting the old job and hook back: ${firstLine(back.stderr) || `exit ${back.code}`}`);
 			}
 		}
-		writeUpdateJson(dir, { lastResult: "failed", lastAt: stamp(), lastFrom: current, lastTo: latest, lastError: problems.join("; ") });
 		const where = keepStaging ? `trash-panda ${current} is kept in ${old}; move it back to ${root}` : `trash-panda ${current} is still in place`;
+		// The automatic update has no terminal: the record is the only place that names the kept folder.
+		writeUpdateJson(dir, { lastResult: "failed", lastAt: stamp(), lastFrom: current, lastTo: latest, lastError: [...problems, ...(keepStaging ? [where] : [])].join("; ") });
 		err(`The update to ${latest} failed: ${problems.join("; ")}. ${where}.`);
 		return 1;
 	} finally {

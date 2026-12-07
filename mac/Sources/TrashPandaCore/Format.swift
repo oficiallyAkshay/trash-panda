@@ -27,6 +27,15 @@ public enum Format {
         return f.string(from: date)
     }
 
+    /// "Dec 2, 3:50 PM": a time that may be days old.
+    public static func dayClock(_ date: Date, _ zone: TimeZone) -> String {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.timeZone = zone
+        f.dateFormat = "MMM d, h:mm a"
+        return f.string(from: date)
+    }
+
     /// "3 PM": an hour on the graph's time axis.
     public static func hour(_ date: Date, _ zone: TimeZone) -> String {
         let f = DateFormatter()

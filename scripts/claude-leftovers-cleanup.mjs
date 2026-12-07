@@ -27,7 +27,8 @@
  * After a command a person runs in a terminal, a notice names a newer version
  * when there is one. `update` exits 0 when done or already the newest, 1 when
  * it failed, and 3 when a cleanup or another update runs. `_check` is the
- * internal command an update runs on the new copy before it swaps.
+ * internal command an update runs on the new copy before it swaps, and
+ * `_latest` the notice's daily version check in its own process.
  *
  * Preview is on by default: every start, --apply included, only reports what
  * it would remove until ~/.trash-panda/settings.json holds `"preview": false`
@@ -49,7 +50,7 @@ import { askMetrics, maybeSendDaily, metricsStatus, send, setMetrics, shouldAsk 
 import { buildDiagnosis, buildStats, diagnosisLines, parseSince, readHookInput, recordError, sessionName, statsLines } from "../src/records.mjs";
 import { getSetting, readSettings, setSetting, settingsPath, trashPandaDir } from "../src/settings.mjs";
 import { SESSION_ENV, defaultScriptPath, reportOnly, runOnce, sessionStart, startRun, tick } from "../src/triggers.mjs";
-import { maybeAutoUpdate, readPackage, showNotice, update } from "../src/update.mjs";
+import { checkUpdate, maybeAutoUpdate, readPackage, showNotice, update } from "../src/update.mjs";
 
 export { acquireRunLock, isDue, nextState, readState, releaseRunLock, runOnce, sessionStart } from "../src/triggers.mjs";
 
@@ -97,7 +98,7 @@ function saveMetrics(on, d) {
 
 /** Run the command in `argv`, then the update notice; returns the exit code. `deps` replaces any piece, for tests. */
 export async function main(argv, deps = {}) {
-	const d = { log: (l) => process.stdout.write(`${l}\n`), err: (l) => process.stderr.write(`${l}\n`), out: (l) => process.stdout.write(`${l}\n`), stdin: process.stdin, stdout: process.stdout, scriptPath: defaultScriptPath, dir: trashPandaDir(), startRun, tick, sessionStart, runOnce, reportOnly, update, autoUpdate: maybeAutoUpdate, notice: showNotice, readHookInput, askMetrics, dailyMetrics: maybeSendDaily, sendMetrics: send, ...deps };
+	const d = { log: (l) => process.stdout.write(`${l}\n`), err: (l) => process.stderr.write(`${l}\n`), out: (l) => process.stdout.write(`${l}\n`), stdin: process.stdin, stdout: process.stdout, scriptPath: defaultScriptPath, dir: trashPandaDir(), startRun, tick, sessionStart, runOnce, reportOnly, update, checkUpdate, autoUpdate: maybeAutoUpdate, notice: showNotice, readHookInput, askMetrics, dailyMetrics: maybeSendDaily, sendMetrics: send, ...deps };
 	const code = await runCommand(argv, d);
 	await d.notice({ argv, dir: d.dir });
 	return code;
@@ -216,7 +217,12 @@ async function runCommand(argv, d) {
 		const [name, text] = rest;
 		try {
 			d.log(`${name} ${JSON.stringify(text === undefined ? getSetting(d.dir, name) : setSetting(d.dir, name, text))}`);
-			return 0;
+			if (name !== "tickSec" || text === undefined) return 0;
+			// The job holds its own copy of the interval.
+			const { resetup } = await import("../src/setup.mjs");
+			const result = await resetup({ home: d.home ?? homedir(), dir: d.dir, launchctl: d.launchctl });
+			for (const problem of result.problems) d.err(problem);
+			return result.ok ? 0 : 1;
 		} catch (e) {
 			d.err(e.message);
 			return 1;
@@ -228,6 +234,10 @@ async function runCommand(argv, d) {
 	}
 	if (command === "update" && (rest.length === 0 || (rest.length === 1 && rest[0] === "--auto"))) {
 		return d.update({ dir: d.dir, auto: rest[0] === "--auto", log: d.log, err: d.err });
+	}
+	if (command === "_latest" && rest.length === 0) {
+		await d.checkUpdate({ dir: d.dir });
+		return 0;
 	}
 	if (command === "_check" && rest.length === 0) {
 		d.log(JSON.stringify({ version: readPackage().version, problems: readSettings(settingsPath(d.dir)).problems, setup: true }));

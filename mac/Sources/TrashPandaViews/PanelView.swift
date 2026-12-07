@@ -26,12 +26,8 @@ public struct PanelView: View {
             if summary.freeText != nil {
                 DiskBarView(used: summary.usedFraction, critical: summary.level == .critical)
             }
-            if !summary.setUp {
-                Text(PanelSummary.notSetUpText)
-                    .font(.system(size: 12.5)).foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(10).inset()
-            }
+            if !summary.setUp { message(PanelSummary.notSetUpText) }
+            if let stopped = summary.stoppedText { message(stopped) }
             if !graph.isEmpty { chart }
             if !rows.isEmpty { runList }
             Button(action: onCleanNow) {
@@ -48,6 +44,14 @@ public struct PanelView: View {
         .padding(14)
         .frame(width: 380)
         .surface()
+    }
+
+    private func message(_ text: String) -> some View {
+        Text(text)
+            .font(.system(size: 12.5)).foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(10).inset()
     }
 
     private var head: some View {

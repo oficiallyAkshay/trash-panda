@@ -179,6 +179,7 @@ test("setup-and-remove-keep-the-persons-settings", async () => {
 	const or = await setup(older.opts);
 	assert.equal(or.ok, false);
 	assert.equal(readFileSync(older.plist, "utf8"), "older plist");
+	assert.deepEqual(older.calls.slice(-2), [`bootstrap gui/501 ${older.plist}`, `bootstrap gui/501 ${older.plist}`], "the older job is loaded again");
 
 	// the plist
 	const xml = jobPlist({ nodePath: NODE, scriptPath: "/a/b & c.mjs", tickSec: 300, dir: "/d" });
@@ -459,4 +460,54 @@ test("app-off-and-on-touch-only-the-apps-login-item", async () => {
 	assert.equal((await appLogin({ on: true, home: quiet.home, uid: 501, launchctl: quiet.opts.launchctl })).ok, true);
 	assert.deepEqual(await appLogin({ on: false, home: quiet.home, uid: 501, launchctl: quiet.opts.launchctl }), { ok: true, changed: true, problems: [] });
 	assert.equal(existsSync(appPlistPath(quiet.home)), false);
+});
+
+test("the-session-hook-is-for-new-sessions-only", async () => {
+	const e = makeEnv();
+	await setup(e.opts);
+	assert.equal(readJson(e.claude).hooks.SessionStart[0].matcher, "startup");
+
+	// an entry an older version wrote, with no matcher, gets it; a second setup changes nothing
+	const old = makeEnv();
+	const ours = { type: "command", command: hookCommand(NODE, old.opts.scriptPath) };
+	writeJson(old.claude, { hooks: { SessionStart: [{ hooks: [ours] }] } });
+	await setup(old.opts);
+	assert.deepEqual(readJson(old.claude).hooks.SessionStart, [{ hooks: [ours], matcher: "startup" }]);
+	assert.equal((await setup(old.opts)).changed, false);
+
+	// the person's matcher, and an entry that also holds the person's hook, are left alone
+	for (const entry of [{ matcher: "startup|resume", hooks: [ours] }, { hooks: [{ type: "command", command: "echo mine" }, ours] }]) {
+		const kept = makeEnv();
+		const mine = { ...entry, hooks: entry.hooks.map((h) => (h === ours ? { ...ours, command: hookCommand(NODE, kept.opts.scriptPath) } : h)) };
+		writeJson(kept.claude, { hooks: { SessionStart: [mine] } });
+		await setup(kept.opts);
+		assert.deepEqual(readJson(kept.claude).hooks.SessionStart, [mine]);
+	}
+});
+
+test("config-tickSec-reaches-the-job", async () => {
+	const e = makeEnv();
+	const said = [];
+	const deps = { dir: e.dir, home: e.home, launchctl: e.opts.launchctl, notice: () => {}, log: (l) => said.push(l), err: (l) => said.push(`err ${l}`) };
+
+	// not set up: the setting is saved and no job appears
+	assert.equal(await main(["config", "tickSec", "900"], deps), 0);
+	assert.equal(existsSync(e.plist), false);
+
+	await setup(e.opts);
+	assert.equal(await main(["config", "tickSec", "1200"], deps), 0);
+	const xml = readFileSync(e.plist, "utf8");
+	assert.match(xml, /<key>StartInterval<\/key>\s*<integer>1200<\/integer>/);
+	assert.deepEqual(plistArgs(xml).slice(-2), [NODE, e.opts.scriptPath], "the saved command stays");
+	assert.equal(e.calls.at(-1), `bootstrap gui/${process.getuid()} ${e.plist}`);
+
+	// reading the setting runs nothing
+	const calls = e.calls.length;
+	assert.equal(await main(["config", "tickSec"], deps), 0);
+	assert.equal(e.calls.length, calls);
+
+	// a job that cannot be loaded is said, with exit 1
+	const refusing = makeEnv({ failBootstrap: true });
+	assert.equal(await main(["config", "tickSec", "1800"], { ...deps, launchctl: refusing.opts.launchctl }), 1);
+	assert.match(said.at(-1), /^err launchctl bootstrap failed/);
 });

@@ -126,7 +126,7 @@ function readClaude(path) {
 	return { obj };
 }
 
-/** Add or refresh our SessionStart entry in `obj`; `{ changed, created }` says what was made. */
+/** Add or refresh our SessionStart entry in `obj`, for new sessions only; `{ changed, created }` says what was made. */
 function addHook(obj, command) {
 	const created = { hooks: false, sessionStart: false };
 	if (obj.hooks === undefined) {
@@ -139,12 +139,15 @@ function addHook(obj, command) {
 	}
 	const ours = obj.hooks.SessionStart.flatMap((entry) => (isObject(entry) && Array.isArray(entry.hooks) ? entry.hooks : [])).filter(isOurs);
 	if (!ours.length) {
-		obj.hooks.SessionStart.push({ hooks: [{ type: "command", command }] });
+		obj.hooks.SessionStart.push({ matcher: "startup", hooks: [{ type: "command", command }] });
 		return { changed: true, created };
 	}
 	const stale = ours.filter((h) => h.command !== command);
 	for (const h of stale) h.command = command;
-	return { changed: stale.length > 0, created };
+	// An entry an older version wrote has no matcher. One that also holds the person's hook is left as it is.
+	const open = obj.hooks.SessionStart.filter((entry) => isObject(entry) && entry.matcher === undefined && Array.isArray(entry.hooks) && entry.hooks.length && entry.hooks.every(isOurs));
+	for (const entry of open) entry.matcher = "startup";
+	return { changed: stale.length + open.length > 0, created };
 }
 
 /** Take our entry out of `obj`, and the keys setup made when now empty; true when anything went. */
@@ -305,7 +308,15 @@ export async function setup({ home, dir, nodePath = process.execPath, scriptPath
 			await launchctl(["bootstrap", `gui/${uid}`, plist]);
 		} catch (e) {
 			if (old === null) rmSync(plist);
-			else writeFileSync(plist, old);
+			else {
+				writeFileSync(plist, old);
+				// The older job was booted out above; without this the cleanup would stop.
+				try {
+					await launchctl(["bootstrap", `gui/${uid}`, plist]);
+				} catch {
+					// the problem below is the one to report
+				}
+			}
 			return refuse([`launchctl bootstrap failed: ${e.message}`]);
 		}
 		changed = true;
@@ -340,6 +351,13 @@ export async function setup({ home, dir, nodePath = process.execPath, scriptPath
 	if (writeIfDifferent(setupFile, jsonText(record))) changed = true;
 	if (changed) await refreshLiveImpl({ dir });
 	return { ok: true, changed, problems: [] };
+}
+
+/** Run `setup` again with the saved command, so a new `tickSec` reaches the job; nothing when not set up. */
+export async function resetup({ dir, ...options }) {
+	const command = readJson(join(dir, "setup.json"))?.command;
+	if (!Array.isArray(command)) return { ok: true, changed: false, problems: [] };
+	return setup({ ...options, dir, nodePath: command[0], scriptPath: command[1] });
 }
 
 /** Whether the job and the hook are there: `{ job: { installed, loaded }, hook: { installed } }`. Reads only. */

@@ -14,12 +14,12 @@ when the bin is not on `PATH`.
 | `trash-panda [--only <class>] [--limit <n>]` | Reports what a cleanup would remove, each item with its size and the reason it can go. Removes nothing. | 0; 2 for a bad `--limit` |
 | `trash-panda run [--only <class>] [--by <tool>] [--limit <n>]` | Starts one cleanup in its own process session and returns at once. Without `--by` the start is by `hand`. A hand run or a run by a tool always starts, unless the lock is held. `--limit` caps the test folders removed in this run. | 0 started; 3 one is already running; 4 an automatic start waits for the tool in charge; 2 a bad `--limit`; any other: it could not start (1 for a bad option) |
 | `trash-panda tick` | Checks low disk and the schedule and starts at most one cleanup. The launchd job runs it. | 0 |
-| `trash-panda session-start` | The session-start hook: prints the last run's lines and, when its switch is on, starts a cleanup in the background. Never delays a session. | 0 |
+| `trash-panda session-start` | The session-start hook: prints the last run's lines and, when its switch is on and the last full run started at least one tick ago, starts a cleanup in the background. Never delays a session. | 0 |
 | `trash-panda setup` | Adds one launchd job and one session-start hook. Starts in preview. | 0 done; 1 refused or failed |
 | `trash-panda remove` | Removes the job and the hook, and puts back only what setup changed. | 0 done; 1 failed |
 | `trash-panda update` | Installs the newest version from npm, as [Updates](#updates) says. | 0 done or already the newest; 1 failed (the old version stays) or this copy cannot update; 3 a cleanup or another update is running |
 | `trash-panda config metrics [on\|off]` | Turns the [anonymous metrics](telemetry.md) on or off in `settings.json`, every other key kept. With neither, says which, and shows the install id. | 0 done; 1 the file cannot be read or saved, or a bad option |
-| `trash-panda config <key> [value]` | Shows or sets one setting that is a switch or a number, by its name below (`preview`, `lowMarkPct`, `triggers.schedule.everySec`, `autoUpdate` and the like), every other key kept. A switch takes `on` or `off`, a number digits. Prints the setting and the value the engine now uses. The Mac app's settings use it. | 0 done; 1 a bad value, a value that crosses the marks, a list setting, an unknown key, or a file that cannot be read or saved (the file is left alone) |
+| `trash-panda config <key> [value]` | Shows or sets one setting that is a switch or a number, by its name below (`preview`, `lowMarkPct`, `triggers.schedule.everySec`, `autoUpdate` and the like), every other key kept. A switch takes `on` or `off`, a number digits. Prints the setting and the value the engine now uses. After `setup`, a new `tickSec` also rewrites and reloads the job. The Mac app's settings use it. | 0 done; 1 a bad value, a value that crosses the marks, a list setting, an unknown key, or a file that cannot be read or saved (the file is left alone); or a new `tickSec` is saved and the job could not take it |
 | `trash-panda app on\|off` | Adds or removes only the Mac app's login item, as [the launchd job and the hook](#the-launchd-job-and-the-hook) says. The engine's job, hook and settings stay. | 0 done (`off` with no item is done); 1 `on` with the app not installed, or a bad option |
 | `trash-panda --version` | Prints the version. | 0 |
 | `trash-panda watch [--demo <state>]` | A live screen of free space with both marks, the cleanup in progress, the space freed, the next run, who starts cleanups, each trigger's switch and the history (arrow keys scroll it, `q` ends it). It reads `live.json`, `history.jsonl`, `settings.json` and `in-charge.json` every two seconds and writes nothing; a `live.json` older than three ticks is shown as old. `--demo` shows made-up data: `idle`, `running`, `critical`, `in-charge`, `preview` or `empty`. With no terminal it prints one plain frame. | 0; 1 for a bad option |
@@ -89,7 +89,7 @@ and preview turns on. Nothing is deleted because of a bad file.
 | `triggers.lowDisk.on` | `true` | Start when free space is below the low mark. |
 | `triggers.schedule.on` | `true` | Start on a schedule. |
 | `triggers.schedule.everySec` | `3600` | Seconds between scheduled starts (60 to 604800). |
-| `triggers.sessionStart.on` | `true` | Start when a Claude session starts. |
+| `triggers.sessionStart.on` | `true` | Start when a new Claude session starts, at most once per tick. |
 | `tickSec` | `300` | Seconds between ticks of the launchd job (60 to 86400). |
 | `onCritical` | `null` | A command list, first a full path, to run when space is still critical after a cleanup. |
 | `onCriticalTimeoutSec` | `60` | The script is stopped after this many seconds (1 to 3600). |
@@ -180,7 +180,8 @@ Every copy that writes `live.json` keeps the saved `command`, never its own path
 `setup` writes `~/Library/LaunchAgents/io.github.trash-panda.tick.plist`: `StartInterval` is `tickSec`,
 there is no `KeepAlive`, `PATH` is set, and it runs one Node by its full path. The job and the
 session-start hook end quietly when that Node or the command file is gone. `setup` and `remove` never
-replace another hook or a setting the person has, and doing either twice changes nothing more.
+replace another hook or a setting the person has, and doing either twice changes nothing more. The hook has
+the matcher `startup`, so a resume, a clear or a compaction starts nothing.
 
 `app on` writes the Mac app's login item, `~/Library/LaunchAgents/io.github.trash-panda.app.plist`, which
 opens `Trash Panda.app` (from `/Applications` or `~/Applications`) at login. `app off` removes that file
@@ -197,7 +198,8 @@ After a command a person runs in a terminal, a bordered notice names the new ver
 `trash-panda update` when npm has a newer one. The check runs in the background at most once a day
 and no command waits for it. There is no notice and no check when the output is not a terminal, with
 `--json`, after `tick`, `session-start` or `update`, or when `NO_UPDATE_NOTIFIER` or `CI` is set. A
-failed check prints nothing. A failed update shows in the next notice.
+failed check prints nothing. A failed update shows in the next notice. In a terminal too narrow for the
+border, the same lines print without it.
 
 ![The update notice after a command](update-notice.svg)
 
@@ -210,7 +212,7 @@ setting differently is refused. If a cleanup is running, nothing changes. Under 
 two copies and, when `setup` was run, runs the new version's `setup` with the saved Node, which brings the
 job, the hook and the safe Claude settings up to date. If any step fails, the old copy, job and hook come
 back and the failure is reported. If the old copy cannot be moved back, it is not deleted, and the message
-names the folder that holds it. An update never writes `settings.json`.
+names the folder that holds it, as does `lastError` in `update.json`. An update never writes `settings.json`.
 
 With `autoUpdate` on, the launchd job starts the same update in its own process at most once a day,
 also after a failure, and never while a cleanup runs. A copy inside another package's `node_modules`
