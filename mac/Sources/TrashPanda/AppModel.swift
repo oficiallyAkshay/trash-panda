@@ -14,6 +14,7 @@ final class AppModel: ObservableObject {
     @Published private(set) var update = UpdateInfo()
     @Published private(set) var openAtLogin = false
     @Published private(set) var now = Date()
+    @Published private(set) var iconShown = true
 
     let art: Art
     private let dir: URL
@@ -56,6 +57,7 @@ final class AppModel: ObservableObject {
     /// Reads live.json (a few seconds apart) and the rest when something changed.
     func refresh() {
         now = Date()
+        iconShown = MenuBarIcon.shown { !NSRunningApplication.runningApplications(withBundleIdentifier: $0).isEmpty }
         let newLive = Live.load(dir: dir)
         if newLive != live {
             live = newLive

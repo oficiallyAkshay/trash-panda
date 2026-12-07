@@ -29,7 +29,8 @@ struct TrashPandaApp: App {
     }
 
     var body: some Scene {
-        MenuBarExtra {
+        // Read only: the model decides, from whether Virama runs.
+        MenuBarExtra(isInserted: .constant(model.iconShown)) {
             HStack(alignment: .top, spacing: 16) {
                 PanelView(summary: model.summary, rows: model.rows, graph: model.graph, zone: model.zone,
                           onCleanNow: { model.perform(.cleanNow) },

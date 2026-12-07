@@ -241,6 +241,13 @@ public struct IslandText: Equatable, Sendable {
 
 // MARK: the menu bar icon
 
+public enum MenuBarIcon {
+    /// The Virama app shows one icon for both apps, so this one stands down while it runs.
+    public static func shown(isRunning: (_ bundleID: String) -> Bool) -> Bool {
+        return !isRunning("io.github.virama.app")
+    }
+}
+
 public enum MenuBarState: Equatable, Sendable {
     case normal
     case low(percent: Int)
