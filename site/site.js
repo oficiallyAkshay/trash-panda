@@ -234,8 +234,9 @@
   tight();
   fetch('https://raw.githubusercontent.com/' + REPO + '/footfall/footfall.numbers.json').then(function (r) { return r.ok ? r.json() : null; }).then(function (j) {
     if (!j || !j.metrics) return;
-    Object.keys(j.metrics).forEach(function (k) {
-      var m = j.metrics[k]; if (!m || typeof m.display !== 'string') return;
+    var metric = { clones: 'clonometer.clones_total', forks: 'github.forks', stars: 'github.stars' };
+    Object.keys(metric).forEach(function (k) {
+      var m = j.metrics[metric[k]]; if (!m || typeof m.display !== 'string') return;
       [].forEach.call(document.querySelectorAll('[data-ff="' + k + '"]'), function (e) { e.textContent = m.display; });
     });
     tight();
