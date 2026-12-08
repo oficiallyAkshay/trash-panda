@@ -4,8 +4,8 @@ import SwiftUI
 import TrashPandaCore
 import TrashPandaViews
 
-/// What the app knows, read from the files in ~/.trash-panda. The app never deletes anything and never writes
-/// settings.json: every change goes through the trash-panda command, and the value is read back.
+/// What the app knows, read from the files in ~/.trash-panda. The app never deletes anything and never reads or writes
+/// settings.json: the settings it shows come from live.json, and every change goes through the trash-panda command.
 @MainActor
 final class AppModel: ObservableObject {
     @Published private(set) var live: Live?
@@ -64,13 +64,11 @@ final class AppModel: ObservableObject {
         if Tick.publishes(shown: now, at: clock, liveChanged: newLive != live) { now = clock }
         if newLive != live {
             live = newLive
-            // A new tick interval rewrites live.json, and the stopped rule needs it.
-            settings = Settings.load(dir: dir)
+            settings = Settings(live: newLive)
         }
         let finished = newLive?.last?.finishedAt
         if finished != lastFinishedAt || !primed {
             history = History.load(dir: dir)
-            settings = Settings.load(dir: dir)
             update = UpdateInfo.load(dir: dir)
             openAtLogin = FileManager.default.fileExists(atPath: Engine.loginItemURL(home: home).path)
             if primed, let last = newLive?.last { announce(last) }
@@ -96,12 +94,12 @@ final class AppModel: ObservableObject {
         let previous = chain
         chain = Task { [weak self] in
             await previous?.value
-            _ = await Runner.run(argv)
-            await self?.readBack(after: action)
+            let result = await Runner.run(argv)
+            await self?.readBack(after: action, ok: result.status == 0)
         }
     }
 
-    private func readBack(after action: EngineAction) async {
+    private func readBack(after action: EngineAction, ok: Bool) async {
         switch action {
         case .on(let key, _), .number(let key, _):
             if let argv = Engine.argv(.read(key), command: live?.command),
@@ -109,10 +107,11 @@ final class AppModel: ObservableObject {
                let parsed = Engine.parseConfigLine(String(line)) {
                 settings = settings.applying(key, parsed.value)
             } else {
-                settings = Settings.load(dir: dir)
+                settings = Settings(live: live)
             }
-        case .metrics:
-            settings = Settings.load(dir: dir)
+        case .metrics(let on):
+            // live.json catches up on the next tick; until then the command's success is the read-back.
+            if ok { settings.metrics = on }
         case .appLogin:
             openAtLogin = FileManager.default.fileExists(atPath: Engine.loginItemURL(home: home).path)
         case .update:

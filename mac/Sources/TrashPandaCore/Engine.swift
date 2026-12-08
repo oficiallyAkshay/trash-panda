@@ -77,8 +77,8 @@ public extension Settings {
         case (.preview, .bool(let v)): s.preview = v
         case (.autoUpdate, .bool(let v)): s.autoUpdate = v
         case (.scheduleEverySec, .number(let n)): s.everySec = Int(n)
-        case (.lowMarkPct, .number(let n)): s.lowMarkPct = Int(n.rounded())
-        case (.criticalMarkPct, .number(let n)): s.criticalMarkPct = Int(n.rounded())
+        case (.lowMarkPct, .number(let n)): s.lowMarkPct = n
+        case (.criticalMarkPct, .number(let n)): s.criticalMarkPct = n
         default: break
         }
         return s
