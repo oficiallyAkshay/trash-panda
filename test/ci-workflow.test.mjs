@@ -36,7 +36,7 @@ test('a push to main runs the suite once', () => {
 // package.json fails the pull request. Only the packed tarball's scratch install (no lockfile) stays plain.
 test('every job install step runs npm ci, never a plain npm install', () => {
   const installs = workflow.match(/^ {6}- run: npm (?:ci|install)\b.*$/gm) ?? [];
-  assert.equal(installs.length, 6);
+  assert.equal(installs.length, 5);
   for (const line of installs) assert.equal(line.trim(), '- run: npm ci --ignore-scripts --no-audit');
   assert.doesNotMatch(workflow, /lockfile arrives in a later pull request/);
 });
