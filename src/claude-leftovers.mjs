@@ -176,11 +176,6 @@ export function diskSpace(volume = DATA_VOLUME, { statfsImpl = statfsSync } = {}
 	}
 }
 
-/** Free bytes on `volume`, or null when it cannot be read. */
-export function freeBytes(volume = DATA_VOLUME, opts) {
-	return diskSpace(volume, opts).freeBytes;
-}
-
 /** True when `dir` or a folder inside it is on another device than `dev`. No link is followed. */
 function holdsOtherVolume(dir, dev, lstat) {
 	if (lstat(dir).dev !== dev) return true;
@@ -909,7 +904,7 @@ export async function runLeftoversCleanup({ apply = false, only = null, limit = 
 	const want = (key) => allowed === null || allowed.has(key);
 	const statfsImpl = deps.statfsImpl ?? statfsSync;
 	const probe = () => lookAround({ execImpl, sessionsDir: deps.sessionsDir, historyDir: deps.historyDir, volume, statfsImpl, lowMarkPct: settings.lowMarkPct });
-	const before = freeBytes(volume, { statfsImpl });
+	const before = diskSpace(volume, { statfsImpl }).freeBytes;
 	const look = await probe();
 	const gh = deps.gh === undefined ? findGh() : deps.gh;
 	const common = { look, probe, gh, home: deps.home, execImpl };

@@ -36,6 +36,7 @@
  */
 
 import "./_lib/hermetic-env.mjs";
+import { git } from "./_lib/git.mjs";
 import { execFile, execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { isBuiltin } from "node:module";
@@ -91,9 +92,7 @@ function recordDirs(root) {
 const base = () => realpathSync(mkdtempSync(join(tmpdir(), "claude-leftovers-")));
 const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
-function sh(cwd, ...args) {
-	return execFileSync("git", ["-c", "user.email=test", "-c", "user.name=t", "-c", "commit.gpgsign=false", "-C", cwd, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
-}
+const sh = git;
 
 /**
  * The injected exec: lsof answers from `cwds` / `openFiles` (or throws when

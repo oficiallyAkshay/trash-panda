@@ -64,6 +64,23 @@ test("bar-shows-both-marks: the bar is 24 cells with a tick at the low and the c
 	assert.match(text, /critical 10%/);
 });
 
+test("watch-reads-history-on-a-new-run-only: a tick with the same last run in live.json keeps the history it has, and a new last run reads it again", () => {
+	const dir = tmp();
+	try {
+		writeLive(dir, { last: historyLine(2) });
+		writeHistory(dir, [historyLine(2)]);
+		const first = readView(dir, { now: NOW });
+		assert.equal(first.history.length, 1);
+		writeHistory(dir, [historyLine(2), historyLine(1)]);
+		const same = readView(dir, { now: NOW, prev: first });
+		assert.equal(same.history, first.history, "history.jsonl is not read again while the last run is the same");
+		writeLive(dir, { last: historyLine(1) });
+		assert.equal(readView(dir, { now: NOW, prev: same }).history.length, 2, "a new last run reads history.jsonl again");
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
+});
+
 test("missing-old-and-broken-files-show-no-data: a missing, broken or old file never stops the screen, and old is never shown as now", () => {
 	const dir = tmp();
 	try {

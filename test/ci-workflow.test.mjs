@@ -1,4 +1,4 @@
-// The `test` job of .github/workflows/ci.yml runs the suite once per event: plainly on a push, with coverage on a pull request.
+// .github/workflows/ci.yml: the `test` job runs the suite once per event (plainly on a push, with coverage on a pull request), and the package checks share one job.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -30,4 +30,13 @@ test('a pull request runs the suite once, with coverage', () => {
 
 test('a push to main runs the suite once', () => {
   assert.equal(suiteRuns('push').length, 1);
+});
+
+test('the package, size and audit checks are steps of one job the ci job waits on, and no job checks what the repository lacks', () => {
+  const job = /^ {2}package:\n([\s\S]*?)(?=^ {2}\S)/m.exec(workflow)[1];
+  for (const check of [/publint/, /SIZE_LIMIT_KB/, /npm audit --audit-level=high/]) assert.match(job, check);
+  const needs = /^ {4}needs: \[(.*)\]$/m.exec(/^ {2}ci:\n([\s\S]*)/m.exec(workflow)[1])[1].split(', ');
+  assert.deepEqual(needs, ['node-matrix', 'test', 'test-macos', 'package', 'mac']);
+  assert.doesNotMatch(workflow, /^ {2}(lint|size|audit):/m);
+  assert.doesNotMatch(workflow, /attw|npm run lint/);
 });
