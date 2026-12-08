@@ -195,6 +195,9 @@ public struct Live: Equatable, Sendable {
     public var scheduleOn: Bool
     public var sessionStartOn: Bool
     public var everySec: Int?
+    public var tickSec: Int
+    public var autoUpdate: Bool
+    public var metrics: Bool
     public var run: Running?
     public var last: Run?
     public var nextRunAt: Date?
@@ -203,7 +206,8 @@ public struct Live: Equatable, Sendable {
 
     public init(at: Date? = nil, preview: Bool = true, running: Bool = false, disk: Disk? = nil,
                 lowPct: Double = 20, criticalPct: Double = 10, lowDiskOn: Bool = true, scheduleOn: Bool = true,
-                sessionStartOn: Bool = true, everySec: Int? = 3600, run: Running? = nil, last: Run? = nil,
+                sessionStartOn: Bool = true, everySec: Int? = 3600, tickSec: Int = 300, autoUpdate: Bool = false,
+                metrics: Bool = false, run: Running? = nil, last: Run? = nil,
                 nextRunAt: Date? = nil, command: [String]? = nil) {
         self.at = at
         self.preview = preview
@@ -215,6 +219,9 @@ public struct Live: Equatable, Sendable {
         self.scheduleOn = scheduleOn
         self.sessionStartOn = sessionStartOn
         self.everySec = everySec
+        self.tickSec = tickSec
+        self.autoUpdate = autoUpdate
+        self.metrics = metrics
         self.run = run
         self.last = last
         self.nextRunAt = nextRunAt
@@ -248,7 +255,8 @@ public struct Live: Equatable, Sendable {
                     lowPct: J.double(marks["lowPct"]) ?? 20, criticalPct: J.double(marks["criticalPct"]) ?? 10,
                     lowDiskOn: J.bool(triggers["lowDisk"]) ?? true, scheduleOn: J.bool(triggers["schedule"]) ?? true,
                     sessionStartOn: J.bool(triggers["sessionStart"]) ?? true, everySec: J.int(o["everySec"]),
-                    run: run, last: (o["last"] as? [String: Any]).flatMap { Run(json: $0) },
+                    tickSec: J.int(o["tickSec"]) ?? 300, autoUpdate: J.bool(o["autoUpdate"]) ?? false,
+                    metrics: J.bool(o["metrics"]) ?? false, run: run, last: (o["last"] as? [String: Any]).flatMap { Run(json: $0) },
                     nextRunAt: J.date(o["nextRunAt"]), command: command)
     }
 
@@ -258,14 +266,15 @@ public struct Live: Equatable, Sendable {
     }
 }
 
-// MARK: settings.json
+// MARK: the settings the panel shows
 
-/// The switches the panel shows, and the tick interval the stopped rule needs. Defaults equal DEFAULTS in src/settings.mjs.
+/// The switches the panel shows and the tick interval the stopped rule needs, as the engine uses them: taken from
+/// live.json, never parsed from settings.json. Defaults equal DEFAULTS in src/settings.mjs.
 public struct Settings: Equatable, Sendable {
     public var preview = true
     public var tickSec = 300
-    public var lowMarkPct = 20
-    public var criticalMarkPct = 10
+    public var lowMarkPct: Double = 20
+    public var criticalMarkPct: Double = 10
     public var lowDiskOn = true
     public var scheduleOn = true
     public var everySec = 3600
@@ -275,56 +284,19 @@ public struct Settings: Equatable, Sendable {
 
     public init() {}
 
-    /// A file that cannot be read as one JSON object gives the defaults. A bad value keeps its default; any
-    /// problem turns preview on, as the engine does.
-    public static func parse(_ data: Data?) -> Settings {
-        var s = Settings()
-        guard let data, let o = J.object(data) else { return s }
-        var problems = 0
-        func pct(_ v: Any?) -> Int? {
-            guard let d = J.double(v), d > 0, d < 100, d == d.rounded() else { return nil }
-            return Int(d)
-        }
-        func take<T>(_ v: Any?, _ read: (Any?) -> T?, _ set: (T) -> Void) {
-            guard v != nil else { return }
-            if let x = read(v) { set(x) } else { problems += 1 }
-        }
-        let known: Set<String> = ["preview", "lowMarkPct", "criticalMarkPct", "triggers", "autoUpdate", "metrics", "tickSec"]
-        take(o["preview"], J.bool) { s.preview = $0 }
-        take(o["lowMarkPct"], pct) { s.lowMarkPct = $0 }
-        take(o["criticalMarkPct"], pct) { s.criticalMarkPct = $0 }
-        take(o["autoUpdate"], J.bool) { s.autoUpdate = $0 }
-        take(o["metrics"], J.bool) { s.metrics = $0 }
-        take(o["tickSec"], { (v: Any?) -> Int? in
-            guard let n = J.int(v), (60...86_400).contains(n) else { return nil }
-            return n
-        }) { s.tickSec = $0 }
-        if let t = o["triggers"] as? [String: Any] {
-            take((t["lowDisk"] as? [String: Any])?["on"], J.bool) { s.lowDiskOn = $0 }
-            take((t["schedule"] as? [String: Any])?["on"], J.bool) { s.scheduleOn = $0 }
-            take((t["sessionStart"] as? [String: Any])?["on"], J.bool) { s.sessionStartOn = $0 }
-            take((t["schedule"] as? [String: Any])?["everySec"], { (v: Any?) -> Int? in
-                guard let n = J.int(v), (60...604_800).contains(n) else { return nil }
-                return n
-            }) { s.everySec = $0 }
-        } else if o["triggers"] != nil {
-            problems += 1
-        }
-        // Keys the engine knows and the panel does not show are not problems here; only a truly unknown one is.
-        let engineOnly: Set<String> = ["onCritical", "onCriticalTimeoutSec", "repoRoots", "testDirs", "moduleCacheDirs",
-                                       "tempPrefixes", "tempMinAgeDays", "tempBatchSize", "tempBatchPauseSec", "tempMaxBatches",
-                                       "tempStopFseventsdMb"]
-        problems += o.keys.filter { !known.contains($0) && !engineOnly.contains($0) }.count
-        if s.criticalMarkPct >= s.lowMarkPct {
-            problems += 1
-            s.criticalMarkPct = 10 < s.lowMarkPct ? 10 : s.lowMarkPct / 2
-        }
-        if problems > 0 { s.preview = true }
-        return s
-    }
-
-    public static func load(dir: URL) -> Settings {
-        return parse(try? Data(contentsOf: dir.appendingPathComponent("settings.json")))
+    /// The values the engine wrote in live.json; the defaults when there is no live.json.
+    public init(live: Live?) {
+        guard let live else { return }
+        preview = live.preview
+        tickSec = live.tickSec
+        lowMarkPct = live.lowPct
+        criticalMarkPct = live.criticalPct
+        lowDiskOn = live.lowDiskOn
+        scheduleOn = live.scheduleOn
+        everySec = live.everySec ?? everySec
+        sessionStartOn = live.sessionStartOn
+        autoUpdate = live.autoUpdate
+        metrics = live.metrics
     }
 }
 
