@@ -1,4 +1,4 @@
-# CI template (installs with npm install because the lockfile arrives in a later pull request): lint, test, package, size, audit, and one aggregate job `ci` (the required status check). Read-only token, no secrets, no publish.
+# CI template (each job installs from the lockfile with npm ci, as the release build does): lint, test, package, size, audit, and one aggregate job `ci` (the required status check). Read-only token, no secrets, no publish.
 name: ci
 
 on:
@@ -23,7 +23,7 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
-      - run: npm install --ignore-scripts --no-audit
+      - run: npm ci --ignore-scripts --no-audit
       - run: npm run lint --if-present
 
   # The Node versions to test, from engines.node in package.json (20 and 22 are the candidates; a range that
@@ -75,7 +75,7 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: ${{ matrix.node }}
-      - run: npm install --ignore-scripts --no-audit
+      - run: npm ci --ignore-scripts --no-audit
       # A pull request runs the suite once, in the coverage step below.
       - if: github.event_name != 'pull_request'
         run: npm test --if-present
@@ -127,7 +127,7 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
-      - run: npm install --ignore-scripts --no-audit
+      - run: npm ci --ignore-scripts --no-audit
       - run: npm test
 
   package:
@@ -137,7 +137,7 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
-      - run: npm install --ignore-scripts --no-audit
+      - run: npm ci --ignore-scripts --no-audit
       - name: Pack
         run: |
           mkdir -p "$RUNNER_TEMP/pack"
@@ -162,7 +162,7 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
-      - run: npm install --ignore-scripts --no-audit
+      - run: npm ci --ignore-scripts --no-audit
       - name: Packed size within limit
         run: |
           size=$(npm pack --dry-run --json --ignore-scripts | node -p 'Math.ceil(JSON.parse(require("fs").readFileSync(0,"utf8"))[0].size/1024)')
@@ -176,7 +176,7 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
-      - run: npm install --ignore-scripts --no-audit
+      - run: npm ci --ignore-scripts --no-audit
       - run: npm audit --audit-level=high
 
   # The Mac app's build and tests. SwiftUI needs a macOS runner, free in a public repository; a private one takes
