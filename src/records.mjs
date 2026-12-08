@@ -33,11 +33,12 @@ export const KINDS = {
 	scratch: ["scratch"],
 	tests: ["tests"],
 	chrome: ["chrome"],
+	vm: ["vm"],
 	uv: ["uv"],
 	playwright: ["playwright"],
 	temp: ["temp"],
 };
-const KIND_LABELS = { worktrees: "worktrees", records: "worktree records", rebuildables: "rebuildable folders", caches: "module caches", scratch: "scratch folders", tests: "test folders", chrome: "Chrome copies", uv: "uv cache", playwright: "old Playwright builds", temp: "old temp entries" };
+const KIND_LABELS = { worktrees: "worktrees", records: "worktree records", rebuildables: "rebuildable folders", caches: "module caches", scratch: "scratch folders", tests: "test folders", chrome: "Chrome copies", vm: "Claude VM images", uv: "uv cache", playwright: "old Playwright builds", temp: "old temp entries" };
 // A keep reason that means a check got no answer, not that the item is in use.
 const NO_ANSWER_RE = /unreadable|unresolvable|unavailable|unknown|failed|could not|no readable|not found/i;
 
