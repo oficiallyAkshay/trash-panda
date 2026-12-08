@@ -333,6 +333,53 @@ test("worktree-low-space-only-without-merged-pr", async () => {
 	assert.match(keptReason(r3.repos, unknownRun.w.pushed.path), /space is not low/);
 });
 
+test("worktree-low-space-merged-goes: under the low mark a merged copy goes though the registry names it, it is detached or has untracked files", async () => {
+	const build = () => {
+		const fx = scene();
+		git(fx.repo, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/trunk");
+		// A copy with no commit of its own: its HEAD is the default branch's tip.
+		const atTrunk = (name, { detached = false } = {}) => {
+			const path = join(fx.wtRoot, name);
+			git(fx.repo, "worktree", "add", "-q", ...(detached ? ["--detach"] : ["-b", `claude/${name}`]), path, "trunk");
+			fx.merged[`claude/${name}`] = [];
+			return { path, branch: `claude/${name}` };
+		};
+		const w = {};
+		for (const n of ["reg-merged", "changed", "cwd", "nested", "app-session"]) w[n] = fx.wt(n);
+		w["in-main"] = atTrunk("in-main");
+		w["detached-in-main"] = atTrunk("detached-in-main", { detached: true });
+		w["detached-ahead"] = fx.wt("detached-ahead", { detached: true });
+		w["unmerged-untracked"] = fx.wt("unmerged-untracked", { merged: false });
+		for (const n of ["reg-merged", "detached-in-main", "unmerged-untracked", "app-session", "nested"]) writeFileSync(join(w[n].path, "scratch.txt"), "untracked\n");
+		writeFileSync(join(w.changed.path, "a.txt"), "changed\n");
+		mkdirSync(join(w.nested.path, "inner"));
+		git(join(w.nested.path, "inner"), "init", "-q");
+		fx.list("reg-merged", w["reg-merged"].path);
+		fx.list("in-main", w["in-main"].path);
+		fx.writeRegistry();
+		fx.session(w["app-session"].path, false);
+		return { fx, w };
+	};
+	const tightRun = build();
+	const log = [];
+	const r = await run(tightRun.fx, fakeExec({ cwds: [tightRun.w.cwd.path], merged: tightRun.fx.merged, log }), { statfsImpl: tight });
+	for (const n of ["reg-merged", "in-main", "detached-in-main"]) assert.ok(gone(tightRun.w[n].path), `${n}: ${keptReason(r.repos, tightRun.w[n].path)}`);
+	for (const n of ["changed", "cwd", "nested", "app-session", "detached-ahead", "unmerged-untracked"]) assert.ok(existsSync(join(tightRun.w[n].path, ".git")), `${n} removed on low space`);
+	assert.match(r.repos.removed.find((x) => x.path === tightRun.w["reg-merged"].path).reason, /merged in pull request \d+, and space is low/);
+	assert.match(r.repos.removed.find((x) => x.path === tightRun.w["in-main"].path).reason, /head is in the default branch/);
+	const removals = log.filter((argv) => argv.includes("worktree") && argv.includes("remove"));
+	const forced = (p) => removals.some((argv) => argv.includes(p) && argv.includes("--force"));
+	assert.ok(forced(tightRun.w["reg-merged"].path) && forced(tightRun.w["detached-in-main"].path), "untracked files were removed without --force");
+	assert.ok(!forced(tightRun.w["in-main"].path), "a copy with no untracked file was forced");
+	for (const w of Object.values(tightRun.w)) if (w.branch && !w.branch.includes("detached")) assert.ok(branchExists(tightRun.fx.repo, w.branch), `${w.branch} deleted`);
+	// Over the low mark, the usual rules keep all three.
+	const roomyRun = build();
+	const r2 = await run(roomyRun.fx, fakeExec({ cwds: [roomyRun.w.cwd.path], merged: roomyRun.fx.merged }), { statfsImpl: roomy });
+	assert.match(keptReason(r2.repos, roomyRun.w["reg-merged"].path), /registry/);
+	assert.match(keptReason(r2.repos, roomyRun.w["in-main"].path), /registry/);
+	assert.match(keptReason(r2.repos, roomyRun.w["detached-in-main"].path), /detached/);
+});
+
 test("worktree-owner-archived-needs-live-remote", async () => {
 	const fx = scene();
 	const pushed = fx.wt("pushed", { merged: false });

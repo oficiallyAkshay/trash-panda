@@ -33,8 +33,13 @@
  *     when an owner record says its session is archived and the live remote
  *     has every commit; a copy with no owner and no merged pull request, every
  *     commit on the live remote, goes only when free space is below
- *     `lowMarkPct`. `git worktree remove` only: never a branch delete, an
- *     unlock or a force.
+ *     `lowMarkPct`. Below `lowMarkPct`, a copy whose HEAD is in the default
+ *     branch or whose one merged pull request carries every commit goes even
+ *     when the registry names it, it is detached or it has untracked files, as
+ *     long as no unarchived session names it, git does not lock it, nothing
+ *     uses it and it has no tracked change and no nested repository.
+ *     `git worktree remove` only: never a branch delete or an unlock, and
+ *     forced only to drop the untracked files of such a low-space copy.
  *   - Scratch: `/private/tmp/claude-<uid>/` folders named (every
  *     non-alphanumeric character becomes `-`) after a worktree that no longer
  *     exists. An ended session can resume, so one goes only once its app
@@ -200,7 +205,7 @@ export async function removeDirectChild(path, realRoot, { lstat = lstatSync } = 
  * Why a folder's own tree keeps it, or null: a `.git` below its top (a nested
  * repository) or a link resolving outside it. Never follows a link.
  */
-function nestedRepoOrLinkOut(dir) {
+function nestedRepoOrLinkOut(dir, { links = true } = {}) {
 	try {
 		const realDir = realpathSync(dir);
 		const stack = [dir];
@@ -210,6 +215,7 @@ function nestedRepoOrLinkOut(dir) {
 				const p = join(cur, ent.name);
 				if (ent.name === ".git" && cur !== dir) return "a nested repository";
 				if (ent.isSymbolicLink()) {
+					if (!links) continue;
 					let target;
 					try {
 						target = realpathSync(p);
@@ -463,24 +469,28 @@ async function resolveRepo(baseRepo, { home, execImpl }) {
 			// no origin HEAD — main and master stay protected regardless
 		}
 		const records = parseWorktreePorcelain(await git(["-C", realRepo, "worktree", "list", "--porcelain"], execImpl));
-		return { realRepo, realWtRoot: realpathSync(wtRoot), protectedBranches: new Set([...PROTECTED_BRANCHES, defaultBranch].filter(Boolean)), records };
+		return { realRepo, realWtRoot: realpathSync(wtRoot), defaultBranch, protectedBranches: new Set([...PROTECTED_BRANCHES, defaultBranch].filter(Boolean)), records };
 	} catch {
 		return null;
 	}
 }
 
 /**
- * Why one copy's files keep it, or null when nothing does. One status scan with
+ * One copy's status lines, or null when git could not say. One status scan with
  * both modes named, so the user's git config cannot hide a file; `matching`
  * lists an ignored folder as one line, never its contents.
  */
-async function filesThatKeep(path, execImpl) {
-	let lines;
+async function statusLines(path, execImpl) {
 	try {
-		lines = (await git(["-C", path, "status", "--porcelain", "--ignored=matching", "--untracked-files=all"], execImpl)).split("\n").filter(Boolean);
+		return (await git(["-C", path, "status", "--porcelain", "--ignored=matching", "--untracked-files=all"], execImpl)).split("\n").filter(Boolean);
 	} catch {
-		return DIRTY_REASON;
+		return null;
 	}
+}
+
+/** Why one copy's status lines (from statusLines) keep it, or null when nothing does. */
+function filesThatKeep(lines) {
+	if (lines === null) return DIRTY_REASON;
 	if (lines.some((l) => !l.startsWith("!! "))) return DIRTY_REASON;
 	// The ignored entry itself must be a cache: a file only under a folder with such a name is not one.
 	if (lines.some((l) => !CACHE_SEGMENTS.has(basename(l.slice(3))))) return "ignored files outside caches";
@@ -545,6 +555,12 @@ export async function evaluateRepoCopy(rec, { repo, listed, look, gh, execImpl }
 	}
 	if (real === repo.realRepo || dirname(real) !== repo.realWtRoot) return { qualify: false, reason: "not a session copy" };
 	const keys = pathKeys(rec.path);
+	let scanned;
+	const scan = () => (scanned ??= statusLines(rec.path, execImpl));
+	if (look.lowSpace) {
+		const low = await lowSpaceMerged(rec, keys, { repo, look, gh, execImpl, scan });
+		if (low) return low;
+	}
 	if (keys.some((k) => listed.has(k))) return { qualify: false, reason: "the app's registry names it" };
 	if (!Array.isArray(look.sessions)) return { qualify: false, reason: "app session records unreadable" };
 	const owners = look.sessions.filter((s) => s.paths.some((p) => pathKeys(p).some((k) => keys.includes(k))));
@@ -555,7 +571,7 @@ export async function evaluateRepoCopy(rec, { repo, listed, look, gh, execImpl }
 	if (used) return { qualify: false, reason: used };
 	if (rec.detached || !rec.branch) return { qualify: false, reason: "detached HEAD" };
 	if (repo.protectedBranches.has(rec.branch)) return { qualify: false, reason: "default branch" };
-	const kept = (await filesThatKeep(rec.path, execImpl)) ?? nestedRepoOrLinkOut(rec.path);
+	const kept = filesThatKeep(await scan()) ?? nestedRepoOrLinkOut(rec.path);
 	if (kept) return { qualify: false, reason: kept };
 	if (!gh) return { qualify: false, reason: "gh unavailable" };
 	const open = await openPrCount(rec.branch, { execGh: (_bin, args) => execImpl(gh, args, { cwd: repo.realRepo, timeout: 60_000 }) });
@@ -575,10 +591,51 @@ export async function evaluateRepoCopy(rec, { repo, listed, look, gh, execImpl }
 	return { qualify: true, reason: "pushed, and space is low" };
 }
 
-/** Remove one proven copy with `git worktree remove` (never forced, never its branch); drop it from the repo's records. */
-async function removeRepoCopy(rec, repo, execImpl) {
+/** True when `rev` of the copy at `path` is in the local record of the remote's default branch. */
+async function inDefaultBranch(path, defaultBranch, execImpl) {
+	if (!defaultBranch) return false;
+	try {
+		await git(["-C", path, "merge-base", "--is-ancestor", "HEAD", `refs/remotes/origin/${defaultBranch}`], execImpl);
+		return true;
+	} catch {
+		return false;
+	}
+}
+
+/**
+ * Under the low mark only: a merged copy goes even when the registry names it,
+ * it is detached, or it holds untracked files. Merged means its HEAD is in the
+ * default branch, or one merged pull request carries every commit. It still
+ * needs no unarchived app session, no lock, nothing in use, no change to a
+ * tracked file, no nested repository and, on the pull request way, no open
+ * pull request and a clean answer from gh. `force` is set when untracked files
+ * are left, since `git worktree remove` refuses those without it. Null lets
+ * the usual rules decide.
+ */
+async function lowSpaceMerged(rec, keys, { repo, look, gh, execImpl, scan }) {
+	if (!Array.isArray(look.sessions)) return null;
+	if (look.sessions.some((s) => !s.archived && s.paths.some((p) => pathKeys(p).some((k) => keys.includes(k))))) return null;
+	if (rec.locked || rec.prunable || inUse(rec.path, look)) return null;
+	const lines = await scan();
+	if (lines === null || lines.some((l) => !l.startsWith("?? ") && !l.startsWith("!! "))) return null;
+	if (nestedRepoOrLinkOut(rec.path, { links: false })) return null;
+	const force = lines.some((l) => l.startsWith("?? "));
+	if (await inDefaultBranch(rec.path, repo.defaultBranch, execImpl)) return { qualify: true, reason: "its head is in the default branch, and space is low", force };
+	if (rec.detached || !rec.branch || !gh) return null;
+	const open = await openPrCount(rec.branch, { execGh: (_bin, args) => execImpl(gh, args, { cwd: repo.realRepo, timeout: 60_000 }) });
+	if (open !== 0) return null;
+	const merged = await mergedCarriesAll(rec.branch, { repo: repo.realRepo, gh, execImpl });
+	return merged.ok ? { qualify: true, reason: `merged in pull request ${merged.prNumber}, and space is low`, force } : null;
+}
+
+/**
+ * Remove one proven copy with `git worktree remove` (never unlocked, never its
+ * branch; forced only when the low-space rule found untracked files and
+ * nothing else); drop it from the repo's records.
+ */
+async function removeRepoCopy(rec, repo, execImpl, force = false) {
 	if (dirname(realpathSync(rec.path)) !== repo.realWtRoot) throw new Error("escapes its root");
-	await git(["-C", repo.realRepo, "worktree", "remove", rec.path], execImpl);
+	await git(["-C", repo.realRepo, "worktree", "remove", ...(force ? ["--force"] : []), rec.path], execImpl);
 	// Gone now, so its scratch folder can go in this same run.
 	repo.records = repo.records.filter((r) => r !== rec);
 }
@@ -598,15 +655,18 @@ async function sweepRepo(repo, out, { registryPath, listed, look, probe, apply, 
 		try {
 			const bytes = await duBytes(rec.path, { execImpl });
 			if (apply) {
+				let force = false;
 				const check = async () => {
 					const fresh = await resolveRepo(repo.realRepo, { home, execImpl });
 					const again = fresh?.records.find((r) => r.path === rec.path);
 					const nowListed = registryListed(registryPath);
 					if (!again || !nowListed) return false;
-					return (await evaluateRepoCopy(again, { repo: fresh, listed: nowListed, look: await probe(), gh, execImpl })).qualify;
+					const v = await evaluateRepoCopy(again, { repo: fresh, listed: nowListed, look: await probe(), gh, execImpl });
+					force = v.force === true;
+					return v.qualify;
 				};
 				if (!(await stillGoes({ check }))) throw new Error(RECHECK_REASON);
-				await removeRepoCopy(rec, repo, execImpl);
+				await removeRepoCopy(rec, repo, execImpl, force);
 			}
 			out.removed.push({ path: rec.path, bytes, branch: rec.branch, repo: repo.realRepo, reason: verdict.reason });
 			out.bytes += bytes;
@@ -767,7 +827,7 @@ async function scratchKeeps(path, name, look, execImpl) {
 	const used = inUse(path, look);
 	if (used) return used;
 	for (const copy of gitCopiesIn(path)) {
-		const files = await filesThatKeep(copy, execImpl);
+		const files = filesThatKeep(await statusLines(copy, execImpl));
 		if (files) return files === DIRTY_REASON ? "a git copy inside has a local change" : `a git copy inside has ${files}`;
 		// Every branch and the stash go with the folder, not only HEAD.
 		if ((await commitsMissingFromLiveRemote(copy, execImpl, { revs: ["--all"], doomed: dirname(path) })) !== 0) return "a git copy inside has commits its live remote lacks";
