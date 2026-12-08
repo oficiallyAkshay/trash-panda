@@ -1,0 +1,97 @@
+{
+  "version": "1.1",
+  "generated": "2026-12-08",
+  "footfall_config": "1.0",
+  "sources": {
+    "clonometer": {
+      "status": "ok"
+    },
+    "footfall-package": {
+      "status": "ok"
+    }
+  },
+  "metrics": {
+    "package.downloads": {
+      "display": "557",
+      "label": "package.downloads",
+      "kind": "count",
+      "exact": false,
+      "as_of": "2026-12-08",
+      "stale_after_days": 7,
+      "bound": "lower",
+      "owner_excluded": false,
+      "source": "footfall-package"
+    },
+    "clonometer.unique_cloners": {
+      "display": "63",
+      "label": "clonometer.unique_cloners",
+      "kind": "count",
+      "exact": true,
+      "as_of": "2026-12-08",
+      "stale_after_days": 7,
+      "bound": "exact",
+      "owner_excluded": false,
+      "source": "clonometer"
+    },
+    "clonometer.clones_7d": {
+      "display": "563",
+      "label": "clonometer.clones_7d",
+      "kind": "count",
+      "exact": true,
+      "as_of": "2026-12-08",
+      "stale_after_days": 7,
+      "bound": "exact",
+      "owner_excluded": false,
+      "source": "clonometer",
+      "hidden": true
+    },
+    "clonometer.clones_total": {
+      "display": "563",
+      "label": "clonometer.clones_total",
+      "kind": "count",
+      "exact": true,
+      "as_of": "2026-12-08",
+      "stale_after_days": 7,
+      "bound": "exact",
+      "owner_excluded": false,
+      "source": "clonometer",
+      "hidden": true
+    },
+    "package.latest_version": {
+      "display": "0.1.2",
+      "label": "package.latest_version",
+      "kind": "label",
+      "exact": true,
+      "as_of": "2026-12-08",
+      "stale_after_days": 7,
+      "bound": "exact",
+      "owner_excluded": false,
+      "source": "footfall-package",
+      "hidden": true
+    },
+    "package.dependent_packages": {
+      "display": "< 10",
+      "label": "package.dependent_packages",
+      "kind": "count",
+      "exact": false,
+      "as_of": "2026-12-08",
+      "stale_after_days": 7,
+      "bound": "exact",
+      "owner_excluded": false,
+      "source": "footfall-package",
+      "hidden": true
+    },
+    "package.dependent_repos": {
+      "display": "< 10",
+      "label": "package.dependent_repos",
+      "kind": "count",
+      "exact": false,
+      "as_of": "2026-12-08",
+      "stale_after_days": 7,
+      "bound": "exact",
+      "owner_excluded": false,
+      "source": "footfall-package",
+      "hidden": true
+    }
+  }
+}
