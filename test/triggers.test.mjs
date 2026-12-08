@@ -132,28 +132,22 @@ test("triggers-work-together-and-each-can-be-off", async () => {
 	assert.equal(spawned[1], "unref");
 });
 
-test("low-disk-waits-for-one-more-point", async () => {
+test("low-disk-starts-on-every-tick-whatever-the-last-run-freed", async () => {
 	const { decideStart, housekeeping } = await T();
 	const s = settingsWith();
-	const pick = (waitPct, pct) => decideStart({ settings: s, state: { lastFullStartAt: new Date(NOW).toISOString(), lowDiskWaitPct: waitPct }, disk: disk(pct), inCharge: null, now: NOW });
-	assert.equal(pick(null, 15), "lowDisk");
-	assert.equal(pick(undefined, 19.9), "lowDisk");
-	assert.equal(pick(14, 14.5), null);
-	assert.equal(pick(14, 14), null);
-	assert.equal(pick(14, 13.9), "lowDisk");
-	// Back above the low mark clears the wait; back above critical re-arms the script.
-	assert.deepEqual(housekeeping({ lowDiskWaitPct: 14, criticalFired: true }, disk(25), s), { lowDiskWaitPct: null, criticalFired: false });
-	assert.deepEqual(housekeeping({ lowDiskWaitPct: 14, criticalFired: true }, disk(15), s), { lowDiskWaitPct: 14, criticalFired: false });
-	assert.deepEqual(housekeeping({ lowDiskWaitPct: 14, criticalFired: true }, disk(5), s), { lowDiskWaitPct: 14, criticalFired: true });
-	assert.deepEqual(housekeeping({ lowDiskWaitPct: 14 }, { freeBytes: null, totalBytes: null, freePct: null }, s), { lowDiskWaitPct: 14 });
-	// A run that ends still low sets the wait one point under; one that ends fine clears it.
+	const pick = (pct, state = {}) => decideStart({ settings: s, state: { lastFullStartAt: new Date(NOW).toISOString(), ...state }, disk: disk(pct), inCharge: null, now: NOW });
+	assert.equal(pick(15), "lowDisk");
+	assert.equal(pick(19.9), "lowDisk");
+	// A run that just ended still low, having freed nothing, starts again at once.
 	const dir = newDir();
 	await runWith(dir, { pct: 15 });
-	assert.equal(readJson(dir, "state.json").lowDiskWaitPct, 14);
-	await runWith(dir, { pct: 25 });
-	assert.equal(readJson(dir, "state.json").lowDiskWaitPct, null);
-	await runWith(dir, { pct: 12.4 });
-	assert.equal(readJson(dir, "state.json").lowDiskWaitPct, 11.4);
+	assert.equal(pick(15, readJson(dir, "state.json")), "lowDisk");
+	assert.equal("lowDiskWaitPct" in readJson(dir, "state.json"), false);
+	assert.equal(pick(25), null);
+	// Back above critical re-arms the script.
+	assert.deepEqual(housekeeping({ criticalFired: true }, disk(25), s), { criticalFired: false });
+	assert.deepEqual(housekeeping({ criticalFired: true }, disk(5), s), { criticalFired: true });
+	assert.deepEqual(housekeeping({ criticalFired: true }, { freeBytes: null, totalBytes: null, freePct: null }, s), { criticalFired: true });
 });
 
 test("only-worktrees-does-not-move-the-schedule", async () => {
@@ -186,7 +180,7 @@ test("only-worktrees-does-not-move-the-schedule", async () => {
 	assert.deepEqual(skipped(scratchOnly), ["chrome", "repos", "codeFolder"]);
 	assert.deepEqual(scratchOnly.repos.removed, []);
 	assert.deepEqual(skipped(await L.runLeftoversCleanup(base)), []);
-	assert.deepEqual(Object.keys(L.CLASSES), ["chrome", "worktrees", "scratch", "rebuildables", "tests", "caches", "uv", "playwright", "temp"]);
+	assert.deepEqual(Object.keys(L.CLASSES), ["chrome", "vm", "worktrees", "scratch", "rebuildables", "tests", "caches", "uv", "playwright", "temp"]);
 	// Every rule of a run belongs to exactly one class.
 	assert.deepEqual(Object.values(L.CLASSES).flat().sort(), L.CLEANUP_RULES.map((r) => r.key).sort());
 	const uvOnly = await L.runLeftoversCleanup({ ...base, only: "uv" });
@@ -591,14 +585,14 @@ test("live-json-has-the-contract-keys", async () => {
 	const dir = newDir();
 	writeJson(dir, "settings.json", { triggers: { schedule: { everySec: 600 }, sessionStart: { on: false } } });
 	const idle = refreshLive({ dir, now: () => NOW, diskImpl: () => disk(40) });
-	assert.deepEqual(Object.keys(idle), ["format", "at", "preview", "state", "disk", "marks", "triggers", "everySec", "run", "last", "lastFullStartAt", "nextRunAt", "lowDiskWaitPct", "inCharge", "command"]);
+	assert.deepEqual(Object.keys(idle), ["format", "at", "preview", "state", "disk", "marks", "triggers", "everySec", "run", "last", "lastFullStartAt", "nextRunAt", "inCharge", "command"]);
 	assert.equal(idle.format, 1);
 	assert.equal(idle.at, new Date(NOW).toISOString());
 	assert.equal(idle.state, "idle");
 	assert.deepEqual(idle.disk, { freeBytes: 400 * GB, totalBytes: 1000 * GB, freePct: 40 });
 	assert.deepEqual(idle.marks, { lowPct: 20, criticalPct: 10 });
 	assert.deepEqual(idle.triggers, { lowDisk: true, schedule: true, sessionStart: false });
-	assert.deepEqual([idle.everySec, idle.run, idle.last, idle.lastFullStartAt, idle.lowDiskWaitPct], [600, null, null, null, null]);
+	assert.deepEqual([idle.everySec, idle.run, idle.last, idle.lastFullStartAt], [600, null, null, null]);
 	// Never run: due now.
 	assert.equal(idle.nextRunAt, new Date(NOW).toISOString());
 	assert.deepEqual(readJson(dir, "live.json"), idle);
@@ -801,13 +795,13 @@ test("the-session-start-hook-prints-and-starts-one-run", async () => {
 	assert.doesNotThrow(() => sessionStart({ dir, spawnImpl: () => { throw new Error("no"); }, log: () => {} }));
 });
 
-test("a-session-start-waits-one-tick-after-the-last-full-run", async () => {
+test("every-session-start-starts-a-run", async () => {
 	const { sessionStart } = await T();
 	const dir = newDir();
 	writeJson(dir, "state.json", { lastFullStartAt: new Date(NOW).toISOString() });
 	writeJson(dir, "settings.json", { tickSec: 600 });
 	const spawned = [];
 	const at = (sec) => sessionStart({ dir, now: () => NOW + sec * 1000, log: () => {}, spawnImpl: () => (spawned.push(sec), { unref: () => {} }) });
-	for (const sec of [0, 599, 600]) at(sec);
-	assert.deepEqual(spawned, [600]);
+	for (const sec of [0, 1, 599, 600]) at(sec);
+	assert.deepEqual(spawned, [0, 1, 599, 600]);
 });

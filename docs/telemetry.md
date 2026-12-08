@@ -44,6 +44,7 @@ After each run. In preview the items and sizes are what would go.
 | `bytes_back` | the bytes removed, by listed size; 0 in preview |
 | `items` | how many items went, or would go |
 | `bytes_chrome` | bytes of Chrome copies |
+| `bytes_vm` | bytes of Claude desktop VM images |
 | `bytes_worktrees` | bytes of worktrees |
 | `bytes_scratch` | bytes of scratch folders |
 | `bytes_rebuildables` | bytes of rebuildable folders |

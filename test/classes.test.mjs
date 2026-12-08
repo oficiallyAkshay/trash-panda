@@ -21,7 +21,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { main } from "../scripts/claude-leftovers-cleanup.mjs";
-import { CLEANUP_RULES, runLeftoversCleanup, stillGoes, summaryLine } from "../src/claude-leftovers.mjs";
+import { CLEANUP_RULES, runLeftoversCleanup, stillGoes, summaryLine, sweepVmImages, vmImagePaths } from "../src/claude-leftovers.mjs";
 import { findUv, isAlive, pruneUvCache, pruneWorktreeRecords, sweepModuleCaches, sweepPlaywright, sweepRebuildables, sweepTestFolders } from "../src/rebuildables.mjs";
 import { DEFAULTS, readSettings } from "../src/settings.mjs";
 import { parseWorktreePorcelain } from "../src/worktree-git.mjs";
@@ -120,6 +120,50 @@ const emptyResult = (res) => {
 	assert.deepEqual(res.kept, []);
 	assert.equal(res.skipped, null);
 };
+
+// ─── Claude desktop VM images ───────────────────────────────────────────────
+
+test("vm-image-goes-when-nothing-uses-it: an image no process has open goes; an open one, a link and a failed probe keep it", async () => {
+	const home = base();
+	const image = (folder) => {
+		const p = join(home, folder, "vm_bundles", "claudevm.bundle");
+		mkdirSync(p, { recursive: true });
+		writeFileSync(join(p, "rootfs.img"), "x".repeat(4096));
+		return p;
+	};
+	const app = image("Library/Application Support/Claude");
+	const one = image(".claude");
+	const open = image(".claude-desktop-b");
+	image(".other");
+	const linked = join(home, ".claude-link", "vm_bundles");
+	mkdirSync(linked, { recursive: true });
+	symlinkSync(one, join(linked, "claudevm.bundle"));
+	const paths = vmImagePaths(home);
+	assert.deepEqual(paths.filter((p) => existsSync(p)).sort(), [app, one, open, join(linked, "claudevm.bundle")].sort());
+	const look = { cwds: [], openPaths: [join(open, "rootfs.img")], procs: [] };
+	const sweep = (apply, l = look) => sweepVmImages({ paths, look: l, probe: async () => l, apply, execImpl: fakeExec() });
+
+	const preview = await sweep(false);
+	assert.deepEqual(preview.removed.map((r) => r.path).sort(), [app, one].sort());
+	assert.ok(existsSync(app) && existsSync(one), "preview deletes nothing");
+
+	const failed = await sweep(true, { cwds: [], openPaths: null, procs: [] });
+	assert.deepEqual(failed.removed, []);
+	assert.ok(existsSync(app) && existsSync(one), "a failed lsof keeps every image");
+
+	const res = await sweep(true);
+	assert.deepEqual(res.removed.map((r) => r.path).sort(), [app, one].sort());
+	assert.ok(res.removed.every((r) => r.bytes > 0 && r.reason === "no process uses it, and the Claude app downloads it again"));
+	assert.equal(existsSync(app) || existsSync(one), false);
+	assert.equal(keptFor(res, open).reason, "a process has a file open inside");
+	assert.equal(keptFor(res, join(linked, "claudevm.bundle")).reason, "not a plain directory");
+	assert.ok(existsSync(join(open, "rootfs.img")));
+	assert.ok(existsSync(join(home, ".other", "vm_bundles", "claudevm.bundle")), "a folder that is not Claude's is never looked at");
+	// Another user's image stays; an unreadable home names only the app's folder.
+	const theirs = await sweepVmImages({ paths: [open], look: { cwds: [], openPaths: [], procs: [] }, probe: async () => null, apply: true, uid: process.getuid() + 1, execImpl: fakeExec() });
+	assert.equal(keptFor(theirs, open).reason, "not owned by this user");
+	assert.deepEqual(vmImagePaths(join(home, "missing")), [join(home, "missing", "Library/Application Support/Claude/vm_bundles/claudevm.bundle")]);
+});
 
 // ─── rebuildable folders ────────────────────────────────────────────────────
 
@@ -595,7 +639,7 @@ test("preview-lists-every-kind-and-deletes-nothing: a preview run reports every 
 
 	assert.deepEqual(
 		CLEANUP_RULES.map((r) => r.key),
-		["chrome", "repos", "codeFolder", "scratch", "rebuild", "tests", "caches", "uv", "playwright", "records", "temp"],
+		["chrome", "vm", "repos", "codeFolder", "scratch", "rebuild", "tests", "caches", "uv", "playwright", "records", "temp"],
 	);
 
 	const result = await runLeftoversCleanup({
@@ -619,7 +663,7 @@ test("preview-lists-every-kind-and-deletes-nothing: a preview run reports every 
 	assert.equal(existsSync(join(dir, "4242-x", "f")), true, "test folder still there");
 	assert.equal(existsSync(join(cache, "node_modules", "pkg", "index.js")), true, "cache still there");
 	const line = summaryLine(result);
-	for (const word of ["test folders", "module caches", "rebuildable folders", "uv cache", "old Playwright builds", "stale worktree records", "listed"]) {
+	for (const word of ["VM images", "test folders", "module caches", "rebuildable folders", "uv cache", "old Playwright builds", "stale worktree records", "listed"]) {
 		assert.ok(line.includes(word), `summary names "${word}": ${line}`);
 	}
 	assert.match(line, /test folders \(\d+\.\d GB\)/);

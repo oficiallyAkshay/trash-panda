@@ -31,7 +31,7 @@ test("every-setting-has-a-default-and-bad-values-are-refused", () => {
 		testDirs: [],
 		moduleCacheDirs: [],
 		tempPrefixes: [],
-		tempMinAgeDays: 7,
+		tempMinAgeDays: 0.25,
 		tempBatchSize: 2000,
 		tempBatchPauseSec: 30,
 		tempMaxBatches: 20,
