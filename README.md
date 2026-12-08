@@ -40,7 +40,12 @@ first and deletes nothing until you tell it to.
 - **It checks again just before each delete**, GitHub included. Any change keeps the item.
 - **What it never deletes:** a branch, a main checkout, Docker data, a backup, a live browser
   profile, a model, an archive, app data or session history. A worktree goes only through git's
-  own worktree removal: never forced, never unlocked, and its branch stays.
+  own worktree removal: never unlocked, and its branch stays. It is forced only under the low mark,
+  for a merged worktree with no change to a tracked file, to drop its untracked files.
+- **Low disk frees merged worktrees.** Under the low mark, a worktree whose work is in the default
+  branch or in one merged pull request goes even when it has untracked files, is detached or the
+  app's registry names it. A process inside, a change to a tracked file, a lock, an open session
+  or a nested repository still keeps it.
 
 ## Preview first
 
