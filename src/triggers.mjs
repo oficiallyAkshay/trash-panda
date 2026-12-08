@@ -26,7 +26,7 @@ import { randomBytes } from "node:crypto";
 import { linkSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { CLASSES, CLEANUP_RULES, diskSpace, formatGb, formatSize, isLowSpace, runLeftoversCleanup, summaryLine } from "./claude-leftovers.mjs";
+import { CLASSES, CLEANUP_RULES, diskSpace, formatGb, formatSize, isLowSpace, runLeftoversCleanup, summaryLine, toGb } from "./claude-leftovers.mjs";
 import { afterRun } from "./metrics.mjs";
 import { isAlive as isProcessAlive } from "./rebuildables.mjs";
 import { appendRecord, recordCrossings, runDetails, skippedRules } from "./records.mjs";
@@ -431,7 +431,7 @@ async function runLocked({ dir, by, only, limit, session, report, runImpl, now, 
 	recordCrossings(dir, { disk, settings, now: now() });
 	const critical = isCritical(disk, settings.criticalMarkPct);
 	if (critical && !state.criticalFired && settings.onCritical) {
-		await criticalImpl(settings.onCritical, { timeoutSec: settings.onCriticalTimeoutSec, freeGb: (disk.freeBytes / 1024 ** 3).toFixed(1), freePct: disk.freePct });
+		await criticalImpl(settings.onCritical, { timeoutSec: settings.onCriticalTimeoutSec, freeGb: toGb(disk.freeBytes).toFixed(1), freePct: disk.freePct });
 	}
 	// Temp entries are counted, never listed.
 	const removed = acrossRules(result, "removed").length + (result.temp.removedCount ?? 0);

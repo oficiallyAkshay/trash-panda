@@ -84,7 +84,7 @@ public struct RecapCard: View {
             Text(recap.headline).font(.system(size: 20, weight: .bold))
         } else {
             HStack(alignment: .firstTextBaseline, spacing: 4) {
-                Text(String(format: "%.1f", Double(shown) / 1e9))
+                Text(String(format: "%.1f", Format.gbValue(shown)))
                     .font(.system(size: 34, weight: .bold)).monospacedDigit().tracking(-0.7)
                     .contentTransition(.numericText(value: Double(shown)))
                 Text("GB").font(.system(size: 15, weight: .semibold)).foregroundStyle(.secondary)

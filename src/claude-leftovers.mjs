@@ -110,12 +110,15 @@ const PROTECTED_BRANCHES = ["main", "master"];
 export const DATA_VOLUME = "/System/Volumes/Data";
 /** True when the free share of the disk is under the low mark (a percent). Unreadable space is not low. */
 export const isLowSpace = (disk, lowMarkPct = DEFAULTS.lowMarkPct) => disk?.freePct != null && disk.freePct < lowMarkPct;
-export const formatGb = (b) => `${(b / 1024 ** 3).toFixed(1)} GB`;
+// Sizes are decimal (1 GB = 1,000,000,000 bytes), as Finder, the disk's own total and the Mac app are.
+/** Bytes as gigabytes: the one bytes-to-GB conversion in the CLI. */
+export const toGb = (b) => b / 1e9;
+export const formatGb = (b) => `${toGb(b).toFixed(1)} GB`;
 /** One item's size, in the largest unit that fits; null is a size nothing measured. */
 export function formatSize(b) {
 	if (b === null) return "size not measured";
-	if (b >= 1024 ** 3) return formatGb(b);
-	return b >= 1024 ** 2 ? `${(b / 1024 ** 2).toFixed(1)} MB` : `${(b / 1024).toFixed(1)} KB`;
+	if (b >= 1e9) return formatGb(b);
+	return b >= 1e6 ? `${(b / 1e6).toFixed(1)} MB` : `${(b / 1e3).toFixed(1)} KB`;
 }
 // The classes a run may be limited to (--only), each as the rules it holds.
 export const CLASSES = {

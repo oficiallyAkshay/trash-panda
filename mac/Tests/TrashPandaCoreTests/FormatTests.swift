@@ -11,6 +11,7 @@ import Testing
 
     @Test func nothingIsZeroGB() {
         #expect(Format.gb(0) == "0 GB")
+        #expect(Format.gbValue(494_000_000_000) == 494)
     }
 
     @Test func diskTotalHasNoDecimal() {

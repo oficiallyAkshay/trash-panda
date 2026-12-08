@@ -24,7 +24,7 @@ import { main } from "../scripts/claude-leftovers-cleanup.mjs";
 const T = () => import("../src/triggers.mjs");
 const R = () => import("../src/records.mjs");
 
-const GB = 1024 ** 3;
+const GB = 1e9;
 const NOW = Date.parse("2026-12-03T12:00:00.000Z");
 const HOUR = 3_600_000;
 const iso = (ms) => new Date(ms).toISOString();
