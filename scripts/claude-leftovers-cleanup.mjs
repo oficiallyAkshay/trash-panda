@@ -44,6 +44,7 @@
  * whoever started it.
  */
 
+import { realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { askMetrics, maybeSendDaily, metricsStatus, send, setMetrics, shouldAsk } from "../src/metrics.mjs";
@@ -246,7 +247,17 @@ async function runCommand(argv, d) {
 	return usage();
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+// realpath: npm install -g runs this file through a link in its bin folder,
+// so argv[1] is the link's path, not this file's.
+function isMain() {
+	try {
+		return Boolean(process.argv[1]) && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url));
+	} catch {
+		return false;
+	}
+}
+
+if (isMain()) {
 	// exitCode, not exit(): a long report written to a pipe is never cut short.
 	process.exitCode = await main(process.argv.slice(2));
 }
