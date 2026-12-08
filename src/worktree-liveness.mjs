@@ -13,7 +13,7 @@
  * "in use" — an instrument failure is never permission to delete.
  */
 
-import { execFile, execFileSync } from "node:child_process";
+import { execFile } from "node:child_process";
 import { realpathSync } from "node:fs";
 import { promisify } from "node:util";
 
@@ -22,7 +22,7 @@ const execFileP = promisify(execFile);
 // Every process's current working directory, in lsof's machine-readable
 // field form (`p<pid>` / `fcwd` / `n<path>` records). -n/-P skip DNS and port
 // lookups, -w drops warnings; a clean run exits 0 in ~0.2s.
-export const LSOF_ARGS = ["-n", "-P", "-w", "-d", "cwd", "-F", "pn"];
+const LSOF_ARGS = ["-n", "-P", "-w", "-d", "cwd", "-F", "pn"];
 // Absolute, because scheduled jobs run with a PATH that has no /usr/sbin: by
 // bare name the lookup failed there and every pass read "could not verify".
 export const LSOF_BIN = "/usr/sbin/lsof";
@@ -51,15 +51,6 @@ export async function liveCwds({ execImpl = execFileP } = {}) {
 	try {
 		const { stdout } = await execImpl(LSOF_BIN, LSOF_ARGS, LSOF_OPTS);
 		return parseLsofCwds(stdout);
-	} catch {
-		return null;
-	}
-}
-
-/** Synchronous twin of liveCwds, for synchronous callers. */
-export function liveCwdsSync({ execFileSyncImpl = execFileSync } = {}) {
-	try {
-		return parseLsofCwds(execFileSyncImpl(LSOF_BIN, LSOF_ARGS, { ...LSOF_OPTS, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }));
 	} catch {
 		return null;
 	}

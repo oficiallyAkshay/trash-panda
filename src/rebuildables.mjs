@@ -36,7 +36,7 @@ const inside = (p, root) => p === root || p.startsWith(`${root}/`);
 export const LOCKFILES = ["package-lock.json", "npm-shrinkwrap.json", "yarn.lock", "pnpm-lock.yaml", "bun.lock", "bun.lockb"];
 const ASIDE = ".trash-panda-aside-";
 
-export const UV_CANDIDATES = [join(homedir(), ".local/bin/uv"), join(homedir(), ".cargo/bin/uv"), "/opt/homebrew/bin/uv", "/usr/local/bin/uv"];
+const UV_CANDIDATES = [join(homedir(), ".local/bin/uv"), join(homedir(), ".cargo/bin/uv"), "/opt/homebrew/bin/uv", "/usr/local/bin/uv"];
 export const PLAYWRIGHT_ROOT = join(homedir(), "Library/Caches/ms-playwright");
 
 export function findUv({ existsSyncImpl = existsSync } = {}) {
