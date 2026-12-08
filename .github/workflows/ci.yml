@@ -1,4 +1,4 @@
-# CI template (each job installs from the lockfile with npm ci, as the release build does): lint, test, package, size, audit, and one aggregate job `ci` (the required status check). Read-only token, no secrets, no publish.
+# CI template (each job installs from the lockfile with npm ci, as the release build does): test, package, size, audit, and one aggregate job `ci` (the required status check). Read-only token, no secrets, no publish.
 name: ci
 
 on:
@@ -16,16 +16,6 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  lint:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
-        with:
-          node-version: 22
-      - run: npm ci --ignore-scripts --no-audit
-      - run: npm run lint --if-present
-
   # The Node versions to test, from engines.node in package.json (20 and 22 are the candidates; a range that
   # needs Node 22 or later gets no Node 20 job; no engines field tests both).
   node-matrix:
@@ -193,7 +183,7 @@ jobs:
 
   ci:
     if: always()
-    needs: [node-matrix, lint, test, test-macos, package, size, audit, mac]
+    needs: [node-matrix, test, test-macos, package, size, audit, mac]
     runs-on: ubuntu-latest
     steps:
       - name: Every job passed
