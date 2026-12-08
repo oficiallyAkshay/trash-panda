@@ -7,7 +7,7 @@
  *
  *   node scripts/claude-leftovers-cleanup.mjs                  report only
  *   node scripts/claude-leftovers-cleanup.mjs run              start one cleanup now, by hand
- *   node scripts/claude-leftovers-cleanup.mjs run --only <chrome|worktrees|scratch>
+ *   node scripts/claude-leftovers-cleanup.mjs run --only <chrome|worktrees|scratch|rebuildables|tests|caches|uv|playwright|temp>
  *   node scripts/claude-leftovers-cleanup.mjs run --by <tool>  name who asked (saved in the history)
  *   node scripts/claude-leftovers-cleanup.mjs run --limit <n>  remove at most n test folders in this run
  *   node scripts/claude-leftovers-cleanup.mjs tick             look once; start a cleanup if a trigger says so
@@ -55,7 +55,7 @@ import { checkUpdate, maybeAutoUpdate, readPackage, showNotice, update } from ".
 
 export { acquireRunLock, isDue, nextState, readState, releaseRunLock, runOnce, sessionStart } from "../src/triggers.mjs";
 
-const USAGE = "Usage: claude-leftovers-cleanup.mjs [run [--only chrome|worktrees|scratch] [--by tool] [--limit n] | tick | session-start | setup | remove | config metrics [on|off] | config <key> [value] | app on|off | watch [--demo state] | stats [--since 7d] [--json] | diagnose [--json] | update | --version]";
+const USAGE = "Usage: claude-leftovers-cleanup.mjs [run [--only chrome|worktrees|scratch|rebuildables|tests|caches|uv|playwright|temp] [--by tool] [--limit n] | tick | session-start | setup | remove | config metrics [on|off] | config <key> [value] | app on|off | watch [--demo state] | stats [--since 7d] [--json] | diagnose [--json] | update | --version]";
 const STOPPED = { 1: "Could not start a cleanup.", 3: "A cleanup is already running.", 4: "Another tool is in charge; not starting." };
 const OLD_SPELLINGS = { "--apply": "run", "--session-start": "session-start" };
 const BAD_LIMIT = "bad limit";

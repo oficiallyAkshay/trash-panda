@@ -96,11 +96,11 @@ const isObject = (v) => v !== null && typeof v === "object" && !Array.isArray(v)
 function merge(from, into, prefix, problems) {
 	for (const [key, value] of Object.entries(from)) {
 		const name = prefix ? `${prefix}.${key}` : key;
-		if (LEAVES[name]) {
+		if (Object.hasOwn(LEAVES, name)) {
 			const [ok, want] = LEAVES[name];
 			if (ok(value)) into[key] = Array.isArray(value) ? [...value] : value;
 			else problems.push(`${name}: bad value ${JSON.stringify(value)}, needs ${want}`);
-		} else if (isObject(into[key])) {
+		} else if (Object.hasOwn(into, key) && isObject(into[key])) {
 			if (isObject(value)) merge(value, into[key], name, problems);
 			else problems.push(`${name}: bad value ${JSON.stringify(value)}, needs an object`);
 		} else problems.push(`${name}: unknown key`);
@@ -160,7 +160,7 @@ export function rawSettings(path) {
 }
 
 /** The kind of a setting `config` may set by name: "boolean", "number", or undefined for a list, a command or no such key. */
-const kindOf = (name) => (LEAVES[name] ? ["boolean", "number"].find((t) => typeof name.split(".").reduce((o, k) => o[k], DEFAULTS) === t) : undefined);
+const kindOf = (name) => (Object.hasOwn(LEAVES, name) ? ["boolean", "number"].find((t) => typeof name.split(".").reduce((o, k) => o[k], DEFAULTS) === t) : undefined);
 
 /** The value the engine uses for the setting `name`; throws when `config` cannot set it. */
 export function getSetting(dir, name) {
