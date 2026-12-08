@@ -18,7 +18,7 @@ import { frameText, readView, watch } from "../src/tui/watch.mjs";
 
 const NOW = Date.parse("2026-12-01T12:00:00Z");
 const HOUR = 3600_000;
-const GB = 1024 ** 3;
+const GB = 1e9;
 const TICK = "┃";
 const ticks = (line) => [...line].filter((c) => c === TICK).length;
 const tmp = () => mkdtempSync(join(tmpdir(), "tp-watch-"));

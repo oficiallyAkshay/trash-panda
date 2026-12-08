@@ -132,7 +132,7 @@ export function buildFrame(view, { width = 80, height = 24, scroll = 0, keys = f
 
 // ── demo data: made-up, for `trash-panda watch --demo <state>` ───────────────
 
-const GB = 1024 ** 3;
+const GB = 1e9;
 const MIN = 60_000;
 const iso = (t) => new Date(t).toISOString();
 

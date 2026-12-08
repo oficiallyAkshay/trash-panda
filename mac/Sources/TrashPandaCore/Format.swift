@@ -12,15 +12,20 @@ public enum Format {
         return first.uppercased() + s.dropFirst()
     }
 
+    /// Bytes as gigabytes: the one bytes-to-GB conversion in the app.
+    public static func gbValue(_ bytes: Int64) -> Double {
+        return Double(bytes) / 1e9
+    }
+
     /// "28.3 GB" with one decimal; "0 GB" for nothing.
     public static func gb(_ bytes: Int64) -> String {
         if bytes <= 0 { return "0 GB" }
-        return String(format: "%.1f GB", Double(bytes) / 1e9)
+        return String(format: "%.1f GB", gbValue(bytes))
     }
 
     /// "494 GB": a disk's total, no decimal.
     public static func totalGB(_ bytes: Int64) -> String {
-        return String(format: "%.0f GB", Double(bytes) / 1e9)
+        return String(format: "%.0f GB", gbValue(bytes))
     }
 
     /// "+0.6 GB"
