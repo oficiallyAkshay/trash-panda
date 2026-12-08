@@ -136,8 +136,11 @@
       tui.appendChild(line);
     });
   }
-  var SEQ = [['critical', 2800], ['running', 2400], ['idle', 5200]], at = 0;
-  (function step() { drawScreen(D.screens[SEQ[at][0]]); setTimeout(step, SEQ[at][1]); at = (at + 1) % SEQ.length; })();
+  // The screens cycle only while the window is in view; reduced motion shows the idle screen alone.
+  var SEQ = [['critical', 2800], ['running', 2400], ['idle', 5200]], at = 0, T4 = null;
+  function step() { drawScreen(D.screens[SEQ[at][0]]); T4 = setTimeout(step, SEQ[at][1]); at = (at + 1) % SEQ.length; }
+  drawScreen(D.screens.idle);
+  if (!reduce) seen(tui, function (on) { clearTimeout(T4); if (on) step(); });
 
   /* 4. The beats reveal as they come into view; the raccoon pops up beside each heading. */
   [].forEach.call(document.querySelectorAll('.beat .head h2, .beat .head p, .sources, .watch, .states, .proof, .pv'), function (el) {

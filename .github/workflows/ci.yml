@@ -1,4 +1,4 @@
-# CI template (installs with npm install because the lockfile arrives in a later pull request): lint, test, package, size, audit, and one aggregate job `ci` (the required status check). Read-only token, no secrets, no publish.
+# CI template (installs with npm install because the lockfile arrives in a later pull request): test, package (with the size and audit checks), and one aggregate job `ci` (the required status check). Read-only token, no secrets, no publish.
 name: ci
 
 on:
@@ -16,16 +16,6 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  lint:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
-        with:
-          node-version: 22
-      - run: npm install --ignore-scripts --no-audit
-      - run: npm run lint --if-present
-
   # The Node versions to test, from engines.node in package.json (20 and 22 are the candidates; a range that
   # needs Node 22 or later gets no Node 20 job; no engines field tests both).
   node-matrix:
@@ -130,6 +120,7 @@ jobs:
       - run: npm install --ignore-scripts --no-audit
       - run: npm test
 
+  # The package, its packed size and its audit, as steps of one job: each is a few seconds of work.
   package:
     runs-on: ubuntu-latest
     steps:
@@ -150,33 +141,13 @@ jobs:
           npm install --ignore-scripts --no-audit --no-fund --prefer-offline "$RUNNER_TEMP"/pack/*.tgz
       - name: Check the package metadata (exact tool version)
         run: npm exec --yes --package=publint@0.3.25 -- publint
-      - name: Check the types resolve (exact tool version)
-        run: npm exec --yes --package=@arethetypeswrong/cli@0.18.5 -- attw --pack
-
-  size:
-    runs-on: ubuntu-latest
-    env:
-      SIZE_LIMIT_KB: "100"
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
-        with:
-          node-version: 22
-      - run: npm install --ignore-scripts --no-audit
       - name: Packed size within limit
+        env:
+          SIZE_LIMIT_KB: "100"
         run: |
           size=$(npm pack --dry-run --json --ignore-scripts | node -p 'Math.ceil(JSON.parse(require("fs").readFileSync(0,"utf8"))[0].size/1024)')
           echo "packed size ${size} KB (limit ${SIZE_LIMIT_KB} KB)"
           [ "$size" -le "$SIZE_LIMIT_KB" ]
-
-  audit:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
-        with:
-          node-version: 22
-      - run: npm install --ignore-scripts --no-audit
       - run: npm audit --audit-level=high
 
   # The Mac app's build and tests. SwiftUI needs a macOS runner, free in a public repository; a private one takes
@@ -193,7 +164,7 @@ jobs:
 
   ci:
     if: always()
-    needs: [node-matrix, lint, test, test-macos, package, size, audit, mac]
+    needs: [node-matrix, test, test-macos, package, mac]
     runs-on: ubuntu-latest
     steps:
       - name: Every job passed

@@ -1,8 +1,9 @@
 /**
  * src/tui/watch.mjs — `trash-panda watch`: the live screen.
  *
- * It reads ~/.trash-panda/live.json, history.jsonl, settings.json and
- * in-charge.json again every two seconds and draws the frame that
+ * It reads ~/.trash-panda/live.json, settings.json and in-charge.json again
+ * every two seconds, and history.jsonl only when the last run in live.json
+ * changes, and draws the frame that
  * src/tui/format.mjs builds. It measures nothing, writes nothing and starts no
  * cleanup. A file that is missing, broken or the wrong shape is "no data"; a
  * live.json older than three ticks is shown as old. With no terminal it prints
@@ -42,17 +43,18 @@ function readLive(dir) {
 	return isObject(live) && live.format === 1 && Number.isFinite(Date.parse(live.at)) && isObject(live.disk) ? live : null;
 }
 
-/** Everything the screen shows, read from `dir` at `now`. Reads only. */
-export function readView(dir, { now }) {
+/** Everything the screen shows, read from `dir` at `now`. Reads only. The history of `prev` is kept while live.json names the same last run. */
+export function readView(dir, { now, prev = null }) {
 	const { settings } = readSettings(settingsPath(dir));
 	const live = readLive(dir);
 	const sig = readInCharge(dir);
+	const finishedAt = (v) => v?.last?.finishedAt ?? null;
 	return {
 		live,
 		old: live !== null && now - Date.parse(live.at) > 3 * settings.tickSec * 1000,
 		settings,
 		inCharge: inChargeFresh(sig, { now }) ? sig.tool : null,
-		history: readRecords(dir, "history.jsonl", "finishedAt"),
+		history: prev !== null && finishedAt(prev.live) === finishedAt(live) ? prev.history : readRecords(dir, "history.jsonl", "finishedAt"),
 	};
 }
 
@@ -83,12 +85,12 @@ export function frameText(view, { width = 80, height = 24 }) {
 function WatchApp({ dir, demo, now, refreshMs }) {
 	const { exit } = useApp();
 	const { columns, rows } = useWindowSize();
-	const load = () => (demo ? demoView(demo, now()) : readView(dir, { now: now() }));
+	const load = (prev) => (demo ? demoView(demo, now()) : readView(dir, { now: now(), prev }));
 	const [view, setView] = useState(load);
 	const [scroll, setScroll] = useState(0);
 	useEffect(() => {
 		if (demo) return undefined;
-		const timer = setInterval(() => setView(load()), refreshMs);
+		const timer = setInterval(() => setView(load), refreshMs);
 		return () => clearInterval(timer);
 	}, []);
 	const frame = buildFrame(view, { width: columns, height: rows, scroll, keys: true });

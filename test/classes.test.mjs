@@ -11,6 +11,7 @@
  */
 
 import "./_lib/hermetic-env.mjs";
+import { git } from "./_lib/git.mjs";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFile, execFileSync, spawnSync } from "node:child_process";
@@ -35,9 +36,7 @@ const CLI = fileURLToPath(new URL("../scripts/claude-leftovers-cleanup.mjs", imp
 
 const base = () => realpathSync(mkdtempSync(join(tmpdir(), "classes-")));
 
-function sh(cwd, ...args) {
-	return execFileSync("git", ["-c", "user.email=test", "-c", "user.name=t", "-c", "commit.gpgsign=false", "-C", cwd, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
-}
+const sh = git;
 
 /**
  * The injected exec. lsof: an args list with "cwd" answers `cwds`; one whose
@@ -251,14 +250,11 @@ test("limit-caps-one-run: --limit caps removals per run, and a bad --limit exits
 	assert.match(cli.stderr, /--limit needs a positive whole number/);
 });
 
-test("only-help-names-every-class: the usage line and the file's help both list each class --only takes", async () => {
+test("only-help-names-every-class: the usage line lists each class --only takes, and the file's help lists none by hand", async () => {
 	const errs = [];
 	assert.equal(await main(["run", "--only"], { err: (l) => errs.push(l), log: () => {}, notice: async () => {} }), 1);
-	const helpLine = readFileSync(CLI, "utf8").split("\n").find((l) => l.includes("run --only <"));
-	for (const name of Object.keys(CLASSES)) {
-		assert.match(errs[0], new RegExp(`--only [a-z|]*\\b${name}\\b`), `usage misses ${name}`);
-		assert.match(helpLine, new RegExp(`<[a-z|]*\\b${name}\\b`), `help misses ${name}`);
-	}
+	assert.match(errs[0], new RegExp(`--only ${Object.keys(CLASSES).join("\\|")}\\]`));
+	assert.match(readFileSync(CLI, "utf8"), /run --only <class> /);
 });
 
 test("still-goes-only-on-true: a reason or a throw in the re-check keeps the item", async () => {
