@@ -20,3 +20,9 @@ test("the command works when it runs through a symlink, as from the npm bin fold
 		rmSync(dir, { recursive: true, force: true });
 	}
 });
+
+test("importing the script runs nothing when argv[1] is not a file", () => {
+	const script = new URL("../scripts/claude-leftovers-cleanup.mjs", import.meta.url).href;
+	const out = execFileSync(process.execPath, ["--input-type=module", "-e", `await import(${JSON.stringify(script)});`, "no-such-file"], { encoding: "utf8" });
+	assert.equal(out, "");
+});
