@@ -615,7 +615,7 @@ test("live-json-has-the-contract-keys", async () => {
 	const dir = newDir();
 	writeJson(dir, "settings.json", { triggers: { schedule: { everySec: 600 }, sessionStart: { on: false } } });
 	const idle = refreshLive({ dir, now: () => NOW, diskImpl: () => disk(40) });
-	assert.deepEqual(Object.keys(idle), ["format", "at", "preview", "state", "disk", "marks", "triggers", "everySec", "run", "last", "lastFullStartAt", "nextRunAt", "lowDiskWaitPct", "inCharge", "command"]);
+	assert.deepEqual(Object.keys(idle), ["format", "at", "preview", "state", "disk", "marks", "triggers", "everySec", "tickSec", "autoUpdate", "metrics", "run", "last", "lastFullStartAt", "nextRunAt", "lowDiskWaitPct", "inCharge", "command"]);
 	assert.equal(idle.format, 1);
 	assert.equal(idle.at, new Date(NOW).toISOString());
 	assert.equal(idle.state, "idle");
@@ -658,6 +658,18 @@ test("live-json-has-the-contract-keys", async () => {
 	// buildLive is pure.
 	const built = buildLive({ now: NOW, settings: settingsWith(), disk: disk(40), state: {}, holder: null, inCharge: "sage", command: null });
 	assert.equal(built.inCharge, "sage");
+});
+
+test("live-json-carries-the-settings-the-engine-uses", async () => {
+	const { refreshLive } = await T();
+	const dir = newDir();
+	// A decimal mark is a good value: the engine keeps preview off, and live.json says so for the Mac app.
+	writeJson(dir, "settings.json", { preview: false, lowMarkPct: 12.5, tickSec: 900, autoUpdate: true, metrics: true });
+	const live = refreshLive({ dir, now: () => NOW, diskImpl: () => disk(40) });
+	assert.deepEqual([live.preview, live.marks.lowPct, live.tickSec, live.autoUpdate, live.metrics], [false, 12.5, 900, true, true]);
+	rmSync(join(dir, "settings.json"));
+	const defaults = refreshLive({ dir, now: () => NOW, diskImpl: () => disk(40) });
+	assert.deepEqual([defaults.preview, defaults.tickSec, defaults.autoUpdate, defaults.metrics], [true, 300, false, false]);
 });
 
 test("disk-space-and-low-mark", () => {

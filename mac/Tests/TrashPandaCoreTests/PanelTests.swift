@@ -236,11 +236,9 @@ import Testing
         #expect(summary(late).stoppedText == nil)
     }
 
-    @Test func theTickIntervalComesFromTheSettings() {
-        #expect(Settings.parse(nil).tickSec == 300)
-        #expect(Settings.parse(Data(#"{"tickSec": 900, "preview": false}"#.utf8)).tickSec == 900)
-        let bad = Settings.parse(Data(#"{"tickSec": 5, "preview": false}"#.utf8))
-        #expect(bad.tickSec == 300 && bad.preview)
+    @Test func theTickIntervalComesFromTheLiveRecord() {
+        #expect(Settings(live: nil).tickSec == 300)
+        #expect(Settings(live: Live.parse(Data(#"{"tickSec": 900, "preview": false}"#.utf8))).tickSec == 900)
     }
 
     // MARK: island or pill

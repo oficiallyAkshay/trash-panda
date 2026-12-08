@@ -13,7 +13,7 @@ The app reads the files in `~/.trash-panda/` and runs the `trash-panda` command.
 - After a run you start by hand: a card with the raccoon, the space freed and what was cleared.
 - After any other run that freed space: a black island that grows out of the notch, or a pill under the icon on a Mac with no notch. A run that clears nothing shows nothing.
 
-Every switch runs `trash-panda config ...` (or `app on|off`) and then reads the value back. The app never writes `settings.json`. When trash-panda is not set up (`command` in `live.json` is null), the app says so and runs nothing.
+Every switch runs `trash-panda config ...` (or `app on|off`) and then reads the value back. The app never reads or writes `settings.json`: the settings it shows are the ones the engine writes in `live.json`. When trash-panda is not set up (`command` in `live.json` is null), the app says so and runs nothing.
 
 ## Turn it off
 
@@ -28,7 +28,7 @@ Quit it from the menu bar, or run `trash-panda app off`. The engine keeps runnin
 | `Sources/TrashPanda` | The app: menu bar item, file watching, the window for the card, island and pill |
 | `Sources/tp-pictures` | Makes the five pictures below |
 | `Tests/TrashPandaCoreTests` | Tests for the core |
-| `Tests/Fixtures` | Made-up `live.json`, `history.jsonl`, `settings.json` and `update.json` for one day |
+| `Tests/Fixtures` | Made-up `live.json`, `history.jsonl` and `update.json` for one day |
 | `bundle.sh` | Makes `Trash Panda.app` |
 
 The package needs macOS 14 and the Swift tools. It adds no package dependency. On macOS 26 and later the surfaces use Liquid Glass; on 14 and 15 they use the standard material. Reduce Motion swaps every animation for a fade.

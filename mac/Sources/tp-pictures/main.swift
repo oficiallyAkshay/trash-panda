@@ -74,7 +74,7 @@ func renderAll() -> Int32 {
         return 1
     }
     let history = History.load(dir: fixtures)
-    let settings = Settings.load(dir: fixtures)
+    let settings = Settings(live: live)
     let update = UpdateInfo.load(dir: fixtures)
     let zone = TimeZone(identifier: "UTC")!
     let now = live.at ?? Date()
