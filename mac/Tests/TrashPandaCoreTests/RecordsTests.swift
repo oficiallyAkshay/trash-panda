@@ -69,27 +69,19 @@ import Testing
         #expect(s.autoUpdate == false && s.metrics == false)
     }
 
-    @Test func settingsFixtureDecodes() {
-        let s = Settings.load(dir: Fx.dir)
-        #expect(s.preview == false && s.autoUpdate == true && s.metrics == false)
+    @Test func settingsComeFromTheLiveRecord() {
+        let s = Settings(live: Fx.live)
+        #expect(s.preview == false && s.autoUpdate == true && s.metrics == false && s.tickSec == 300)
+        #expect(s.lowMarkPct == 20 && s.criticalMarkPct == 10 && s.everySec == 3600)
+        #expect(Settings(live: nil) == Settings())
     }
 
-    @Test func aBadSettingsFileGivesTheDefaults() {
-        #expect(Settings.parse(Data("{ not json".utf8)) == Settings())
-        #expect(Settings.parse(Data("[1,2]".utf8)) == Settings())
-        #expect(Settings.parse(nil) == Settings())
-    }
-
-    @Test func aBadValueKeepsItsDefaultAndTurnsPreviewOn() {
-        let s = Settings.parse(Data(#"{"preview":false,"lowMarkPct":"high","metrics":true}"#.utf8))
-        #expect(s.lowMarkPct == 20)
-        #expect(s.preview == true)
-        #expect(s.metrics == true)
-    }
-
-    @Test func marksThatCrossAreMended() {
-        let s = Settings.parse(Data(#"{"lowMarkPct":8,"criticalMarkPct":9}"#.utf8))
-        #expect(s.lowMarkPct == 8 && s.criticalMarkPct == 4)
+    @Test func aDecimalMarkKeepsPreviewOff() {
+        // The engine accepts a mark of 12.5 and removes files for real; the panel must say preview is off.
+        let data = Data(#"{"preview":false,"marks":{"lowPct":12.5,"criticalPct":10},"tickSec":900,"autoUpdate":true,"metrics":true}"#.utf8)
+        let s = Settings(live: Live.parse(data))
+        #expect(s.preview == false && s.lowMarkPct == 12.5 && s.tickSec == 900 && s.autoUpdate && s.metrics)
+        #expect(Settings(live: Live.parse(Data(#"{"preview":false,"marks":{"lowPct":15.5}}"#.utf8))).preview == false)
     }
 
     @Test func updateReadyWhenLatestIsNewer() {

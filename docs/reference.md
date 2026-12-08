@@ -164,6 +164,9 @@ See `examples/live.json` in the package. Keys:
 | `marks` | `lowPct`, `criticalPct` |
 | `triggers` | `lowDisk`, `schedule`, `sessionStart`: each switch |
 | `everySec` | the schedule's seconds |
+| `tickSec` | the seconds between ticks |
+| `autoUpdate` | whether trash-panda updates by itself |
+| `metrics` | whether anonymous metrics are shared |
 | `run` | the running cleanup (`by`, `only`, `startedAt`, `item`, `freedBytes`), or null |
 | `last` | the last finished run (`by`, `only`, `startedAt`, `finishedAt`, `preview`, `removed`, `freedBytes`, `critical`), or null |
 | `lastFullStartAt` | the start of the last run without `--only` |
