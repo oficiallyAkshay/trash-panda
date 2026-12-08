@@ -18,7 +18,7 @@ import { readSettings, settingsPath } from "./settings.mjs";
 import { LABEL, defaultLaunchctl, wiring } from "./setup.mjs";
 
 /** A record file this big is rotated before its next line. */
-export const RECORD_MAX_BYTES = 1024 * 1024;
+const RECORD_MAX_BYTES = 1024 * 1024;
 // Reasons kept per run, and lines shown by a summary.
 const TOP = 10;
 const TAIL_LINES = 20;

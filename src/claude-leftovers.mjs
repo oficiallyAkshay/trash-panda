@@ -93,11 +93,11 @@ const CHROME_PROCESS_RE = /Google Chrome|Chromium/;
 const PS_CLOCK_SLACK_MS = 5_000;
 export const PS_BIN = "/bin/ps";
 
-export const CLAUDE_WORKTREE_REGISTRY = join(homedir(), "Library/Application Support/Claude/git-worktrees.json");
+const CLAUDE_WORKTREE_REGISTRY = join(homedir(), "Library/Application Support/Claude/git-worktrees.json");
 // The desktop app's session records (`cwd`, `worktreePath`, `isArchived`) and
 // Claude's history folders, one per working directory.
-export const APP_SESSIONS_DIR = join(homedir(), "Library/Application Support/Claude/claude-code-sessions");
-export const CLAUDE_HISTORY_DIR = join(homedir(), ".claude/projects");
+const APP_SESSIONS_DIR = join(homedir(), "Library/Application Support/Claude/claude-code-sessions");
+const CLAUDE_HISTORY_DIR = join(homedir(), ".claude/projects");
 // Absolute, because a detached session-start process may have no PATH to it.
 const GH_CANDIDATES = [join(homedir(), ".local/bin/gh"), "/opt/homebrew/bin/gh", "/usr/local/bin/gh", "/usr/bin/gh"];
 // Ignored paths a merged repo copy may still hold: dependencies, coverage and
@@ -107,7 +107,7 @@ const GH_CANDIDATES = [join(homedir(), ".local/bin/gh"), "/opt/homebrew/bin/gh",
 const CACHE_SEGMENTS = new Set(["node_modules", "coverage", ".nyc_output", "graphify-out", "__pycache__", ".pytest_cache"]);
 const PROTECTED_BRANCHES = ["main", "master"];
 // The free-space figure lives on the data volume; `/` is the sealed system one.
-export const DATA_VOLUME = "/System/Volumes/Data";
+const DATA_VOLUME = "/System/Volumes/Data";
 /** True when the free share of the disk is under the low mark (a percent). Unreadable space is not low. */
 export const isLowSpace = (disk, lowMarkPct = DEFAULTS.lowMarkPct) => disk?.freePct != null && disk.freePct < lowMarkPct;
 export const formatGb = (b) => `${(b / 1024 ** 3).toFixed(1)} GB`;
@@ -253,7 +253,7 @@ function etimeMs(s) {
 }
 
 /** Every process's start time and command line, or null when ps failed or gave an unreadable line. */
-export async function processList({ execImpl = execFileP, now = Date.now() } = {}) {
+async function processList({ execImpl = execFileP, now = Date.now() } = {}) {
 	try {
 		const { stdout } = await execImpl(PS_BIN, ["-axww", "-o", "etime=", "-o", "args="], { maxBuffer: 64 * 1024 * 1024, timeout: 30_000 });
 		const procs = [];
@@ -284,7 +284,7 @@ function readJsonFiles(dir, depth) {
  * The app's session records as `{ paths, archived }`, or null when the folder
  * or any record cannot be read. `archived` is true only for `isArchived: true`.
  */
-export function readSessionRecords(dir = APP_SESSIONS_DIR) {
+function readSessionRecords(dir = APP_SESSIONS_DIR) {
 	try {
 		return readJsonFiles(dir, 4)
 			.filter((r) => r && typeof r === "object")
@@ -372,7 +372,7 @@ function chromeCopyKeeps(path, { openPaths, procs }) {
  * takes a fresh one; a failed lsof or ps skips the whole rule. Never removes a
  * root itself.
  */
-export async function sweepChromeCopies({ roots, look: first, probe, apply = false, rootRe = CHROME_ROOT_RE, uid = process.getuid(), execImpl = execFileP }) {
+async function sweepChromeCopies({ roots, look: first, probe, apply = false, rootRe = CHROME_ROOT_RE, uid = process.getuid(), execImpl = execFileP }) {
 	const out = { removed: [], kept: [], errors: 0, bytes: 0, skipped: null };
 	if (!Array.isArray(first.openPaths) || !Array.isArray(first.procs)) {
 		out.skipped = Array.isArray(first.openPaths) ? "ps failed" : "lsof failed";
@@ -547,7 +547,7 @@ export async function commitsMissingFromLiveRemote(path, execImpl, { revs = ["HE
  * every keep check of the rule first, then the three ways it may go. `look` is
  * one fresh lookAround(); `listed` the registry's path keys.
  */
-export async function evaluateRepoCopy(rec, { repo, listed, look, gh, execImpl }) {
+async function evaluateRepoCopy(rec, { repo, listed, look, gh, execImpl }) {
 	let real;
 	try {
 		real = realpathSync(rec.path);
@@ -683,7 +683,7 @@ async function sweepRepo(repo, out, { registryPath, listed, look, probe, apply, 
  * unless the registry reads with schemaVersion 2. Returns the resolved repos
  * and the listed paths so the repoRoots and scratch rules can use them.
  */
-export async function sweepRepoCopies({ registryPath = CLAUDE_WORKTREE_REGISTRY, look, probe, apply = false, gh = findGh(), home = homedir(), execImpl = execFileP }) {
+async function sweepRepoCopies({ registryPath = CLAUDE_WORKTREE_REGISTRY, look, probe, apply = false, gh = findGh(), home = homedir(), execImpl = execFileP }) {
 	const out = { removed: [], kept: [], errors: 0, bytes: 0, skipped: null, repos: [], listedPaths: [], registryOk: false };
 	const reg = readWorktreeRegistry(registryPath);
 	if (!reg.ok) {
@@ -712,7 +712,7 @@ export async function sweepRepoCopies({ registryPath = CLAUDE_WORKTREE_REGISTRY,
  * two levels under each folder of `repoRoots`. A root that is missing or a
  * link is refused by name.
  */
-export function findCodeRepos(repoRoots = DEFAULTS.repoRoots) {
+function findCodeRepos(repoRoots = DEFAULTS.repoRoots) {
 	const found = [];
 	const refused = [];
 	const walk = (dir, depth) => {
@@ -756,7 +756,7 @@ export function findCodeRepos(repoRoots = DEFAULTS.repoRoots) {
  * rule already visited is not visited twice. Off when the registry cannot be
  * read (it cannot tell which copies are leased).
  */
-export async function sweepCodeFolder({ repoRoots = DEFAULTS.repoRoots, registryPath = CLAUDE_WORKTREE_REGISTRY, registryOk, visited = [], look, probe, apply = false, gh = findGh(), home = homedir(), execImpl = execFileP }) {
+async function sweepCodeFolder({ repoRoots = DEFAULTS.repoRoots, registryPath = CLAUDE_WORKTREE_REGISTRY, registryOk, visited = [], look, probe, apply = false, gh = findGh(), home = homedir(), execImpl = execFileP }) {
 	const out = { removed: [], kept: [], errors: 0, bytes: 0, skipped: null, repos: [], refused: [] };
 	if (!repoRoots.length) return out;
 	if (!registryOk) {

@@ -109,7 +109,7 @@ export function noticeAllowed({ argv, env, isTTY, kind }) {
 }
 
 /** The notice's lines. */
-export function noticeText({ current, latest, record }) {
+function noticeText({ current, latest, record }) {
 	const lines = [`A new trash-panda is out: ${current} → ${latest}`, "Run trash-panda update to install it."];
 	if (record.lastResult === "failed") lines.push(`The last update to ${record.lastTo} failed: ${record.lastError}`);
 	return lines.join("\n");

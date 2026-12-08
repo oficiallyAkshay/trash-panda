@@ -1,6 +1,6 @@
 /**
  * src/worktree-git.mjs — the git and gh reads the worktree deleter uses:
- * porcelain parsing, clean check, merged-PR lookup, commits beyond the merged
+ * porcelain parsing, merged-PR lookup, commits beyond the merged
  * head. Node built-ins only, so a script run from a session copy with no
  * installed packages (the session-start leftovers cleanup) can import it.
  */
@@ -57,16 +57,6 @@ export function parseWorktreePorcelain(text) {
 	}
 	if (cur) records.push(cur);
 	return records;
-}
-
-/** `true`/`false`/`null` (could not determine — treated as dirty upstream). */
-export async function worktreeIsClean(path, { execImpl = execFileP } = {}) {
-	try {
-		const { stdout } = await execImpl("git", ["-C", path, "status", "--porcelain"]);
-		return String(stdout ?? "").trim().length === 0;
-	} catch {
-		return null;
-	}
 }
 
 /**

@@ -37,7 +37,7 @@ export { trashPandaDir };
 /** The cleanup script a start runs, next to this package's other scripts. */
 export const defaultScriptPath = fileURLToPath(new URL("../scripts/claude-leftovers-cleanup.mjs", import.meta.url));
 /** The triggers that start a cleanup by themselves; a tool in charge holds these back. */
-export const AUTOMATIC = ["lowDisk", "schedule", "sessionStart"];
+const AUTOMATIC = ["lowDisk", "schedule", "sessionStart"];
 /** Carries the session's name from the hook to the cleanup child. */
 export const SESSION_ENV = "TRASH_PANDA_SESSION";
 const BY_RE = /^[A-Za-z0-9._-]{1,64}$/;
@@ -69,7 +69,7 @@ export function readState(dir = trashPandaDir()) {
 	}
 }
 
-export function writeState(dir, state) {
+function writeState(dir, state) {
 	mkdirSync(dir, { recursive: true });
 	writeAtomic(statePath(dir), JSON.stringify(state, null, 2));
 }
