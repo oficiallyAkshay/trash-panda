@@ -259,11 +259,12 @@ function scratchFixture(root, fx) {
 	return s;
 }
 
-async function fullRun({ lsofCwds, lsofOpen, registry, gitConfig, wrap = (e) => e } = {}) {
+async function fullRun({ lsofCwds, lsofOpen, registry, gitConfig, setup, wrap = (e) => e } = {}) {
 	const root = base();
 	const chrome = chromeFixture(root);
 	const repo = repoFixture(root);
 	if (gitConfig) sh(repo.repo, "config", ...gitConfig);
+	setup?.(repo);
 	const scratch = scratchFixture(root, repo);
 	const exec = wrap(
 		fakeExec({
@@ -505,7 +506,7 @@ test("each candidate copy runs one git status per look, with an explicit untrack
 });
 test("an ignored folder of several files is one entry of the scan", () => {
 	const done = statusCalls.find((c) => c.path === hidden.repo.done.path);
-	const lines = done.stdout.split("\n").filter(Boolean);
+	const lines = done.stdout.split("\0").filter(Boolean);
 	assert(lines.length === 1 && lines[0] === "!! node_modules/", JSON.stringify(lines));
 });
 test("a copy whose git status fails is kept", async () => {
@@ -517,6 +518,18 @@ test("a copy whose git status fails is kept", async () => {
 	});
 	assert(existsSync(join(r.repo.done.path, ".git")), "done copy removed although its status failed");
 	assert(r.result.repos.kept.some((k) => k.path === r.repo.done.path && k.reason === "uncommitted or untracked files"), JSON.stringify(r.result.repos.kept));
+});
+
+test("a done copy whose only ignored entries are caches under folder names with a space or an accent is removed", async () => {
+	const r = await fullRun({
+		setup: (fx) => {
+			for (const dir of ["my pkg", "caf\u00e9"]) {
+				mkdirSync(join(fx.done.path, dir, "node_modules"), { recursive: true });
+				writeFileSync(join(fx.done.path, dir, "node_modules", "x.js"), "1");
+			}
+		},
+	});
+	assert(!existsSync(r.repo.done.path), `done copy kept: ${JSON.stringify(r.result.repos.kept.filter((k) => k.path === r.repo.done.path))}`);
 });
 
 // ─── code-folder sweep ──────────────────────────────────────────────────────
