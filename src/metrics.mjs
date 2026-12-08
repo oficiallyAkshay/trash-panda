@@ -26,7 +26,7 @@ import { rawSettings, readSettings, settingsPath, trashPandaDir, writeSetting } 
 export const ENDPOINT = "https://us.i.posthog.com/i/v0/e/";
 // PostHog's public, write-only project key: anyone may read it, and it can only add events.
 export const KEY = "phc_BGLN5bXDwYbwdzkzci7L2tNbyWXtUfwokDRhP6TG5w2Q";
-export const DOC_URL = "https://github.com/oficiallyAkshay/trash-panda/blob/main/docs/telemetry.md";
+const DOC_URL = "https://github.com/oficiallyAkshay/trash-panda/blob/main/docs/telemetry.md";
 export const TIMEOUT_MS = 3000;
 export const DAY_MS = 24 * 60 * 60 * 1000;
 export const APP_NAME = "Trash Panda.app";
