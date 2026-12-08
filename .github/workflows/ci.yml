@@ -76,7 +76,9 @@ jobs:
         with:
           node-version: ${{ matrix.node }}
       - run: npm install --ignore-scripts --no-audit
-      - run: npm test --if-present
+      # A pull request runs the suite once, in the coverage step below.
+      - if: github.event_name != 'pull_request'
+        run: npm test --if-present
       - name: Coverage and the changed-line rule (a changed source line no test runs fails the pull request)
         if: github.event_name == 'pull_request'
         env:
