@@ -7,7 +7,8 @@
 # it dispatches this workflow.
 #
 # Setup once per package (owner): npm trusted publisher = this repo + this file;
-# GitHub environment "release" (no reviewer and no wait timer are required: promotion is immediate).
+# GitHub environment "release" (no reviewer and no wait timer are required: promotion is immediate);
+# its deployment branch policy allows only main and `v*` tags, and a tag ruleset lets only the owner create `v*` tags.
 # Flow: the leak scan runs before release on the publisher's own machine, on the record-start
 # commit, and the release record holds its result; release.mjs refuses without it. release.mjs
 # dispatches with the record-start commit (input commit); the check job refuses unless it is the

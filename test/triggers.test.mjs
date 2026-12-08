@@ -558,6 +558,30 @@ test("critical-script-once-per-fall-with-a-time-limit", async () => {
 	assert.deepEqual(await runCritical(["/x"], { timeoutSec: 5, freeGb: "1", freePct: "1", spawnImpl: () => { throw new Error("no"); } }), { code: null, timedOut: false });
 });
 
+test("a-failed-critical-script-shows-in-diagnose", async () => {
+	const { runOnce } = await T();
+	const { buildDiagnosis } = await import("../src/records.mjs");
+	const work = tmp();
+	const errors = (dir) => buildDiagnosis({ dir, home: work, uid: 0, now: NOW, launchctl: () => "" }).errors;
+	const runAt = async (cmd, timeoutSec) => {
+		const dir = newDir();
+		writeJson(dir, "settings.json", { onCritical: cmd, onCriticalTimeoutSec: timeoutSec });
+		await runOnce({ dir, by: "hand", runImpl: async () => fakeResult(), now: () => NOW, diskImpl: () => disk(5) });
+		return dir;
+	};
+	// A non-zero exit is recorded.
+	const failed = errors(await runAt(["/bin/sh", "-c", "exit 3"], 5));
+	assert.equal(failed.length, 1);
+	assert.equal(failed[0].command, "onCritical");
+	assert.match(failed[0].message, /exited with code 3/);
+	// A time-out is recorded.
+	const slow = errors(await runAt(["/bin/sh", "-c", "exec sleep 30"], 1));
+	assert.equal(slow.length, 1);
+	assert.match(slow[0].message, /1-second limit/);
+	// A script that works records nothing.
+	assert.deepEqual(errors(await runAt(["/bin/sh", "-c", "exit 0"], 5)), []);
+});
+
 test("only-setup-and-remove-change-the-saved-command", async () => {
 	const { tick, runOnce, refreshLive } = await T();
 	const dir = newDir();

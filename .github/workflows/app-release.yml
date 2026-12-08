@@ -15,7 +15,9 @@
 name: app-release
 
 on:
-  # Only a push to main that ci passed starts a release, and the release job holds no secret beyond this run's token.
+  # Only a push to main that ci passed starts a release. The release job holds the Mac signing secrets, so the
+  # `release` environment allows only the main branch and `v*` tags (deployment branch policy), and a tag ruleset
+  # lets only the owner create `v*` tags: a run of an edited workflow from any other branch cannot read them.
   workflow_run: # zizmor: ignore[dangerous-triggers]
     workflows: [ci]
     types: [completed]

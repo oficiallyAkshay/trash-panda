@@ -217,6 +217,8 @@ test("the-check-run-never-deletes-and-never-waits-for-its-own-lock", async () =>
 	assert.ok(!preview.args.includes("run"), "the report only: preview, removes nothing");
 	const order = f.calls.map((c) => c.args[0] === "view" || c.args[0] === "install" ? c.args[0] : c.args[1] ?? "preview");
 	assert.deepEqual(order, ["view", "install", "_check", "preview"]);
+	const installCall = f.calls.find((c) => c.args[0] === "install");
+	assert.ok(installCall.args.includes("--ignore-scripts"), "the new version installs with dependency install scripts off");
 });
 
 test("an-update-never-changes-preview-or-a-setting", async () => {

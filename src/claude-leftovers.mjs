@@ -473,11 +473,12 @@ async function resolveRepo(baseRepo, { home, execImpl }) {
 /**
  * One copy's status lines, or null when git could not say. One status scan with
  * both modes named, so the user's git config cannot hide a file; `matching`
- * lists an ignored folder as one line, never its contents.
+ * lists an ignored folder as one line, never its contents. `-z` keeps git from
+ * quoting a path with a space or a non-ASCII letter.
  */
 async function statusLines(path, execImpl) {
 	try {
-		return (await git(["-C", path, "status", "--porcelain", "--ignored=matching", "--untracked-files=all"], execImpl)).split("\n").filter(Boolean);
+		return (await git(["-C", path, "status", "--porcelain", "-z", "--ignored=matching", "--untracked-files=all"], execImpl)).split("\0").filter(Boolean);
 	} catch {
 		return null;
 	}
