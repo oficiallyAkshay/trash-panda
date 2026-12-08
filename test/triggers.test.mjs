@@ -676,7 +676,8 @@ test("disk-space-and-low-mark", () => {
 	assert.equal(L.isLowSpace(none), false);
 	assert.equal(L.isLowSpace(null), false);
 	assert.equal(L.LOW_SPACE_BYTES, undefined);
-	assert.equal(L.freeBytes("/v", { statfsImpl: stat() }), 25 * 4096);
+	assert.equal(L.freeBytes, undefined);
+	assert.equal(L.freePct, undefined);
 });
 
 test("state-lines-say-low-critical-and-recovered-in-percent", async () => {
