@@ -285,6 +285,8 @@ async function fullRun({ lsofCwds, lsofOpen, registry, gitConfig, wrap = (e) => 
 			home: root,
 			scratchRoot: scratch.scratch,
 			settings: LIVE,
+			// Space is fine, whatever the test machine's disk holds: the low-space rules are tested apart.
+			statfsImpl: () => ({ bavail: 90, blocks: 100, bsize: 1024 ** 3 }),
 			uvBin: null,
 			playwrightRoot: null,
 			...recordDirs(root),
