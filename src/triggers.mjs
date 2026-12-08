@@ -29,7 +29,7 @@ import { fileURLToPath } from "node:url";
 import { CLASSES, CLEANUP_RULES, diskSpace, formatGb, formatSize, isLowSpace, runLeftoversCleanup, summaryLine } from "./claude-leftovers.mjs";
 import { afterRun } from "./metrics.mjs";
 import { isAlive as isProcessAlive } from "./rebuildables.mjs";
-import { appendRecord, recordCrossings, runDetails, skippedRules } from "./records.mjs";
+import { appendRecord, recordCrossings, recordError, runDetails, skippedRules } from "./records.mjs";
 import { DEFAULTS, readSettings, settingsPath, trashPandaDir } from "./settings.mjs";
 
 export { trashPandaDir };
@@ -318,6 +318,15 @@ export function runCritical(cmd, { timeoutSec, freeGb, freePct, spawnImpl = spaw
 	});
 }
 
+/** Why the critical script failed, from its `{ code, timedOut }`, or null when it exited 0. */
+export function criticalFailure(ran, timeoutSec) {
+	if (!ran) return null;
+	if (ran.timedOut) return `the onCritical script ran past its ${timeoutSec}-second limit and was stopped`;
+	if (ran.code === 0) return null;
+	if (ran.code === null || ran.code === undefined) return "the onCritical script could not start";
+	return `the onCritical script exited with code ${ran.code}`;
+}
+
 // ── live.json ───────────────────────────────────────────────────────────────
 
 /** The saved command from setup.json, or null. Only setup and remove write that file. */
@@ -431,7 +440,9 @@ async function runLocked({ dir, by, only, limit, session, report, runImpl, now, 
 	recordCrossings(dir, { disk, settings, now: now() });
 	const critical = isCritical(disk, settings.criticalMarkPct);
 	if (critical && !state.criticalFired && settings.onCritical) {
-		await criticalImpl(settings.onCritical, { timeoutSec: settings.onCriticalTimeoutSec, freeGb: (disk.freeBytes / 1024 ** 3).toFixed(1), freePct: disk.freePct });
+		const ran = await criticalImpl(settings.onCritical, { timeoutSec: settings.onCriticalTimeoutSec, freeGb: (disk.freeBytes / 1024 ** 3).toFixed(1), freePct: disk.freePct });
+		const failure = criticalFailure(ran, settings.onCriticalTimeoutSec);
+		if (failure) recordError(dir, "onCritical", failure, { now });
 	}
 	// Temp entries are counted, never listed.
 	const removed = acrossRules(result, "removed").length + (result.temp.removedCount ?? 0);

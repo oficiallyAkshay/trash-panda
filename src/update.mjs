@@ -237,7 +237,7 @@ async function updateLocked({ dir, root, auto, exec, alive, now, log, err }) {
 	let setupRan = false;
 	let keepStaging = false; // staging holds the only installed copy
 	try {
-		step(await exec(npm, [...npmArgs, "install", "--global", "--prefix", staging, "--no-audit", "--no-fund", `${name}@${latest}`]), "install");
+		step(await exec(npm, [...npmArgs, "install", "--global", "--prefix", staging, "--ignore-scripts", "--no-audit", "--no-fund", `${name}@${latest}`]), "install");
 		const fresh = join(staging, "lib", "node_modules", name);
 		const freshScript = scriptOf(fresh);
 		const check = JSON.parse(step(await exec(nodePath, [freshScript, "_check"]), "check").stdout);
