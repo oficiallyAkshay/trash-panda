@@ -21,6 +21,10 @@
  *     `X/org.chromium.Chromium.code_sign_clone`. One goes only when no process
  *     has a file open inside it and no running Chrome started before the copy
  *     was made (a long-running Chrome runs from a copy made after its start).
+ *   - Claude desktop VM images: `vm_bundles/claudevm.bundle` in the app's
+ *     folder and in each `.claude*` folder of home. One goes only when no
+ *     process works in it, has a file open in it or names it; the app
+ *     downloads it again when it needs it.
  *   - Worktrees: in the repositories the Claude desktop app's registry names
  *     (schemaVersion 2), and in those under each settings `repoRoots` folder;
  *     no readable registry turns both off. A copy under
@@ -115,6 +119,7 @@ export function formatSize(b) {
 // The classes a run may be limited to (--only), each as the rules it holds.
 export const CLASSES = {
 	chrome: ["chrome"],
+	vm: ["vm"],
 	worktrees: ["repos", "codeFolder", "records"],
 	scratch: ["scratch"],
 	rebuildables: ["rebuild"],
@@ -127,6 +132,7 @@ export const CLASSES = {
 // The cleanup rules, as keys of a run's result, with the name the summary prints.
 export const CLEANUP_RULES = [
 	{ key: "chrome", label: "Chrome copies" },
+	{ key: "vm", label: "VM images" },
 	{ key: "repos", label: "repo copies" },
 	{ key: "codeFolder", label: "repo roots" },
 	{ key: "scratch", label: "scratch" },
@@ -411,6 +417,60 @@ export async function sweepChromeCopies({ roots, look: first, probe, apply = fal
 				out.kept.push({ path, reason: e.message });
 				if (e.code) out.errors += 1;
 			}
+		}
+	}
+	return out;
+}
+
+// ── Claude desktop VM images ────────────────────────────────────────────────
+
+const VM_IMAGE = join("vm_bundles", "claudevm.bundle");
+
+/** Where a Claude desktop VM image may be: the app's folder and each `.claude*` folder of `home`. */
+export function vmImagePaths(home = homedir()) {
+	let names = [];
+	try {
+		names = readdirSync(home).filter((n) => n.startsWith(".claude"));
+	} catch {
+		// an unreadable home names no Claude folder
+	}
+	return [join(home, "Library/Application Support/Claude"), ...names.map((n) => join(home, n))].map((d) => join(d, VM_IMAGE));
+}
+
+/** Why one VM image stays, or null when it may go. */
+function vmImageKeeps(path, look, uid) {
+	const st = lstatSync(path);
+	if (st.isSymbolicLink() || !st.isDirectory()) return "not a plain directory";
+	if (st.uid !== uid) return "not owned by this user";
+	return inUse(path, look);
+}
+
+/**
+ * The VM-image rule: an image no process uses goes, and the Claude app
+ * downloads it again. `look` is the run's one look; `probe` takes a fresh one
+ * just before the delete. A failed lsof or ps keeps every image.
+ */
+export async function sweepVmImages({ paths, look, probe, apply = false, uid = process.getuid(), execImpl = execFileP }) {
+	const out = { removed: [], kept: [], errors: 0, bytes: 0, skipped: null };
+	for (const path of paths) {
+		try {
+			lstatSync(path);
+		} catch {
+			continue;
+		}
+		try {
+			const why = vmImageKeeps(path, look, uid);
+			if (why) throw new Error(why);
+			const bytes = await duBytes(path, { execImpl });
+			if (apply) {
+				if (!(await stillGoes({ check: async () => vmImageKeeps(path, await probe(), uid) === null }))) throw new Error(RECHECK_REASON);
+				await removeDirectChild(path, realpathSync(dirname(path)));
+			}
+			out.removed.push({ path, bytes, reason: "no process uses it, and the Claude app downloads it again" });
+			out.bytes += bytes;
+		} catch (e) {
+			out.kept.push({ path, reason: e.message });
+			if (e.code) out.errors += 1;
 		}
 	}
 	return out;
@@ -864,6 +924,7 @@ export async function runLeftoversCleanup({ apply = false, only = null, limit = 
 	const gh = deps.gh === undefined ? findGh() : deps.gh;
 	const common = { look, probe, gh, home: deps.home, execImpl };
 	const chrome = want("chrome") ? await sweepChromeCopies({ roots: deps.chromeRoots ?? chromeCopyRoots(), look, probe, apply: deletes, rootRe: deps.chromeRootRe, execImpl }) : notInOnly();
+	const vm = want("vm") ? await sweepVmImages({ paths: vmImagePaths(deps.home), look, probe, apply: deletes, execImpl }) : notInOnly();
 	const repoScan = await sweepRepoCopies({ registryPath: deps.registryPath, ...common, apply: deletes && want("repos") });
 	const codeScan = await sweepCodeFolder({ repoRoots: settings.repoRoots, registryPath: deps.registryPath, registryOk: repoScan.registryOk, visited: repoScan.repos.map((r) => r.realRepo), ...common, apply: deletes && want("codeFolder") });
 	const repos = want("repos") ? repoScan : notInOnly({ repos: repoScan.repos, listedPaths: repoScan.listedPaths, registryOk: repoScan.registryOk });
@@ -882,7 +943,7 @@ export async function runLeftoversCleanup({ apply = false, only = null, limit = 
 	const diskAfter = diskSpace(volume, { statfsImpl });
 	// The size scan runs here, in the detached apply run, and only when space is low.
 	const largest = isLowSpace(diskAfter, settings.lowMarkPct) && settings.repoRoots.length ? (await Promise.all(settings.repoRoots.map((r) => largestFolders(r, { execImpl })))).flat().sort((a, b) => b.bytes - a.bytes).slice(0, 3) : [];
-	const rules = { chrome, repos, codeFolder, scratch, rebuild, tests, caches, uv, playwright, records, temp };
+	const rules = { chrome, vm, repos, codeFolder, scratch, rebuild, tests, caches, uv, playwright, records, temp };
 	return {
 		at: new Date(now).toISOString(),
 		apply: deletes,
@@ -926,6 +987,7 @@ export function summaryLine(r) {
 	const both = [r.repos, r.codeFolder];
 	const parts = [
 		count(r.chrome.removed.length, "Chrome copies", r.chrome.bytes),
+		count(r.vm.removed.length, "VM images", r.vm.bytes),
 		count(both.reduce((n, x) => n + x.removed.length, 0), "repo copies", both.reduce((n, x) => n + x.bytes, 0)),
 		count(r.scratch.removed.length, "scratch folders", r.scratch.bytes),
 		count(r.rebuild.removed.length, "rebuildable folders", r.rebuild.bytes),

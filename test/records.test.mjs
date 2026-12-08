@@ -71,6 +71,7 @@ test("history-details: a run of every trigger records free space, its kinds, why
 			scratch: { items: 0, freedBytes: 0 },
 			tests: { items: 0, freedBytes: 0 },
 			chrome: { items: 0, freedBytes: 0 },
+			vm: { items: 0, freedBytes: 0 },
 			uv: { items: 0, freedBytes: 0 },
 			playwright: { items: 0, freedBytes: 0 },
 			temp: { items: 3, freedBytes: 0 },

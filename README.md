@@ -23,6 +23,8 @@ first and deletes nothing until you tell it to.
 - **Test folders and package caches**, only inside the folders you list (`testDirs` and
   `moduleCacheDirs`). Nothing is listed by default.
 - **Chrome's temporary copies**, which Chrome leaves in the macOS temporary folder.
+- **Unused Claude desktop VM images**, which no process has open. The app downloads one again when
+  it needs it.
 - **Unused `uv` downloads**, with uv's own cache prune, never forced.
 - **Old Playwright browser builds** that no installed Playwright needs.
 - **Old entries of the macOS user temp folder**, only those whose names start with a prefix you list
@@ -32,14 +34,14 @@ first and deletes nothing until you tell it to.
 
 - **Proof, not age.** No rule waits for something to get old. An item goes only when a check
   proves it is finished, and something made a minute ago can go once it is proven. The one
-  exception is the temp entries you list: there, age (7 days by default) is one more guard, because
+  exception is the temp entries you list: there, age (6 hours by default) is one more guard, because
   a name cannot prove that an entry is finished.
 - **When in doubt, it keeps.** It keeps anything in use, unfinished, locked or unclear: a folder a
   process works in or has a file open in, uncommitted or unpushed work, an open pull request, a
   locked worktree. A check that fails, or a record it cannot read, keeps every item it could name.
 - **It checks again just before each delete**, GitHub included. Any change keeps the item.
 - **What it never deletes:** a branch, a main checkout, Docker data, a backup, a live browser
-  profile, a model, an archive, app data or session history. A worktree goes only through git's
+  profile, a model, an archive, app data other than an unused VM image, or session history. A worktree goes only through git's
   own worktree removal: never forced, never unlocked, and its branch stays.
 
 ## Preview first
@@ -52,8 +54,8 @@ preview back on and is named in the summary.
 ## How it runs
 
 - **Three triggers**, each with its own switch: low disk, a schedule (once an hour by default) and
-  the start of a Claude session. With one off, the others still work. Only one cleanup runs at a
-  time.
+  the start of a Claude session. Each start runs every time it fires, with no wait after a run that
+  freed little. With one off, the others still work. Only one cleanup runs at a time.
 - **Two marks.** Free space under the low mark (20% by default) starts a cleanup. Under the
   critical mark (10% by default) after a cleanup, the summary says so, and an optional critical
   script of yours runs once for each fall, with a time limit.

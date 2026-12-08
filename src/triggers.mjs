@@ -8,7 +8,7 @@
  *
  * Files in the folder (default `~/.trash-panda`, read at call time):
  *   settings.json   the person's settings (src/settings.mjs)
- *   state.json      internal: last full start, low-disk wait, critical flag, lines, last run
+ *   state.json      internal: last full start, critical flag, lines, last run
  *   lock/owner.json the run lock: { pid, startedAt }; held while that pid lives
  *   live.json       public: what is happening now, replaced atomically
  *   history.jsonl   public: one line per finished run (src/records.mjs)
@@ -80,17 +80,9 @@ export function isDue(state, now, everySec) {
 	return !Number.isFinite(last) || now >= last + everySec * 1000;
 }
 
-/**
- * Housekeeping on every tick and every finished run: space back over the low
- * mark clears the low-disk wait, back over the critical mark re-arms the script.
- */
-export function housekeeping(state, disk, { lowMarkPct, criticalMarkPct }) {
-	const next = { ...state };
-	if (disk?.freePct != null) {
-		if (disk.freePct >= lowMarkPct) next.lowDiskWaitPct = null;
-		if (disk.freePct >= criticalMarkPct) next.criticalFired = false;
-	}
-	return next;
+/** Housekeeping on every tick: space back over the critical mark re-arms the script. */
+export function housekeeping(state, disk, { criticalMarkPct }) {
+	return disk?.freePct != null && disk.freePct >= criticalMarkPct ? { ...state, criticalFired: false } : state;
 }
 
 /**
@@ -234,11 +226,14 @@ export async function whoIsInCharge({ dir = trashPandaDir(), now = Date.now, ali
 
 // ── the decision ────────────────────────────────────────────────────────────
 
-/** Which trigger starts a cleanup now: "lowDisk", "schedule" or null. Pure. */
+/**
+ * Which trigger starts a cleanup now: "lowDisk", "schedule" or null. Pure.
+ * Low disk starts one on every tick while space is low, whatever the last run freed.
+ */
 export function decideStart({ settings, state, disk, inCharge, now }) {
 	if (inCharge) return null;
 	const { lowDisk, schedule } = settings.triggers;
-	if (lowDisk.on && isLowSpace(disk, settings.lowMarkPct) && (state.lowDiskWaitPct == null || disk.freePct < state.lowDiskWaitPct)) return "lowDisk";
+	if (lowDisk.on && isLowSpace(disk, settings.lowMarkPct)) return "lowDisk";
 	if (schedule.on && isDue(state, now, schedule.everySec)) return "schedule";
 	return null;
 }
@@ -350,7 +345,6 @@ export function buildLive({ now, settings, disk, state, holder, inCharge, comman
 		last: state.last ?? null,
 		lastFullStartAt: hasLast ? state.lastFullStartAt : null,
 		nextRunAt: schedule.on ? new Date(hasLast ? lastMs + schedule.everySec * 1000 : now).toISOString() : null,
-		lowDiskWaitPct: state.lowDiskWaitPct ?? null,
 		inCharge,
 		command,
 	};
@@ -441,7 +435,6 @@ async function runLocked({ dir, by, only, limit, session, report, runImpl, now, 
 	state = {
 		...state,
 		...nextState(state, result, startedAt, { disk, ...marks }),
-		lowDiskWaitPct: isLowSpace(disk, marks.lowMarkPct) ? Math.round((disk.freePct - 1) * 10) / 10 : null,
 		criticalFired: critical,
 		last,
 		run: null,
@@ -483,17 +476,16 @@ export async function tick({ dir = trashPandaDir(), now = Date.now, diskImpl = d
 }
 
 /**
- * The SessionStart hook: print the last lines, start a detached run when that
- * trigger is on and the last full run started at least one tick ago, never fail.
+ * The SessionStart hook: print the last lines, start a detached run whenever that
+ * trigger is on, never fail.
  * The session's name goes in the environment, never in the arguments: a rule
  * that keeps what a process names reads arguments.
  */
-export function sessionStart({ dir = trashPandaDir(), session = null, spawnImpl = spawn, log = print, scriptPath = defaultScriptPath, now = Date.now } = {}) {
+export function sessionStart({ dir = trashPandaDir(), session = null, spawnImpl = spawn, log = print, scriptPath = defaultScriptPath } = {}) {
 	try {
 		const state = readState(dir);
 		for (const line of state.lines ?? []) log(line);
-		const settings = loadSettings(dir);
-		if (settings.triggers.sessionStart.on && isDue(state, now(), settings.tickSec)) {
+		if (loadSettings(dir).triggers.sessionStart.on) {
 			const env = session === null ? {} : { env: { ...process.env, [SESSION_ENV]: session } };
 			spawnImpl(process.execPath, [scriptPath, "run", "--by", "sessionStart"], { detached: true, stdio: "ignore", ...env }).unref();
 		}
