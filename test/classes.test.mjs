@@ -21,7 +21,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { main } from "../scripts/claude-leftovers-cleanup.mjs";
-import { CLEANUP_RULES, runLeftoversCleanup, stillGoes, summaryLine } from "../src/claude-leftovers.mjs";
+import { CLASSES, CLEANUP_RULES, runLeftoversCleanup, stillGoes, summaryLine } from "../src/claude-leftovers.mjs";
 import { findUv, isAlive, pruneUvCache, pruneWorktreeRecords, sweepModuleCaches, sweepPlaywright, sweepRebuildables, sweepTestFolders } from "../src/rebuildables.mjs";
 import { DEFAULTS, readSettings } from "../src/settings.mjs";
 import { parseWorktreePorcelain } from "../src/worktree-git.mjs";
@@ -249,6 +249,16 @@ test("limit-caps-one-run: --limit caps removals per run, and a bad --limit exits
 	const cli = spawnSync(process.execPath, [CLI, "--limit", "abc"], { encoding: "utf8", timeout: 60_000, env: { ...process.env, HOME: home } });
 	assert.equal(cli.status, 2, `exit status ${cli.status}, stderr: ${cli.stderr}`);
 	assert.match(cli.stderr, /--limit needs a positive whole number/);
+});
+
+test("only-help-names-every-class: the usage line and the file's help both list each class --only takes", async () => {
+	const errs = [];
+	assert.equal(await main(["run", "--only"], { err: (l) => errs.push(l), log: () => {}, notice: async () => {} }), 1);
+	const helpLine = readFileSync(CLI, "utf8").split("\n").find((l) => l.includes("run --only <"));
+	for (const name of Object.keys(CLASSES)) {
+		assert.match(errs[0], new RegExp(`--only [a-z|]*\\b${name}\\b`), `usage misses ${name}`);
+		assert.match(helpLine, new RegExp(`<[a-z|]*\\b${name}\\b`), `help misses ${name}`);
+	}
 });
 
 test("still-goes-only-on-true: a reason or a throw in the re-check keeps the item", async () => {

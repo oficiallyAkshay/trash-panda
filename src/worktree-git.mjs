@@ -102,10 +102,9 @@ export async function mergedPrInfo(branch, { execGh = execFileP } = {}) {
 	if (!Array.isArray(parsed)) return null;
 	if (parsed.length === 0) return { merged: false, count: 0 };
 	// Newest-MERGED, not parsed[0] (newest-CREATED) — see pickNewestMerged
-	// above. A row with no usable mergedAt is skipped by
-	// the selector rather than won by default, so `best` can be null here even
-	// though PRs exist; the caller's `mergedPr?.mergedAt` check already falls
-	// back to the branch's last commit date in that case.
+	// above. A row with no usable mergedAt is skipped, so `best` can be null
+	// here even though PRs exist: then no head SHA comes back, and the
+	// commits-beyond check answers null, which keeps the worktree.
 	const best = pickNewestMerged(parsed) || {};
 	return { merged: true, count: parsed.length, prNumber: best.number, mergedAt: best.mergedAt, headRefOid: best.headRefOid };
 }

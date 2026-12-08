@@ -13,6 +13,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { readWorktreeRegistry } from "./claude-leftovers.mjs";
+import { LOCKFILES } from "./rebuildables.mjs";
 import { APP_NAME } from "./metrics.mjs";
 import { readSettings, settingsPath } from "./settings.mjs";
 import { dirHasLiveCwd, liveCwds } from "./worktree-liveness.mjs";
@@ -24,7 +25,6 @@ const JOB_SCRIPT = '[ -x "$0" ] && [ -f "$1" ] || exit 0; exec "$0" "$1" tick';
 const HOOK_TAIL = " session-start; exit 0";
 const OUR_SCRIPT_RE = /claude-leftovers-cleanup\.mjs'$/;
 const REGISTRY_REL = "Library/Application Support/Claude/git-worktrees.json";
-const LOCKFILES = ["package-lock.json", "npm-shrinkwrap.json", "yarn.lock", "pnpm-lock.yaml", "bun.lock", "bun.lockb"];
 const WANTED = ["node_modules"];
 
 const isObject = (v) => v !== null && typeof v === "object" && !Array.isArray(v);

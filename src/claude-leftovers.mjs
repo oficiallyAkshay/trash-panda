@@ -176,17 +176,6 @@ export function freeBytes(volume = DATA_VOLUME, opts) {
 	return diskSpace(volume, opts).freeBytes;
 }
 
-/** Free space on `volume` in percent, or null when it cannot be read. */
-export function freePct(volume = DATA_VOLUME, { statfsImpl = statfsSync } = {}) {
-	try {
-		const s = statfsImpl(volume);
-		const pct = (Number(s.bavail) / Number(s.blocks)) * 100;
-		return Number.isFinite(pct) ? pct : null;
-	} catch {
-		return null;
-	}
-}
-
 /** True when `dir` or a folder inside it is on another device than `dev`. No link is followed. */
 function holdsOtherVolume(dir, dev, lstat) {
 	if (lstat(dir).dev !== dev) return true;
@@ -312,8 +301,8 @@ function historyNames(dir = CLAUDE_HISTORY_DIR) {
 /** One fresh look: working folders, open files, processes, session records, history and free space. */
 async function lookAround({ execImpl, sessionsDir, historyDir, volume, statfsImpl, lowMarkPct }) {
 	const [cwds, openPaths, procs] = await Promise.all([liveCwds({ execImpl }), openFilePaths({ execImpl }), processList({ execImpl })]);
-	const pct = freePct(volume, { statfsImpl });
-	return { cwds, openPaths, procs, sessions: readSessionRecords(sessionsDir), history: historyNames(historyDir), lowSpace: pct !== null && pct < lowMarkPct, freePct: pct };
+	const pct = diskSpace(volume, { statfsImpl }).freePct;
+	return { cwds, openPaths, procs, sessions: readSessionRecords(sessionsDir), history: historyNames(historyDir), lowSpace: isLowSpace({ freePct: pct }, lowMarkPct), freePct: pct };
 }
 
 /**
@@ -443,7 +432,8 @@ export function findGh({ existsSyncImpl = existsSync } = {}) {
 }
 
 // Paths compared case-insensitively: APFS is, so two spellings are one folder.
-function pathKeys(p) {
+// Shared with src/rebuildables.mjs: a declaration, so it crosses the import cycle.
+export function pathKeys(p) {
 	const keys = [String(p).replace(/\/+$/, "").toLowerCase()];
 	try {
 		keys.push(realpathSync(p).toLowerCase());
@@ -453,7 +443,7 @@ function pathKeys(p) {
 	return keys;
 }
 
-async function git(args, execImpl) {
+export async function git(args, execImpl) {
 	const { stdout } = await execImpl("git", args, { timeout: 60_000, maxBuffer: 64 * 1024 * 1024 });
 	return String(stdout ?? "").trim();
 }

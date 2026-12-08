@@ -26,14 +26,14 @@ import { existsSync, lstatSync, readFileSync, readdirSync, readlinkSync, realpat
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { promisify } from "node:util";
-import { duBytes, freeBytes, openFilePaths, removeDirectChild, stillGoes } from "./claude-leftovers.mjs";
+import { duBytes, freeBytes, git, openFilePaths, pathKeys, removeDirectChild, stillGoes } from "./claude-leftovers.mjs";
 import { LSOF_BIN, dirHasLiveCwd, liveCwds } from "./worktree-liveness.mjs";
 
 const execFileP = promisify(execFile);
 
 const empty = () => ({ removed: [], kept: [], errors: 0, bytes: 0, skipped: null });
 const inside = (p, root) => p === root || p.startsWith(`${root}/`);
-const LOCKFILES = ["package-lock.json", "npm-shrinkwrap.json", "yarn.lock", "pnpm-lock.yaml", "bun.lock", "bun.lockb"];
+export const LOCKFILES = ["package-lock.json", "npm-shrinkwrap.json", "yarn.lock", "pnpm-lock.yaml", "bun.lock", "bun.lockb"];
 const ASIDE = ".trash-panda-aside-";
 
 export const UV_CANDIDATES = [join(homedir(), ".local/bin/uv"), join(homedir(), ".cargo/bin/uv"), "/opt/homebrew/bin/uv", "/usr/local/bin/uv"];
@@ -51,22 +51,6 @@ export function isAlive(pid) {
 	} catch (e) {
 		return e.code === "EPERM";
 	}
-}
-
-async function git(args, execImpl) {
-	const { stdout } = await execImpl("git", args, { timeout: 60_000, maxBuffer: 64 * 1024 * 1024 });
-	return String(stdout ?? "").trim();
-}
-
-// Paths compared case-insensitively: APFS is, so two spellings are one folder.
-function pathKeys(p) {
-	const keys = [String(p).replace(/\/+$/, "").toLowerCase()];
-	try {
-		keys.push(realpathSync(p).toLowerCase());
-	} catch {
-		// gone — the literal path still counts
-	}
-	return keys;
 }
 
 /** Why a listed folder is refused, or null: it must be an absolute, existing, real directory. */
