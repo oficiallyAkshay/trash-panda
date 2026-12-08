@@ -97,6 +97,13 @@ test("every-setting-has-a-default-and-bad-values-are-refused", () => {
 	assert.equal(settingsPath("/x"), "/x/settings.json");
 });
 
+test("object-prototype-names-are-unknown-keys: constructor, toString and __proto__ are refused by name, never thrown", () => {
+	const res = readSettings(write('{"constructor": 1, "toString": {}, "__proto__": {"preview": false}, "triggers": {"constructor": {}}}'));
+	for (const name of ["constructor", "toString", "__proto__", "triggers.constructor"]) assert.ok(res.problems.includes(`${name}: unknown key`), res.problems.join(" | "));
+	assert.equal(res.settings.preview, true);
+	assert.equal({}.preview, undefined, "nothing reaches Object.prototype");
+});
+
 test("config-sets-each-panel-setting-and-the-cli-reads-it", async () => {
 	const dir = mkdtempSync(join(tmpdir(), "tp-config-"));
 	writeFileSync(settingsPath(dir), JSON.stringify({ lowMarkPct: 30, repoRoots: ["/r"] }));
