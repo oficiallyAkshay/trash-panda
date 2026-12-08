@@ -55,7 +55,8 @@
  *   - uv cache: `uv cache prune` (never forced), skipped while anything holds
  *     the cache lock.
  *   - Old Playwright builds: browser builds no installed playwright names.
- *   - Stale worktree records: `git worktree prune` of records whose folder is gone.
+ *   - Stale worktree records: `git worktree prune` of records whose folder is gone,
+ *     skipped in a repository where such a record is outside `.claude/worktrees/`.
  *   - Temp entries: old entries of the user temp folder whose names start with a
  *     listed prefix, in small batches; nothing is listed by default.
  *

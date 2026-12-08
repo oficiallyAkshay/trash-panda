@@ -15,7 +15,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFile, execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -101,8 +101,8 @@ function makeRepo({ ignoreLock = false } = {}) {
 	const wtDir = join(root, "wts");
 	mkdirSync(wtDir);
 	const wts = [];
-	const addWt = (name) => {
-		const p = join(wtDir, name);
+	const addWt = (name, { claude = false } = {}) => {
+		const p = claude ? join(repo, ".claude", "worktrees", name) : join(wtDir, name);
 		sh(repo, "worktree", "add", "-q", "-b", `b-${name}`, p, "trunk");
 		const real = realpathSync(p);
 		wts.push(real);
@@ -391,7 +391,7 @@ test("uv-lock-holders-reported: a held cache lock skips the prune and names ever
 test("stale-worktree-records-pruned: preview lists a dead record, apply prunes it, a live one stays", async () => {
 	const r = makeRepo();
 	const live = r.addWt("live-wt");
-	const gone = r.addWt("gone-wt");
+	const gone = r.addWt("gone-wt", { claude: true });
 	rmSync(gone, { recursive: true, force: true });
 	const listed = () => sh(r.repo, "worktree", "list", "--porcelain");
 	const record = join(r.repo, ".git", "worktrees", "gone-wt");
@@ -405,6 +405,24 @@ test("stale-worktree-records-pruned: preview lists a dead record, apply prunes i
 	assert.match(listed(), /live-wt/, "a live worktree's record stays");
 	assert.equal(wasRemoved(applied, record), true);
 	assert.equal(existsSync(live), true);
+});
+
+test("hand-made-worktree-record-kept: a moved hand-made worktree keeps its record, and its repository is skipped", async () => {
+	const r = makeRepo();
+	const moved = r.addWt("hand-wt");
+	const copy = r.addWt("copy-wt", { claude: true });
+	writeFileSync(join(moved, "staged.txt"), "work\n");
+	sh(moved, "add", "staged.txt");
+	renameSync(moved, `${moved}-moved`);
+	rmSync(copy, { recursive: true, force: true });
+	const listed = () => sh(r.repo, "worktree", "list", "--porcelain");
+
+	const res = await pruneWorktreeRecords({ repos: r.repos(), apply: true, execImpl: fakeExec() });
+	assert.match(listed(), /hand-wt/, "the hand-made worktree's record stays");
+	assert.deepEqual(res.removed, [], "nothing is pruned in a repository with a record outside .claude/worktrees/");
+	assert.deepEqual(res.kept, [{ path: r.repo, reason: "the record hand-wt points outside .claude/worktrees/", repo: r.repo }]);
+	sh(r.repo, "worktree", "repair", `${moved}-moved`);
+	assert.match(sh(`${moved}-moved`, "diff", "--cached", "--name-only"), /staged\.txt/, "its staged change survives");
 });
 
 // ─── Playwright ─────────────────────────────────────────────────────────────
@@ -523,7 +541,7 @@ test("empty-lists-touch-nothing: empty testDirs and moduleCacheDirs remove and r
 test("report-shows-reason-and-size: every rule says why its item goes, the same in preview and on a delete", async () => {
 	const r = makeRepo();
 	const owned = r.addWt("owned");
-	const orphan = r.addWt("orphan");
+	const orphan = r.addWt("orphan", { claude: true });
 	for (const wt of [owned, orphan]) fill(join(wt, "node_modules"));
 	const tdir = base();
 	mkdirSync(join(tdir, "4243-x"));

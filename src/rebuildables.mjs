@@ -13,7 +13,8 @@
  *     folder is renamed aside and checked again before it is deleted.
  *   - uv cache: `uv cache prune` (never forced) when nothing holds the cache lock.
  *   - old Playwright builds: builds no installed playwright's browsers.json names.
- *   - stale worktree records: `git worktree prune` of records whose folder is gone.
+ *   - stale worktree records: `git worktree prune` of records whose folder is gone,
+ *     only when every such record points under `.claude/worktrees/`.
  *
  * A listed folder or a folder inside it is never followed through a link. Any
  * failed probe means keep. Every sweep returns
@@ -472,15 +473,38 @@ export async function sweepPlaywright({ root, repos = [], openPaths, apply = fal
 
 // ── stale worktree records ──────────────────────────────────────────────────
 
+/** Whether a worktree record's `gitdir` file points under `<repo>/.claude/worktrees/`. */
+function isClaudeCopyRecord(realRepo, name) {
+	const record = join(realRepo, ".git/worktrees", name);
+	let target;
+	try {
+		target = resolve(record, readFileSync(join(record, "gitdir"), "utf8").trim());
+	} catch {
+		return false;
+	}
+	return dirname(target).startsWith(`${join(realRepo, ".claude", "worktrees")}/`);
+}
+
 export async function pruneWorktreeRecords({ repos, apply = false, execImpl = execFileP }) {
 	const out = empty();
+	const prune = async (realRepo, dryRun) => {
+		// git prints the verbose lines on stderr
+		const { stdout, stderr } = await execImpl("git", ["-C", realRepo, "worktree", "prune", ...(dryRun ? ["--dry-run"] : []), "--verbose"], { timeout: 60_000 });
+		return [...`${stdout ?? ""}\n${stderr ?? ""}`.matchAll(/^Removing worktrees\/([^:\n]+): *(.*)/gm)].map((m) => ({ name: m[1], reason: m[2] }));
+	};
 	for (const { realRepo } of new Map(repos.map((r) => [r.realRepo, r])).values()) {
 		try {
-			// git prints the verbose lines on stderr
-			const { stdout, stderr } = await execImpl("git", ["-C", realRepo, "worktree", "prune", ...(apply ? [] : ["--dry-run"]), "--verbose"], { timeout: 60_000 });
-			for (const m of `${stdout ?? ""}\n${stderr ?? ""}`.matchAll(/^Removing worktrees\/([^:\n]+): *(.*)/gm)) {
+			// A record git would drop must point under .claude/worktrees/: a hand-made
+			// worktree that was moved or sits on an unmounted disk keeps its record.
+			const stale = await prune(realRepo, true);
+			const outside = stale.find(({ name }) => !isClaudeCopyRecord(realRepo, name));
+			if (outside) {
+				out.kept.push({ path: realRepo, reason: `the record ${outside.name} points outside .claude/worktrees/`, repo: realRepo });
+				continue;
+			}
+			for (const { name, reason } of stale.length && apply ? await prune(realRepo, false) : stale) {
 				// git's own reason; nothing measures a record
-				out.removed.push({ path: join(realRepo, ".git/worktrees", m[1]), bytes: null, reason: m[2], repo: realRepo });
+				out.removed.push({ path: join(realRepo, ".git/worktrees", name), bytes: null, reason, repo: realRepo });
 			}
 		} catch {
 			out.kept.push({ path: realRepo, reason: "git worktree prune failed", repo: realRepo });

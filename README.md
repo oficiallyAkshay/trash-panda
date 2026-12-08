@@ -15,7 +15,7 @@ first and deletes nothing until you tell it to.
 ## What it clears
 
 - **Finished worktrees.** Claude's repo copies under a repository's `.claude/worktrees/`, once
-  their work is safe elsewhere, and git's records of worktrees whose folder is already gone.
+  their work is safe elsewhere, and git's records of those copies whose folder is already gone.
 - **Rebuildable folders.** `node_modules` and Swift `.build` inside a linked worktree, when git
   ignores them and the package file and lockfile are committed and unchanged.
 - **Ended sessions' scratch.** A session's scratch folder once its repo copy is gone and nothing
