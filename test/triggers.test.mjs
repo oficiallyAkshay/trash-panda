@@ -12,7 +12,7 @@
 import "./_lib/hermetic-env.mjs";
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -786,6 +786,15 @@ test("the-script-run-as-a-program-refuses-an-unknown-command", () => {
 	assert.equal(res.status, 1);
 	assert.match(res.stderr, /^Usage:/);
 	assert.equal(res.stdout, "");
+});
+
+test("the-script-run-through-a-bin-link-prints-its-version", () => {
+	// npm install -g puts a symlink in the bin folder; argv[1] is then the link path.
+	const link = join(tmp(), "trash-panda");
+	symlinkSync(fileURLToPath(new URL("../scripts/claude-leftovers-cleanup.mjs", import.meta.url)), link);
+	const res = spawnSync(process.execPath, [link, "--version"], { encoding: "utf8", env: { ...process.env, HOME: tmp() } });
+	assert.equal(res.status, 0);
+	assert.equal(res.stdout.trim(), JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version);
 });
 
 test("the-session-start-hook-prints-and-starts-one-run", async () => {
