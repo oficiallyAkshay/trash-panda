@@ -31,3 +31,12 @@ test('a pull request runs the suite once, with coverage', () => {
 test('a push to main runs the suite once', () => {
   assert.equal(suiteRuns('push').length, 1);
 });
+
+// Each job installs from the saved lockfile, as the release build does, so a lockfile out of step with
+// package.json fails the pull request. Only the packed tarball's scratch install (no lockfile) stays plain.
+test('every job install step runs npm ci, never a plain npm install', () => {
+  const installs = workflow.match(/^ {6}- run: npm (?:ci|install)\b.*$/gm) ?? [];
+  assert.equal(installs.length, 6);
+  for (const line of installs) assert.equal(line.trim(), '- run: npm ci --ignore-scripts --no-audit');
+  assert.doesNotMatch(workflow, /lockfile arrives in a later pull request/);
+});
