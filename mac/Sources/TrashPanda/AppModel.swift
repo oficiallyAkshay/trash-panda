@@ -54,11 +54,14 @@ final class AppModel: ObservableObject {
         }
     }
 
-    /// Reads live.json (a few seconds apart) and the rest when something changed.
+    /// Reads live.json (a few seconds apart) and the rest when something changed. A published value is set only
+    /// when it changed, and the time only once a minute or with a new live.json, so a quiet tick redraws nothing.
     func refresh() {
-        now = Date()
-        iconShown = MenuBarIcon.shown { !NSRunningApplication.runningApplications(withBundleIdentifier: $0).isEmpty }
+        let shown = MenuBarIcon.shown { !NSRunningApplication.runningApplications(withBundleIdentifier: $0).isEmpty }
+        if shown != iconShown { iconShown = shown }
         let newLive = Live.load(dir: dir)
+        let clock = Date()
+        if Tick.publishes(shown: now, at: clock, liveChanged: newLive != live) { now = clock }
         if newLive != live {
             live = newLive
             // A new tick interval rewrites live.json, and the stopped rule needs it.
