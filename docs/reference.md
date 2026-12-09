@@ -33,7 +33,7 @@ when the bin is not on `PATH`.
 | Class | What it cleans |
 |---|---|
 | `chrome` | Copies of Chrome left in the macOS temporary folder |
-| `worktrees` | Finished Claude repo copies, and git records of worktrees whose folder is gone |
+| `worktrees` | Finished Claude repo copies, and git records of those copies whose folder is gone |
 | `scratch` | Claude scratch folders of copies that are gone |
 | `rebuildables` | `node_modules` and Swift `.build` folders in linked worktrees that can be rebuilt |
 | `tests` | Test folders in the folders `testDirs` lists |
