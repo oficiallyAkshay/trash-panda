@@ -22,8 +22,16 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       versions: ${{ steps.pick.outputs.versions }}
+      mac: ${{ steps.mac.outputs.mac }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 2
+      # Whether mac/ changed: a pull request's checkout is the merge commit, whose first parent is the base, and a
+      # push compares with the commit before it. A failed diff (no parent commit) counts as changed.
+      - id: mac
+        run: |
+          if git diff --quiet HEAD~1 HEAD -- mac/; then echo "mac=false"; else echo "mac=true"; fi >> "$GITHUB_OUTPUT"
       - id: pick
         run: |
           node - <<'EOF'
@@ -108,18 +116,6 @@ jobs:
           console.log("every changed source line is run by a test");
           EOF
 
-  # The whole suite on macOS, where the tool runs. macOS minutes are free only in a public repository, so a
-  # private one runs this job on Linux: the job always runs, as the ci job fails on a skipped one.
-  test-macos:
-    runs-on: ${{ github.event.repository.private && 'ubuntu-latest' || 'macos-latest' }}
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
-        with:
-          node-version: 22
-      - run: npm ci --ignore-scripts --no-audit
-      - run: npm test
-
   # The package, size and audit checks: one job, as each takes seconds. A failed step fails the job.
   package:
     runs-on: ubuntu-latest
@@ -150,21 +146,28 @@ jobs:
           [ "$size" -le "$SIZE_LIMIT_KB" ]
       - run: npm audit --audit-level=high
 
-  # The Mac app's build and tests. SwiftUI needs a macOS runner, free in a public repository; a private one takes
-  # Linux and skips the steps: the job always runs, as the ci job fails on a skipped one.
-  mac:
+  # The whole suite on macOS, where the tool runs, and the Mac app's tests when mac/ changed. macOS minutes are
+  # free only in a public repository, so a private one runs this job on Linux and skips the Swift step: the job
+  # always runs, as the ci job fails on a skipped one.
+  macos:
+    needs: node-matrix
     runs-on: ${{ github.event.repository.private && 'ubuntu-latest' || 'macos-26' }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
-      - if: runner.os == 'macOS'
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+      - run: npm ci --ignore-scripts --no-audit
+      - run: npm test
+      - if: runner.os == 'macOS' && needs.node-matrix.outputs.mac == 'true'
         run: swift test --package-path mac
 
   ci:
     if: always()
-    needs: [node-matrix, test, test-macos, package, mac]
+    needs: [node-matrix, test, macos, package]
     runs-on: ubuntu-latest
     steps:
       - name: Every job passed
