@@ -647,7 +647,7 @@ test("the hook prints the last lines and starts a run with the session-start nam
 	assert(isDue(readState(join(dir, "missing")), Date.now(), 3600), "no state must be due");
 });
 // Percent of the disk, 1000 GB in all; the low mark is 20% and the critical mark 10%.
-const GB = 1024 ** 3;
+const GB = 1e9;
 const diskAt = (pct) => ({ freeBytes: 10 * pct * GB, totalBytes: 1000 * GB, freePct: pct });
 test("the low-space line prints on the first run under the low mark, names the largest folders, and one recovery line follows", () => {
 	const largest = [

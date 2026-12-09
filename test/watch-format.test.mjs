@@ -18,7 +18,7 @@ import { frameText, readView, watch } from "../src/tui/watch.mjs";
 
 const NOW = Date.parse("2026-12-01T12:00:00Z");
 const HOUR = 3600_000;
-const GB = 1024 ** 3;
+const GB = 1e9;
 const TICK = "┃";
 const ticks = (line) => [...line].filter((c) => c === TICK).length;
 const tmp = () => mkdtempSync(join(tmpdir(), "tp-watch-"));
@@ -228,4 +228,13 @@ test("watch-writes-nothing: reading the folder, with or without a terminal, chan
 	} finally {
 		rmSync(dir, { recursive: true, force: true });
 	}
+});
+
+test("sizes are decimal gigabytes, as in the Mac app: 494,000,000,000 bytes print as 494 GB", () => {
+	const view = demoView("idle", NOW);
+	view.live.disk = { freeBytes: 182_300_000_000, totalBytes: 494_000_000_000, freePct: 36.9 };
+	view.history = [{ ...view.history.at(-1), freedBytes: 28_300_000_000 }];
+	const text = buildFrame(view, {}).box.map((row) => row.map((p) => p.text).join("")).join("\n");
+	assert.match(text, /182\.3 GB of 494 GB/);
+	assert.match(text, /28\.3 GB last run/);
 });

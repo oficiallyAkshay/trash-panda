@@ -8,7 +8,7 @@
  * good and grey for the rest.
  */
 
-import { formatGb } from "../claude-leftovers.mjs";
+import { formatGb, formatTotalGb, GB } from "../claude-leftovers.mjs";
 import { DEFAULTS } from "../settings.mjs";
 
 export const COLOUR = Object.freeze({ problem: "red", work: "yellow", good: "green", rest: "gray" });
@@ -84,7 +84,7 @@ export function buildFrame(view, { width = 80, height = 24, scroll = 0, keys = f
 	const disk = [label("disk"), piece(bar(freePct, marks, narrow ? 10 : BAR_WIDTH), diskTone), piece(" ")];
 	if (freePct === null) disk.push(piece("no data", COLOUR.rest));
 	else disk.push(piece(narrow ? `${freePct}%` : `${freePct}% free`, diskTone, true));
-	if (freePct !== null && !narrow) disk.push(piece(`  ${formatGb(live.disk.freeBytes)} of ${formatGb(live.disk.totalBytes)}`, COLOUR.rest));
+	if (freePct !== null && !narrow) disk.push(piece(`  ${formatGb(live.disk.freeBytes)} of ${formatTotalGb(live.disk.totalBytes)}`, COLOUR.rest));
 	const rows = [
 		{ keep: true, row: title },
 		{ keep: true, row: disk },
@@ -132,7 +132,6 @@ export function buildFrame(view, { width = 80, height = 24, scroll = 0, keys = f
 
 // ── demo data: made-up, for `trash-panda watch --demo <state>` ───────────────
 
-const GB = 1024 ** 3;
 const MIN = 60_000;
 const iso = (t) => new Date(t).toISOString();
 
