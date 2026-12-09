@@ -162,6 +162,9 @@ jobs:
           node-version: 22
       - run: npm ci --ignore-scripts --no-audit
       - name: The suite, with TMPDIR set to an empty folder that must be empty again at the end
+        # npm turns on Node's compile cache, which writes to the temp folder; the check is for what the suite leaves.
+        env:
+          NODE_DISABLE_COMPILE_CACHE: '1'
         run: |
           TMPDIR=$(mktemp -d)
           export TMPDIR

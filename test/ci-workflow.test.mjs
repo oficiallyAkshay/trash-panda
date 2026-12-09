@@ -31,6 +31,13 @@ test('a pull request runs the suite once, with coverage', () => {
   assert.match(runs[0].run, /--experimental-test-coverage/);
 });
 
+// npm adds the arguments given after the double dash to the end of the script; node --test reads options only before
+// the first file pattern, so the script must put those arguments ahead of its pattern or coverage is lost.
+test('the test script puts the arguments npm passes ahead of its file pattern', () => {
+  const pkg = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+  assert.match(pkg.scripts.test, /--test "\$@" 'test\/\*\.test\.mjs';/);
+});
+
 // A test file that starts the suite again runs every test twice in the one step.
 const NESTED = [
   /[\x22\x27\x60]--test[\x22\x27\x60]/, // --test as its own argument
@@ -87,6 +94,7 @@ test('exactly one job runs on macOS, and it runs npm ci, npm test and swift test
 
 // The macOS suite runs with TMPDIR set to an empty folder, and fails when anything is left in it.
 test('the macOS suite runs in an empty temp folder and fails when the suite leaves anything there', () => {
+  assert.match(jobText('macos'), /^ {10}NODE_DISABLE_COMPILE_CACHE: '1'$/m, 'npm\'s compile cache would land in the temp folder');
   assert.match(jobText('macos'), /^ {10}TMPDIR=\$\(mktemp -d\)\n {10}export TMPDIR\n {10}npm test\n {10}left=\$\(ls -A "\$TMPDIR"\)\n {10}if \[ -n "\$left" \]; then .*exit 1; fi$/m);
 });
 
