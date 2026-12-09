@@ -433,6 +433,26 @@ test("records-keep-hand-made-worktree: a moved worktree outside the session copi
 	assert.match(sh(hand, "diff", "--cached", "--name-only"), /staged\.txt/, "moved back, its staged change is still there");
 });
 
+test("records-keep-unmounted-or-unreadable: a record whose disk is gone, or whose gitdir file is gone, keeps the repository unpruned", async () => {
+	const r = makeRepo();
+	const disk = join(r.root, "disk");
+	mkdirSync(disk);
+	sh(r.repo, "worktree", "add", "-q", "-b", "b-far", join(disk, "far"), "trunk");
+	rmSync(disk, { recursive: true, force: true });
+	const listed = () => sh(r.repo, "worktree", "list", "--porcelain");
+
+	const unmounted = await pruneWorktreeRecords({ repos: r.repos(), apply: true, execImpl: fakeExec() });
+	assert.match(listed(), /far/, "a record on a missing disk stays");
+	assert.deepEqual(unmounted.removed, []);
+	assert.equal(unmounted.kept[0]?.path, join(r.repo, ".git", "worktrees", "far"));
+
+	rmSync(join(r.repo, ".git", "worktrees", "far", "gitdir"));
+	const unreadable = await pruneWorktreeRecords({ repos: r.repos(), apply: true, execImpl: fakeExec() });
+	assert.equal(existsSync(join(r.repo, ".git", "worktrees", "far")), true, "a record without a gitdir file stays");
+	assert.deepEqual(unreadable.removed, []);
+	assert.equal(unreadable.kept[0]?.path, join(r.repo, ".git", "worktrees", "far"));
+});
+
 // ─── Playwright ─────────────────────────────────────────────────────────────
 
 test("playwright-keeps-needed-builds: only a build no installed playwright names is removed", async () => {
