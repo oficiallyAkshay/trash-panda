@@ -164,6 +164,7 @@ function run(fx, exec, { settings = LIVE, statfsImpl = roomy, gh = FAKE_GH, appl
 		deps: {
 			execImpl: exec,
 			chromeRoots: fx.chromeRoots ?? [],
+			vmRoots: [],
 			chromeRootRe: fx.rootRe,
 			registryPath: fx.registry,
 			gh,
