@@ -769,6 +769,14 @@ test("the-command-line", async () => {
 	errs.length = 0;
 	assert.equal(await go(["setup"], { setup: async () => ({ ok: false, changed: false, problems: ["a problem"] }) }), 1);
 	assert.deepEqual(errs, ["a problem"]);
+	// setup-refuses-a-temporary-path: a job pointed into a temporary folder stops when the folder is cleaned.
+	errs.length = 0;
+	const before = calls.length;
+	const temp = join(tmpdir(), "_npx", "x", "claude-leftovers-cleanup.mjs");
+	assert.equal(await go(["setup"], { scriptPath: temp }), 1);
+	assert.equal(calls.length, before, "setup never ran");
+	assert.match(errs[0], /is in a temporary folder/);
+	assert.equal(await go(["setup"], { scriptPath: "/Users/x/.npm/_npx/abc/node_modules/s.mjs" }), 1, "npx's cache counts as temporary");
 	assert.equal(await go(["remove"], { remove: async () => ({ ok: false, changed: false, problems: ["another"] }) }), 1);
 	// The cleanup child reports on stdout through `out`, and says nothing else.
 	out.length = 0;

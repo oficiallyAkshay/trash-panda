@@ -11,6 +11,7 @@
 
 import { execFileSync } from "node:child_process";
 import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { readWorktreeRegistry } from "./claude-leftovers.mjs";
 import { LOCKFILES } from "./rebuildables.mjs";
@@ -20,12 +21,33 @@ import { dirHasLiveCwd, liveCwds } from "./worktree-liveness.mjs";
 
 export const LABEL = "io.github.trash-panda.tick";
 const JOB_PATH = "/usr/bin:/bin:/usr/sbin:/sbin";
-// Runs with $0 = node and $1 = script; quietly nothing when either is gone.
-const JOB_SCRIPT = '[ -x "$0" ] && [ -f "$1" ] || exit 0; exec "$0" "$1" tick';
+// Runs with $0 = node and $1 = script; when either is gone it logs one line to tick.log and stops.
+const JOB_SCRIPT = 'm=; [ -x "$0" ] || m="$0"; [ -f "$1" ] || m="$1"; [ -z "$m" ] || { echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) trash-panda job: $m is missing; run setup again from the installed copy" >&2; exit 0; }; exec "$0" "$1" tick';
 const HOOK_TAIL = " session-start; exit 0";
 const OUR_SCRIPT_RE = /claude-leftovers-cleanup\.mjs'$/;
 const REGISTRY_REL = "Library/Application Support/Claude/git-worktrees.json";
 const WANTED = ["node_modules"];
+
+// Folders the system or npx empties; a job that points into one stops when it is cleaned.
+const TEMP_ROOTS = ["/tmp", "/private/tmp", "/var/folders", "/private/var/folders", tmpdir()].map((r) => r.replace(/\/+$/, ""));
+
+/** Whether `path` (or the file it resolves to) is in a temporary folder or npx's cache. */
+export function isTemporary(path) {
+	const under = (p) => p.split("/").includes("_npx") || TEMP_ROOTS.some((r) => p === r || p.startsWith(`${r}/`));
+	let real = path;
+	try {
+		real = realpathSync(path);
+	} catch {
+		// gone; the path as given is what counts
+	}
+	return under(path) || under(real);
+}
+
+/** Why the job's script cannot keep the job running ("is missing", "is in a temporary folder"), or null. */
+export function scriptProblem(path) {
+	if (!existsSync(path)) return "is missing";
+	return isTemporary(path) ? "is in a temporary folder" : null;
+}
 
 const isObject = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
 const quote = (s) => `'${String(s).replaceAll("'", "'\\''")}'`;

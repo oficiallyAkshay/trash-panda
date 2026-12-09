@@ -241,7 +241,7 @@ test("the-job-ends-quietly-with-its-node-missing", () => {
 	const r = spawnSync(args[0], args.slice(1), { env, encoding: "utf8" });
 	assert.equal(r.status, 0);
 	assert.equal(r.stdout, "");
-	assert.equal(r.stderr, "");
+	assert.match(r.stderr, new RegExp(`^\\d{4}-\\d\\d-\\d\\dT[\\d:]+Z trash-panda job: ${gone} is missing; run setup again from the installed copy\n$`));
 	assert.equal(existsSync(join(home, "probe-marker")), false);
 
 	const hook = spawnSync("/bin/sh", ["-c", hookCommand(gone, PROBE)], { env, encoding: "utf8" });
@@ -254,7 +254,7 @@ test("the-job-ends-quietly-with-its-node-missing", () => {
 	const noScript = plistArgs(jobPlist({ nodePath: process.execPath, scriptPath: join(home, "nope.mjs"), tickSec: 300, dir: home }));
 	const s = spawnSync(noScript[0], noScript.slice(1), { env, encoding: "utf8" });
 	assert.equal(s.status, 0);
-	assert.equal(s.stderr, "");
+	assert.match(s.stderr, /trash-panda job: .*nope\.mjs is missing; run setup again/, "the job logs a missing file to tick.log");
 });
 
 /** A real git repo with the files a shared-packages repo needs; flags knock one out. */
