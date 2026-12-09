@@ -15,7 +15,7 @@ when the bin is not on `PATH`.
 | `trash-panda run [--only <class>] [--by <tool>] [--limit <n>]` | Starts one cleanup in its own process session and returns at once. Without `--by` the start is by `hand`. A hand run or a run by a tool always starts, unless the lock is held. `--limit` caps the test folders removed in this run. | 0 started; 3 one is already running; 4 an automatic start waits for the tool in charge; 2 a bad `--limit`; any other: it could not start (1 for a bad option) |
 | `trash-panda tick` | Checks low disk and the schedule and starts at most one cleanup. The launchd job runs it. | 0 |
 | `trash-panda session-start` | The session-start hook: prints the last run's lines and, when its switch is on, starts a cleanup in the background. Never delays a session. | 0 |
-| `trash-panda setup` | Adds one launchd job and one session-start hook. Starts in preview. | 0 done; 1 refused or failed |
+| `trash-panda setup` | Adds one launchd job and one session-start hook. Starts in preview. Refused from a temporary folder or npx's cache. | 0 done; 1 refused or failed |
 | `trash-panda remove` | Removes the job and the hook, and puts back only what setup changed. | 0 done; 1 failed |
 | `trash-panda update` | Installs the newest version from npm, as [Updates](#updates) says. | 0 done or already the newest; 1 failed (the old version stays) or this copy cannot update; 3 a cleanup or another update is running |
 | `trash-panda config metrics [on\|off]` | Turns the [anonymous metrics](telemetry.md) on or off in `settings.json`, every other key kept. With neither, says which, and shows the install id. | 0 done; 1 the file cannot be read or saved, or a bad option |
@@ -24,7 +24,7 @@ when the bin is not on `PATH`.
 | `trash-panda --version` | Prints the version. | 0 |
 | `trash-panda watch [--demo <state>]` | A live screen of free space with both marks, the cleanup in progress, the space freed, the next run, who starts cleanups, each trigger's switch and the history (arrow keys scroll it, `q` ends it). It reads `live.json`, `history.jsonl`, `settings.json` and `in-charge.json` every two seconds and writes nothing; a `live.json` older than three ticks is shown as old. `--demo` shows made-up data: `idle`, `running`, `critical`, `in-charge`, `preview` or `empty`. With no terminal it prints one plain frame. | 0; 1 for a bad option |
 | `trash-panda stats [--since <n>h\|<n>d\|<n>w] [--json]` | What the records add up to, over the last 7 days without `--since`: falls under each mark and the time under it, runs per trigger, runs that freed nothing, the space recovered per kind and per run, and the top reasons items were kept (counted on each run). Reads only. `--json` prints `format` 1 with `since`, `until`, `falls`, `runs`, `freedBytes`, `kinds`, `kept` and `recoveries`. | 0; 1 for a bad option |
-| `trash-panda diagnose [--json]` | The last errors, the checks of the last run that got no answer, the job, the hook, settings problems and the end of the tick log. Reads only. | 0; 1 for a bad option |
+| `trash-panda diagnose [--json]` | The last errors, the checks of the last run that got no answer, the job, the hook, the saved command file when it is missing or in a temporary folder, settings problems and the end of the tick log. Reads only. | 0; 1 for a bad option |
 
 `--apply` is the old spelling of `run`, and `--session-start` the old spelling of `session-start`.
 
@@ -181,7 +181,9 @@ Every copy that writes `live.json` keeps the saved `command`, never its own path
 
 `setup` writes `~/Library/LaunchAgents/io.github.trash-panda.tick.plist`: `StartInterval` is `tickSec`,
 there is no `KeepAlive`, `PATH` is set, and it runs one Node by its full path. The job and the
-session-start hook end quietly when that Node or the command file is gone. `setup` and `remove` never
+session-start hook stop when that Node or the command file is gone; the job first writes one line naming
+the missing file to `tick.log`, and the hook stays silent. `setup` refuses a command file in a temporary
+folder or npx's cache, since the job would stop when that folder is cleaned. `setup` and `remove` never
 replace another hook or a setting the person has, and doing either twice changes nothing more. The hook has
 the matcher `startup`, so a resume, a clear or a compaction starts nothing.
 

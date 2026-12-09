@@ -15,7 +15,7 @@ import { appendFileSync, mkdirSync, readFileSync, renameSync, statSync } from "n
 import { basename, join } from "node:path";
 import { CLEANUP_RULES, formatSize } from "./claude-leftovers.mjs";
 import { readSettings, settingsPath } from "./settings.mjs";
-import { LABEL, defaultLaunchctl, wiring } from "./setup.mjs";
+import { LABEL, defaultLaunchctl, scriptProblem, wiring } from "./setup.mjs";
 
 /** A record file this big is rotated before its next line. */
 const RECORD_MAX_BYTES = 1024 * 1024;
@@ -297,6 +297,13 @@ export function buildDiagnosis({ dir, home, uid, now, launchctl = defaultLaunchc
 	} catch {
 		// no look yet
 	}
+	let script = null;
+	try {
+		const path = JSON.parse(readText(join(dir, "setup.json"))).command[1];
+		if (typeof path === "string") script = { path, problem: scriptProblem(path) };
+	} catch {
+		// not set up
+	}
 	return {
 		format: 1,
 		at: stamp(now),
@@ -307,6 +314,7 @@ export function buildDiagnosis({ dir, home, uid, now, launchctl = defaultLaunchc
 		unreadable: countReasons(kept.map((r) => [r, 1])),
 		skipped: Array.isArray(state.skipped) ? state.skipped : [],
 		...wiring({ home, uid, launchctl }),
+		script,
 		tickLog: tick.slice(-TAIL_LINES),
 	};
 }
@@ -318,6 +326,7 @@ export function diagnosisLines(d) {
 		`Last look: ${d.lastLookAt ?? "never"}. Last finished run: ${d.lastRunAt ?? "never"}.`,
 		`Job ${LABEL}: ${d.job.installed ? "installed" : "not installed"}, ${d.job.loaded ? "loaded" : "not loaded"}`,
 		`Session-start hook: ${d.hook.installed ? "installed" : "not installed"}`,
+		...(d.script ? [`Job script: ${d.script.path}${d.script.problem ? ` ${d.script.problem}; run setup again from the installed copy` : ""}`] : []),
 		...list("Settings problems", d.settingsProblems),
 		...list("Last errors", d.errors.map((e) => `${e.at} ${e.command}: ${e.message}`)),
 		...list("Items the last run kept because a check got no answer", d.unreadable.map((u) => `${u.count} ${u.reason}`)),
