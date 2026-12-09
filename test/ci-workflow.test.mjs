@@ -36,7 +36,18 @@ test('a push to main runs the suite once', () => {
 // package.json fails the pull request. Only the packed tarball's scratch install (no lockfile) stays plain.
 test('every job install step runs npm ci, never a plain npm install', () => {
   const installs = workflow.match(/^ {6}- run: npm (?:ci|install)\b.*$/gm) ?? [];
-  assert.equal(installs.length, 6);
+  assert.equal(installs.length, 3);
   for (const line of installs) assert.equal(line.trim(), '- run: npm ci --ignore-scripts --no-audit');
   assert.doesNotMatch(workflow, /lockfile arrives in a later pull request/);
+});
+
+// The package, size and audit checks share one job the ci aggregate waits on; nothing runs a lint script or
+// a types check the package has no use for.
+test('the package job runs the package, size and audit checks, and ci waits on it', () => {
+  const job = /^ {2}package:\n([\s\S]*?)(?=^ {2}\S)/m.exec(workflow)[1];
+  for (const check of ['publint', 'SIZE_LIMIT_KB', 'npm audit --audit-level=high']) assert.ok(job.includes(check), check);
+  const needs = /^ {4}needs: \[(.*)\]$/m.exec(/^ {2}ci:\n([\s\S]*)/m.exec(workflow)[1])[1].split(/,\s*/);
+  assert.deepEqual(needs, ['node-matrix', 'test', 'test-macos', 'package', 'mac']);
+  assert.doesNotMatch(workflow, /^ {2}(lint|size|audit):$/m);
+  assert.doesNotMatch(workflow, /attw|npm run lint/);
 });
