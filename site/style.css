@@ -316,6 +316,10 @@ footer .ffb { margin-top: 24px; }
   .sources, .watch, .pv { grid-template-columns: minmax(0, 1fr); }
   .full { grid-template-columns: minmax(0, 1fr); }
   .hero { padding-top: 96px; }
+  .hero { padding-left: 16px; padding-right: 16px; }
+  .fit { aspect-ratio: auto; height: 500px; overflow: hidden; border-radius: 16px; }
+  .fit:not([data-edge]) { overflow-x: auto; }
+  .mac .panel { right: 4px; }
   .fam-bar:not([hidden]) ~ main .hero { padding-top: 133px; }
   .tree { padding: 20px; }
   .tree ol li { grid-template-columns: minmax(0, 1fr); gap: 6px; }
