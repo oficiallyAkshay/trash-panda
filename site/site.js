@@ -39,19 +39,19 @@
     var x = function (m) { return pl + (m / 60) * (W - pl - pr); }, y = function (g) { return pt + (1 - g / max) * (H - pt - pb); };
     var pts = S.pts.map(function (p) { return x(p[0]).toFixed(1) + ',' + y(p[1]).toFixed(1); });
     var s = '<svg viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="Free space">';
-    [[.2, 'low', 'rgba(0,0,0,.25)', '#6e685e'], [.1, 'critical', 'rgba(194,59,48,.5)', '#a5362c']].forEach(function (m) {
+    [[.2, 'low'], [.1, 'critical']].forEach(function (m) {
       var yy = y(DISK * m[0]);
-      s += '<line x1="' + pl + '" x2="' + (W - pr) + '" y1="' + yy + '" y2="' + yy + '" stroke="' + m[2] + '" stroke-dasharray="2 3"/><text x="' + (W - pr + 4) + '" y="' + (yy + 3) + '" font-size="9.5" fill="' + m[3] + '">' + m[1] + '</text>';
+      s += '<g class="' + m[1] + '"><line x1="' + pl + '" x2="' + (W - pr) + '" y1="' + yy + '" y2="' + yy + '" stroke-dasharray="2 3"/><text x="' + (W - pr + 4) + '" y="' + (yy + 3) + '" font-size="9.5">' + m[1] + '</text></g>';
     });
     var last = S.pts[S.pts.length - 1][0];
-    s += '<path d="M' + x(S.pts[0][0]) + ',' + y(0) + ' L' + pts.join(' L') + ' L' + x(last) + ',' + y(0) + ' Z" fill="#3a3a3a" opacity=".1"/>';
-    s += '<polyline points="' + pts.join(' ') + '" fill="none" stroke="#3a3a3a" stroke-width="1.8" stroke-linejoin="round"/>';
+    s += '<path d="M' + x(S.pts[0][0]) + ',' + y(0) + ' L' + pts.join(' L') + ' L' + x(last) + ',' + y(0) + ' Z" class="area" opacity=".1"/>';
+    s += '<polyline points="' + pts.join(' ') + '" class="line" fill="none" stroke-width="1.8" stroke-linejoin="round"/>';
     S.marks.forEach(function (r) {
       var i = S.pts.findIndex(function (q) { return q[0] >= r[0]; }), b = S.pts[i], a = S.pts[Math.max(0, i - 1)];
       var g = b[0] === a[0] ? b[1] : a[1] + (b[1] - a[1]) * (r[0] - a[0]) / (b[0] - a[0]);
-      s += '<circle cx="' + x(r[0]) + '" cy="' + y(g) + '" r="3.2" fill="#fff" stroke="#3a3a3a" stroke-width="1.6"/><text x="' + (x(r[0]) + 5) + '" y="' + (y(g) - 6) + '" font-size="9.5" font-weight="600" fill="#1f1f1f">' + MINUS + r[1] + ' GB</text>';
+      s += '<circle cx="' + x(r[0]) + '" cy="' + y(g) + '" r="3.2" class="dot" stroke-width="1.6"/><text class="cut" x="' + (x(r[0]) + 5) + '" y="' + (y(g) - 6) + '" font-size="9.5" font-weight="600">' + MINUS + r[1] + ' GB</text>';
     });
-    S.ticks.forEach(function (t, i) { s += '<text x="' + (x(i * 25) + (i ? -10 : 0)) + '" y="' + (H - 2) + '" font-size="9.5" fill="#8b857a">' + t + '</text>'; });
+    S.ticks.forEach(function (t, i) { s += '<text x="' + (x(i * 25) + (i ? -10 : 0)) + '" y="' + (H - 2) + '" class="tick" font-size="9.5">' + t + '</text>'; });
     return s + '</svg>';
   }
   function pct() { return st.free / DISK * 100; }
@@ -121,7 +121,8 @@
   setInterval(function () { if (Date.now() - lastTouch > 9000 && !document.hidden) pop('1 finished worktree', MINUS + '0.6 GB'); }, 11000);
 
   /* 3. The agent server: the real watch program, every row, so the window never changes height. */
-  var FG = { 1: '#ff6b6b', 9: '#ff6b6b', 2: '#5fd68a', 10: '#5fd68a', 3: '#f2c14e', 11: '#f2c14e', 8: '#969ba4', 7: '#969ba4' };
+  // Terminal colour numbers map to classes in style.css (.screen .fg1 and the rest).
+  var FG = { 1: 'bad', 9: 'bad', 2: 'ok', 10: 'ok', 3: 'work', 11: 'work', 8: 'gray', 7: 'gray' };
   var tui = $('tui');
   function drawScreen(rows) {
     tui.textContent = '';
@@ -129,7 +130,7 @@
       var line = document.createElement('div'); line.className = 'r';
       cells.forEach(function (c) {
         var s = document.createElement(c.b ? 'b' : 'span'); s.textContent = c.t;
-        if (FG[c.fg]) s.style.color = FG[c.fg];
+        if (FG[c.fg]) s.className = FG[c.fg];
         if (c.d) s.style.opacity = '.6';
         line.appendChild(s);
       });
