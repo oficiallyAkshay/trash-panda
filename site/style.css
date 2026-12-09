@@ -279,7 +279,8 @@ h1 { text-wrap: balance; font-size: clamp(38px, 4.6vw, 68px); line-height: 1.02;
 .group li { display: inline-flex; align-items: center; gap: 9px; border: 1px solid var(--line); border-radius: 10px; padding: 10px 14px; font-size: 15px; }
 .group li img, .group li .win { width: 18px; height: 18px; }
 .group li i { font: normal 14px var(--mono); width: 18px; text-align: center; }
-.group li.off { opacity: .42; border-style: dashed; }
+.group li.off { color: var(--mute); border-style: dashed; }
+.group li.off img, .group li.off svg, .group li.off i { opacity: .5; }
 .contrib { display: inline-flex; gap: 10px; margin-top: 30px; font-size: 17px; font-weight: 600; color: var(--ok); text-decoration: none; border-bottom: 1px solid rgba(95,214,138,.4); padding-bottom: 3px; }
 .contrib:hover { border-color: var(--ok); }
 
