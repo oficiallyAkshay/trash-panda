@@ -28,8 +28,6 @@ svg { flex: none; }
 .dl { background: var(--ok); color: #06210f; }
 .dl:hover { background: #7ee3a2; }
 .dl svg { width: 15px; height: 15px; }
-.cnt { display: inline-flex; align-items: center; gap: 5px; border-left: 1px solid #3a3f48; padding-left: 9px; margin-left: 2px; font: 600 13px var(--mono); }
-.cnt svg { width: 13px; height: 13px; color: var(--work); }
 
 /* hero: the claim on top, both surfaces side by side under it */
 .hero { max-width: 1440px; margin: 0 auto; padding: 120px 40px 80px; }
@@ -42,7 +40,6 @@ h1 { text-wrap: balance; font-size: clamp(38px, 4.6vw, 68px); line-height: 1.02;
 .facts { list-style: none; display: flex; flex-wrap: wrap; justify-content: center; gap: 8px 18px; padding: 0; margin: 24px 0 0; font-size: 14px; color: var(--mute); }
 .facts li { display: inline-flex; align-items: center; gap: 6px; }
 .facts svg { width: 14px; height: 14px; }
-.facts b { color: var(--ink); font: 600 14px var(--mono); }
 .surfaces { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 36px; }
 .surface { margin: 0; }
 .surface figcaption { display: flex; align-items: baseline; gap: 12px; margin: 0 0 16px 4px; }
@@ -291,7 +288,6 @@ h1 { text-wrap: balance; font-size: clamp(38px, 4.6vw, 68px); line-height: 1.02;
 .close h2 .ok { color: #0b5d2c; }
 .close .gh { color: #111; border-color: rgba(17,17,17,.35); background: rgba(255,255,255,.45); }
 .close .gh img { filter: invert(1); }
-.close .gh .cnt { border-color: rgba(17,17,17,.25); }
 .close .cl-art { filter: drop-shadow(0 24px 40px rgba(40,20,80,.35)); }
 .dcap b, .dcap .back { white-space: nowrap; }
 .close .cta .dl, .close .cta .gh { font-size: 16px; padding: 12px 18px; border-radius: 11px; }
