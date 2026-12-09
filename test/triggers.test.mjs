@@ -24,7 +24,7 @@ import { DEFAULTS } from "../src/settings.mjs";
 const T = () => import("../src/triggers.mjs");
 const CLI = () => import("../scripts/claude-leftovers-cleanup.mjs");
 
-const GB = 1024 ** 3;
+const GB = 1e9;
 const NOW = Date.parse("2026-12-01T12:00:00.000Z");
 const fixture = (name) => fileURLToPath(new URL(`./fixtures/${name}`, import.meta.url));
 const tmp = () => mkdtempSync(join(tmpdir(), "tp-trig-"));
@@ -802,7 +802,7 @@ test("report-shows-reason-and-size: the printed report gives both, and an unmeas
 	const uv = await pruneUvCache({ uvBin: "/fake/uv", execImpl: async (cmd) => ({ stdout: cmd === "/fake/uv" ? "/uv-cache\n" : "" }) });
 	const at = (path, bytes) => ({ path, bytes, reason: `why ${path}` });
 	const lines = [];
-	const runImpl = async () => fakeResult({ chrome: rule([at("/g", 2 * GB), at("/m", 3 * 1024 ** 2), at("/k", 8192), at("/z", 0)]), uv });
+	const runImpl = async () => fakeResult({ chrome: rule([at("/g", 2 * GB), at("/m", 3e6), at("/k", 8000), at("/z", 0)]), uv });
 	await reportOnly({ runImpl, log: (l) => lines.push(l) });
 	assert.deepEqual(lines.slice(1), [
 		"  would remove /g (2.0 GB): why /g",

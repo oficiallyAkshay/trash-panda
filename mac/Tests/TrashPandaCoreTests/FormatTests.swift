@@ -15,6 +15,7 @@ import Testing
 
     @Test func diskTotalHasNoDecimal() {
         #expect(Format.totalGB(494_384_795_648) == "494 GB")
+        #expect(Format.totalGB(494_000_000_000) == "494 GB")
     }
 
     @Test func gainedHasAPlus() {
