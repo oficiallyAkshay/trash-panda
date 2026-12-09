@@ -73,16 +73,18 @@
 
 import { execFile, execFileSync } from "node:child_process";
 import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync, statSync, statfsSync } from "node:fs";
-import { rm } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { PLAYWRIGHT_ROOT, findUv, pruneUvCache, pruneWorktreeRecords, sweepModuleCaches, sweepPlaywright, sweepRebuildables, sweepTestFolders } from "./rebuildables.mjs";
+import { DATA_VOLUME, diskSpace, duBytes, git, openFilePaths, pathKeys, removeDirectChild, stillGoes } from "./probes.mjs";
 import { DEFAULTS, readSettings } from "./settings.mjs";
 import { sweepTempEntries, tempReport } from "./temp-entries.mjs";
 import { commitsBeyondMergedHead, mergedPrInfo, openPrCount, parseWorktreePorcelain } from "./worktree-git.mjs";
-import { LSOF_BIN, dirHasLiveCwd, liveCwds, parseLsofCwds } from "./worktree-liveness.mjs";
+import { dirHasLiveCwd, liveCwds } from "./worktree-liveness.mjs";
+
+export { diskSpace, removeDirectChild, stillGoes };
 
 const execFileP = promisify(execFile);
 
@@ -118,8 +120,6 @@ const GH_CANDIDATES = [join(homedir(), ".local/bin/gh"), "/opt/homebrew/bin/gh",
 // copy. Any other ignored file keeps it too.
 const CACHE_SEGMENTS = new Set(["node_modules", "coverage", ".nyc_output", "graphify-out", "__pycache__", ".pytest_cache"]);
 const PROTECTED_BRANCHES = ["main", "master"];
-// The free-space figure lives on the data volume; `/` is the sealed system one.
-const DATA_VOLUME = "/System/Volumes/Data";
 /** True when the free share of the disk is under the low mark (a percent). Unreadable space is not low. */
 export const isLowSpace = (disk, lowMarkPct = DEFAULTS.lowMarkPct) => disk?.freePct != null && disk.freePct < lowMarkPct;
 /** True when the free share of the disk is under the critical mark (a percent). Unreadable space is not critical. */
@@ -136,34 +136,31 @@ export function formatSize(b) {
 	if (b >= GB) return formatGb(b);
 	return b >= 1e6 ? `${(b / 1e6).toFixed(1)} MB` : `${(b / 1e3).toFixed(1)} KB`;
 }
-// The classes a run may be limited to (--only), each as the rules it holds.
-export const CLASSES = {
-	chrome: ["chrome"],
-	worktrees: ["repos", "codeFolder", "records"],
-	scratch: ["scratch"],
-	rebuildables: ["rebuild"],
-	tests: ["tests"],
-	caches: ["caches"],
-	uv: ["uv"],
-	playwright: ["playwright"],
-	temp: ["temp"],
-	vm: ["vm"],
-};
-// The cleanup rules, as keys of a run's result, with the name the summary prints.
+// The cleanup rules, the one list of them: each as its key in a run's result,
+// the name the summary prints, the class a run may be limited to (--only) and
+// the kind a history line adds it up under, with that kind's name.
 export const CLEANUP_RULES = [
-	{ key: "chrome", label: "Chrome copies" },
-	{ key: "repos", label: "repo copies" },
-	{ key: "codeFolder", label: "repo roots" },
-	{ key: "scratch", label: "scratch" },
-	{ key: "rebuild", label: "rebuildable folders" },
-	{ key: "tests", label: "test folders" },
-	{ key: "caches", label: "module caches" },
-	{ key: "uv", label: "uv cache" },
-	{ key: "playwright", label: "old Playwright builds" },
-	{ key: "records", label: "stale worktree records" },
-	{ key: "temp", label: "old temp entries" },
-	{ key: "vm", label: "Claude VM images" },
+	{ key: "chrome", label: "Chrome copies", cls: "chrome", kind: "chrome", kindLabel: "Chrome copies" },
+	{ key: "repos", label: "repo copies", cls: "worktrees", kind: "worktrees", kindLabel: "worktrees" },
+	{ key: "codeFolder", label: "repo roots", cls: "worktrees", kind: "worktrees", kindLabel: "worktrees" },
+	{ key: "scratch", label: "scratch", cls: "scratch", kind: "scratch", kindLabel: "scratch folders" },
+	{ key: "rebuild", label: "rebuildable folders", cls: "rebuildables", kind: "rebuildables", kindLabel: "rebuildable folders" },
+	{ key: "tests", label: "test folders", cls: "tests", kind: "tests", kindLabel: "test folders" },
+	{ key: "caches", label: "module caches", cls: "caches", kind: "caches", kindLabel: "module caches" },
+	{ key: "uv", label: "uv cache", cls: "uv", kind: "uv", kindLabel: "uv cache" },
+	{ key: "playwright", label: "old Playwright builds", cls: "playwright", kind: "playwright", kindLabel: "old Playwright builds" },
+	{ key: "records", label: "stale worktree records", cls: "worktrees", kind: "records", kindLabel: "worktree records" },
+	{ key: "temp", label: "old temp entries", cls: "temp", kind: "temp", kindLabel: "old temp entries" },
+	{ key: "vm", label: "Claude VM images", cls: "vm", kind: "vm", kindLabel: "Claude VM images" },
 ];
+/** `field` of each rule (its class or kind) as an object: that value to the keys of its rules, in list order. */
+export const rulesBy = (field) => {
+	const out = {};
+	for (const r of CLEANUP_RULES) (out[r[field]] ??= []).push(r.key);
+	return out;
+};
+// The classes a run may be limited to (--only), each as the rules it holds.
+export const CLASSES = rulesBy("cls");
 const DIRTY_REASON = "uncommitted or untracked files";
 const RECHECK_REASON = "changed before the delete";
 
@@ -171,51 +168,6 @@ const RECHECK_REASON = "changed before the delete";
 
 const isInside = (child, root) => child.startsWith(`${root}/`);
 const within = (p, root) => p === root || isInside(p, root);
-
-// Function declarations only cross the import cycle with src/rebuildables.mjs
-// at load time, so these stay declarations.
-export async function duBytes(path, { execImpl = execFileP } = {}) {
-	try {
-		const { stdout } = await execImpl("/usr/bin/du", ["-sk", path], { timeout: 120_000 });
-		const kb = Number.parseInt(String(stdout).split(/\s/)[0], 10);
-		return Number.isFinite(kb) ? kb * 1024 : 0;
-	} catch {
-		return 0;
-	}
-}
-
-/** Free bytes, total bytes and free percent (one decimal) of `volume`; all null when it cannot be read. */
-export function diskSpace(volume = DATA_VOLUME, { statfsImpl = statfsSync } = {}) {
-	try {
-		const s = statfsImpl(volume);
-		const free = Number(s.bavail) * Number(s.bsize);
-		const total = Number(s.blocks) * Number(s.bsize);
-		if (!(total > 0)) throw new Error("no size");
-		return { freeBytes: free, totalBytes: total, freePct: Math.round((free / total) * 1000) / 10 };
-	} catch {
-		return { freeBytes: null, totalBytes: null, freePct: null };
-	}
-}
-
-/** True when `dir` or a folder inside it is on another device than `dev`. No link is followed. */
-function holdsOtherVolume(dir, dev, lstat) {
-	if (lstat(dir).dev !== dev) return true;
-	return readdirSync(dir, { withFileTypes: true }).some((e) => e.isDirectory() && holdsOtherVolume(join(dir, e.name), dev, lstat));
-}
-
-/**
- * Delete one directory: refuses a symlink or non-directory, and re-checks that
- * its resolved path is still directly inside `realRoot` right before the rm.
- * A folder with a volume mounted in it stays: the rm would empty that volume.
- */
-export async function removeDirectChild(path, realRoot, { lstat = lstatSync } = {}) {
-	const st = lstatSync(path);
-	if (st.isSymbolicLink() || !st.isDirectory()) throw new Error("not a plain directory");
-	const real = realpathSync(path);
-	if (dirname(real) !== realRoot) throw new Error("escapes its root");
-	if (holdsOtherVolume(real, lstat(realRoot).dev, lstat)) throw new Error("holds another volume");
-	await rm(real, { recursive: true, force: false });
-}
 
 /**
  * Why a folder's own tree keeps it, or null: a `.git` below its top (a nested
@@ -249,16 +201,6 @@ function nestedRepoOrLinkOut(dir, { links = true } = {}) {
 }
 
 // ── probes: one fresh look at the machine ───────────────────────────────────
-
-/** Every open file path on the system from one lsof pass, or null when lsof failed. */
-export async function openFilePaths({ execImpl = execFileP } = {}) {
-	try {
-		const { stdout } = await execImpl(LSOF_BIN, ["-n", "-P", "-w", "-F", "n"], { maxBuffer: 512 * 1024 * 1024, timeout: 120_000 });
-		return parseLsofCwds(stdout);
-	} catch {
-		return null;
-	}
-}
 
 /** ps `etime` (`[[dd-]hh:]mm:ss`) in ms, or NaN. */
 function etimeMs(s) {
@@ -325,18 +267,6 @@ async function lookAround({ execImpl, sessionsDir, historyDir, volume, statfsImp
 	const [cwds, openPaths, procs] = await Promise.all([liveCwds({ execImpl }), openFilePaths({ execImpl }), processList({ execImpl })]);
 	const disk = diskSpace(volume, { statfsImpl });
 	return { cwds, openPaths, procs, sessions: readSessionRecords(sessionsDir), history: historyNames(historyDir), lowSpace: isLowSpace(disk, lowMarkPct), freePct: disk.freePct };
-}
-
-/**
- * The last word before a delete: runs every check of `item` again
- * (`item.check()`); only a plain `true` lets it go, anything else or a throw keeps it.
- */
-export async function stillGoes(item) {
-	try {
-		return (await item.check()) === true;
-	} catch {
-		return false;
-	}
 }
 
 /** What keeps a path in use: a process inside, a file open inside, a process naming it; or null. */
@@ -495,23 +425,6 @@ export function findGh({ existsSyncImpl = existsSync } = {}) {
 	return GH_CANDIDATES.find((p) => existsSyncImpl(p)) ?? null;
 }
 
-// Paths compared case-insensitively: APFS is, so two spellings are one folder.
-// Shared with src/rebuildables.mjs: a declaration, so it crosses the import cycle.
-export function pathKeys(p) {
-	const keys = [String(p).replace(/\/+$/, "").toLowerCase()];
-	try {
-		keys.push(realpathSync(p).toLowerCase());
-	} catch {
-		// gone — the literal path still counts as listed
-	}
-	return keys;
-}
-
-export async function git(args, execImpl) {
-	const { stdout } = await execImpl("git", args, { timeout: 60_000, maxBuffer: 64 * 1024 * 1024 });
-	return String(stdout ?? "").trim();
-}
-
 /** One repository, resolved and checked, or null when it does not qualify. */
 async function resolveRepo(baseRepo, { home, execImpl }) {
 	try {
@@ -616,8 +529,13 @@ async function evaluateRepoCopy(rec, { repo, listed, look, gh, execImpl }) {
 	const keys = pathKeys(rec.path);
 	let scanned;
 	const scan = () => (scanned ??= statusLines(rec.path, execImpl));
+	// Each pull request lookup runs at most once per copy, whichever check asks first.
+	let open;
+	let merged;
+	const openPrs = () => (open ??= openPrCount(rec.branch, { execGh: (_bin, args) => execImpl(gh, args, { cwd: repo.realRepo, timeout: 60_000 }) }));
+	const mergedPr = () => (merged ??= mergedCarriesAll(rec.branch, { repo: repo.realRepo, gh, execImpl }));
 	if (look.lowSpace) {
-		const low = await lowSpaceMerged(rec, keys, { repo, look, gh, execImpl, scan });
+		const low = await lowSpaceMerged(rec, keys, { repo, look, gh, execImpl, scan, openPrs, mergedPr });
 		if (low) return low;
 	}
 	if (keys.some((k) => listed.has(k))) return { qualify: false, reason: "the app's registry names it" };
@@ -633,18 +551,18 @@ async function evaluateRepoCopy(rec, { repo, listed, look, gh, execImpl }) {
 	const kept = filesThatKeep(await scan()) ?? nestedRepoOrLinkOut(rec.path);
 	if (kept) return { qualify: false, reason: kept };
 	if (!gh) return { qualify: false, reason: "gh unavailable" };
-	const open = await openPrCount(rec.branch, { execGh: (_bin, args) => execImpl(gh, args, { cwd: repo.realRepo, timeout: 60_000 }) });
-	if (open === null) return { qualify: false, reason: "gh failed" };
-	if (open > 0) return { qualify: false, reason: "an open pull request" };
-	const merged = await mergedCarriesAll(rec.branch, { repo: repo.realRepo, gh, execImpl });
-	if (merged.ok) return { qualify: true, reason: `merged in pull request ${merged.prNumber}` };
-	if (merged.reason === "gh failed") return { qualify: false, reason: "gh failed" };
+	const openCount = await openPrs();
+	if (openCount === null) return { qualify: false, reason: "gh failed" };
+	if (openCount > 0) return { qualify: false, reason: "an open pull request" };
+	const carried = await mergedPr();
+	if (carried.ok) return { qualify: true, reason: `merged in pull request ${carried.prNumber}` };
+	if (carried.reason === "gh failed") return { qualify: false, reason: "gh failed" };
 	if (owners.length) {
 		return (await commitsMissingFromLiveRemote(rec.path, execImpl)) === 0
 			? { qualify: true, reason: "its session is archived and the live remote has every commit" }
 			: { qualify: false, reason: "its session is archived, but the live remote lacks commits or could not be read" };
 	}
-	if (merged.count !== 0) return { qualify: false, reason: merged.reason };
+	if (carried.count !== 0) return { qualify: false, reason: carried.reason };
 	if ((await commitsMissingFromLiveRemote(rec.path, execImpl)) !== 0) return { qualify: false, reason: "no merged pull request, and the live remote lacks commits or could not be read" };
 	if (!look.lowSpace) return { qualify: false, reason: "no merged pull request, and space is not low" };
 	return { qualify: true, reason: "pushed, and space is low" };
@@ -671,7 +589,7 @@ async function inDefaultBranch(path, defaultBranch, execImpl) {
  * are left, since `git worktree remove` refuses those without it. Null lets
  * the usual rules decide.
  */
-async function lowSpaceMerged(rec, keys, { repo, look, gh, execImpl, scan }) {
+async function lowSpaceMerged(rec, keys, { repo, look, gh, execImpl, scan, openPrs, mergedPr }) {
 	if (!Array.isArray(look.sessions)) return null;
 	if (look.sessions.some((s) => !s.archived && s.paths.some((p) => pathKeys(p).some((k) => keys.includes(k))))) return null;
 	if (rec.locked || rec.prunable || inUse(rec.path, look)) return null;
@@ -681,9 +599,8 @@ async function lowSpaceMerged(rec, keys, { repo, look, gh, execImpl, scan }) {
 	const force = lines.some((l) => l.startsWith("?? "));
 	if (await inDefaultBranch(rec.path, repo.defaultBranch, execImpl)) return { qualify: true, reason: "its head is in the default branch, and space is low", force };
 	if (rec.detached || !rec.branch || !gh) return null;
-	const open = await openPrCount(rec.branch, { execGh: (_bin, args) => execImpl(gh, args, { cwd: repo.realRepo, timeout: 60_000 }) });
-	if (open !== 0) return null;
-	const merged = await mergedCarriesAll(rec.branch, { repo: repo.realRepo, gh, execImpl });
+	if ((await openPrs()) !== 0) return null;
+	const merged = await mergedPr();
 	return merged.ok ? { qualify: true, reason: `merged in pull request ${merged.prNumber}, and space is low`, force } : null;
 }
 
@@ -960,7 +877,7 @@ const notInOnly = (extra) => ({ removed: [], kept: [], errors: 0, bytes: 0, skip
  * reports what it would remove. The repo rules are always read, never changed
  * outside their class, because the other rules name what is gone from them.
  */
-export async function runLeftoversCleanup({ apply = false, only = null, limit = Number.POSITIVE_INFINITY, now = Date.now(), volume = DATA_VOLUME, deps = {} } = {}) {
+export async function runLeftoversCleanup({ apply = false, only = null, limit = Number.POSITIVE_INFINITY, measureLargest = true, now = Date.now(), volume = DATA_VOLUME, deps = {} } = {}) {
 	const execImpl = deps.execImpl ?? execFileP;
 	const { settings, problems } = deps.settings ? { settings: { ...DEFAULTS, ...deps.settings }, problems: [] } : readSettings(deps.settingsPath);
 	const deletes = apply && settings.preview === false;
@@ -990,8 +907,10 @@ export async function runLeftoversCleanup({ apply = false, only = null, limit = 
 	// Last: its pauses must not delay another rule. Nothing listed asks for no folder.
 	const temp = want("temp") ? await sweepTempEntries({ root: settings.tempPrefixes.length ? (deps.tempRoot ?? userTempDir()) : null, rootRe: deps.tempRootRe, settings, apply: deletes, now, alive: deps.alive, sleep: deps.sleep, execImpl }) : notInOnly();
 	const diskAfter = diskSpace(volume, { statfsImpl });
-	// The size scan runs here, in the detached apply run, and only when space is low.
-	const largest = isLowSpace(diskAfter, settings.lowMarkPct) && settings.repoRoots.length ? (await Promise.all(settings.repoRoots.map((r) => largestFolders(r, { execImpl })))).flat().sort((a, b) => b.bytes - a.bytes).slice(0, 3) : [];
+	// The size scan runs here, in the detached apply run, only when space is low, and once per low-space
+	// stretch: a caller that already holds this stretch's scan passes `measureLargest: false` and gets null.
+	const low = isLowSpace(diskAfter, settings.lowMarkPct) && settings.repoRoots.length;
+	const largest = !low ? [] : measureLargest ? (await Promise.all(settings.repoRoots.map((r) => largestFolders(r, { execImpl })))).flat().sort((a, b) => b.bytes - a.bytes).slice(0, 3) : null;
 	const rules = { chrome, repos, codeFolder, scratch, rebuild, tests, caches, uv, playwright, records, temp, vm };
 	return {
 		at: new Date(now).toISOString(),

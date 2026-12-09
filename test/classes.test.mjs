@@ -188,6 +188,21 @@ test("rebuild-skips-main-checkout-lock-use-and-no-owner: main, locked, in-use st
 	assert.equal(existsSync(join(r.repo, "node_modules", "pkg", "index.js")), true, "main checkout still stays on low space");
 });
 
+test("rebuild-owner-check-runs-before-git: a folder with no owner on a disk with room gets no git run", async () => {
+	const r = makeRepo();
+	const orphan = r.addWt("orphan");
+	fill(join(orphan, "node_modules"));
+	const inner = fakeExec();
+	const gitRuns = [];
+	const execImpl = async (cmd, args, opts) => {
+		if (cmd === "git" && args[0] === "-C" && args[1] === orphan) gitRuns.push(args.slice(2).join(" "));
+		return inner(cmd, args, opts);
+	};
+	const res = await sweepRebuildables({ repos: r.repos(), listedPaths: [], cwds: [], openPaths: [], lowSpace: false, apply: true, execImpl });
+	assert.ok(keptFor(res, orphan), "orphan listed as kept");
+	assert.deepEqual(gitRuns, []);
+});
+
 // ─── test folders ───────────────────────────────────────────────────────────
 
 test("test-folder-kept-while-its-id-runs: a running pid, an open file or a name without a pid keeps it", async () => {

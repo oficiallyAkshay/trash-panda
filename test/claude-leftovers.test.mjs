@@ -44,9 +44,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { acquireRunLock, isDue, nextState, readState, runOnce, sessionStart } from "../scripts/claude-leftovers-cleanup.mjs";
 import { CHROME_ROOT_RE, PS_BIN, chromeCopyRoots, claudeScratchName, findGh, largestFolders, runLeftoversCleanup, summaryLine, sweepScratch } from "../src/claude-leftovers.mjs";
-import { reportOnly } from "../src/triggers.mjs";
 import { LSOF_BIN } from "../src/worktree-liveness.mjs";
 import { appendStepSummary } from "./_lib/step-summary.mjs";
 
@@ -336,16 +334,20 @@ function codeFolderFixture(root) {
 
 // Space is low and gh finds no merged pull request for any copy, so a clean
 // copy with every commit on its live remote goes by the low-space rule.
-async function codeFolderRun({ registry } = {}) {
+async function codeFolderRun({ registry, ghCalls = [] } = {}) {
 	const root = base();
 	const fx = codeFolderFixture(root);
 	const prs = Object.fromEntries(["clean", "dirty", "unpushed", "owned"].map((n) => [`claude/${n}`, []]));
+	const inner = fakeExec({ prs });
 	const result = await runLeftoversCleanup({
 		apply: true,
 		now: NOW,
 		volume: root,
 		deps: {
-			execImpl: fakeExec({ prs }),
+			execImpl: (cmd, args, opts) => {
+				if (cmd === FAKE_GH) ghCalls.push(`${opts?.cwd} ${args[args.indexOf("--head") + 1]} ${args[args.indexOf("--state") + 1]}`);
+				return inner(cmd, args, opts);
+			},
 			chromeRoots: [],
 			vmRoots: [],
 			registryPath: registry ?? fx.registry,
@@ -545,7 +547,15 @@ test("a done copy whose only ignored entries are caches under folder names with 
 
 // ─── code-folder sweep ──────────────────────────────────────────────────────
 
-const code = await codeFolderRun();
+const codeGhCalls = [];
+const code = await codeFolderRun({ ghCalls: codeGhCalls });
+
+test("code folder: each copy's pull requests are looked up once per look, though the low-space and usual rules both ask", () => {
+	const count = (branch, state) => codeGhCalls.filter((c) => c.endsWith(`/code/app ${branch} ${state}`)).length;
+	// A kept copy reaches both rules and is looked up once; a removed copy once more in the fresh look before its delete.
+	assert(count("claude/unpushed", "open") === 1 && count("claude/unpushed", "merged") === 1, codeGhCalls.join("\n"));
+	assert(count("claude/clean", "open") === 2 && count("claude/clean", "merged") === 2, codeGhCalls.join("\n"));
+});
 
 test("code folder: a clean, pushed copy is removed with no merged pull request when space is low", () => {
 	assert(!existsSync(code.fx.app.clean.path), "clean pushed copy still on disk");
@@ -569,59 +579,8 @@ test("code folder: an unreadable app registry keeps every copy", async () => {
 	assert(/registry/.test(r.result.codeFolder.skipped), String(r.result.codeFolder.skipped));
 });
 
-// ─── lock, throttle, lines ──────────────────────────────────────────────────
+// ─── Chrome roots, gh, scratch, largest folders ─────────────────────────────
 
-test("a live, recent lock is respected", () => {
-	const dir = base();
-	assert(acquireRunLock(dir, { pid: 1, alive: () => true }), "first acquire failed");
-	assert(!acquireRunLock(dir, { pid: 2, alive: () => true }), "second acquire took a live lock");
-});
-test("a stale lock (dead pid) is reclaimed", () => {
-	const dir = base();
-	acquireRunLock(dir, { pid: 1, alive: () => true });
-	assert(acquireRunLock(dir, { pid: 2, alive: () => false }), "dead-pid lock not reclaimed");
-	assert(JSON.parse(readFileSync(join(dir, "lock", "owner.json"), "utf8")).pid === 2, "owner not rewritten");
-});
-test("a live lock is never stale, however old", () => {
-	const dir = base();
-	acquireRunLock(dir, { pid: 1, alive: () => true, startedAt: new Date(Date.now() - 3 * HOUR).toISOString() });
-	assert(!acquireRunLock(dir, { pid: 2, alive: () => true }), "old live lock was reclaimed");
-});
-test("a lock with an unreadable owner file is reclaimed", () => {
-	const dir = base();
-	mkdirSync(join(dir, "lock"));
-	writeFileSync(join(dir, "lock", "owner.json"), "not json");
-	assert(acquireRunLock(dir, { pid: 2 }), "unreadable-owner lock not reclaimed");
-});
-test("an applied run writes its lines to state, releases the lock, and runs again right away; a held lock refuses it", async () => {
-	const dir = base();
-	let runs = 0;
-	const reports = [];
-	writeFileSync(join(dir, "settings.json"), JSON.stringify({ preview: false }));
-	const runImpl = async ({ apply }) => {
-		runs++;
-		assert(apply, "applied run called without apply");
-		return main.result;
-	};
-	const common = { dir, by: "hand", runImpl, report: (w) => reports.push(w), diskImpl: () => ({ freeBytes: 500 * GB, totalBytes: 1000 * GB, freePct: 50 }) };
-	await runOnce(common);
-	const state = readState(dir);
-	assert(runs === 1 && state.lines[0] === summaryLine(main.result), JSON.stringify(state.lines));
-	assert(!existsSync(join(dir, "lock")), "lock left behind");
-	await runOnce(common);
-	assert(runs === 2, "the 6 h throttle is gone, a second run must start");
-	acquireRunLock(dir, { pid: process.pid });
-	await runOnce(common);
-	assert(runs === 2, "ran while another run held the lock");
-	assert(reports.join(",") === "started,started,busy", reports.join(","));
-});
-test("a report-only run lists what it keeps and writes nothing", async () => {
-	const dir = base();
-	const lines = [];
-	await reportOnly({ runImpl: async () => main.result, log: (l) => lines.push(l) });
-	assert(lines.some((l) => l.startsWith("  keep ")), "no keep lines");
-	assert(!existsSync(join(dir, "state.json")), "report-only run wrote state");
-});
 test("the Chrome roots come from the user temp folder's parent", () => {
 	const roots = chromeCopyRoots({ execFileSyncImpl: () => "/private/var/folders/ab/xyz/T/\n" });
 	assert(roots.join("|") === "/private/var/folders/ab/xyz/X/com.google.Chrome.code_sign_clone|/private/var/folders/ab/xyz/X/org.chromium.Chromium.code_sign_clone", roots.join("|"));
@@ -634,45 +593,6 @@ test("gh is found by absolute path only", () => {
 test("a missing scratch folder skips the scratch rule", async () => {
 	const r = await sweepScratch({ scratchRoot: "/nonexistent/claude-0", repos: [] });
 	assert(r.skipped === "no scratch folder" && r.removed.length === 0, JSON.stringify(r));
-});
-test("the hook prints the last lines and starts a run with the session-start name, with no 6 h wait", () => {
-	const dir = base();
-	writeFileSync(join(dir, "state.json"), JSON.stringify({ startedAt: new Date(Date.now() - HOUR).toISOString(), lines: ["L1", "L2"] }));
-	const printed = [];
-	const spawnedArgs = [];
-	const spawnImpl = (_cmd, args) => (spawnedArgs.push(args.slice(1).join(" ")), { unref: () => {} });
-	sessionStart({ dir, spawnImpl, log: (l) => printed.push(l) });
-	assert(printed.join("|") === "L1|L2", printed.join("|"));
-	assert(spawnedArgs.join("|") === "run --by sessionStart", spawnedArgs.join("|"));
-	assert(isDue(readState(join(dir, "missing")), Date.now(), 3600), "no state must be due");
-});
-// Percent of the disk, 1000 GB in all; the low mark is 20% and the critical mark 10%.
-const GB = 1e9;
-const diskAt = (pct) => ({ freeBytes: 10 * pct * GB, totalBytes: 1000 * GB, freePct: pct });
-test("the low-space line prints on the first run under the low mark, names the largest folders, and one recovery line follows", () => {
-	const largest = [
-		{ path: "/code/big", bytes: 81 * GB },
-		{ path: "/code/mid", bytes: 12 * GB },
-		{ path: "/code/small", bytes: 3 * GB },
-	];
-	const r = (pct) => ({ ...main.result, disk: diskAt(pct), largest: pct < 20 ? largest : [] });
-	const s0 = nextState({}, r(20), "t0");
-	assert(!s0.lines.some((l) => l.startsWith("Low disk")), "warned at exactly the mark");
-	const s1 = nextState({}, r(15), "t1");
-	const warn = s1.lines.find((l) => l.startsWith("Low disk"));
-	assert(warn, "no warning on the first run under the mark");
-	assert(["big", "mid", "small"].every((n) => warn.includes(`/code/${n}`)), warn);
-	const s2 = nextState(s1, r(50), "t2");
-	assert(s2.lines.some((l) => l.startsWith("Disk recovered")), "no recovery line");
-	assert(!s2.lines.some((l) => l.startsWith("Low disk")), "warned while above the mark");
-	const s3 = nextState(s2, r(50), "t3");
-	assert(!s3.lines.some((l) => l.startsWith("Disk recovered")), "recovery repeated");
-});
-test("the low-space and recovery lines print their sizes as now, null free space included", () => {
-	const low = nextState({}, { ...main.result, disk: diskAt(15), largest: [{ path: "/code/big", bytes: 81 * GB }] }, "t1");
-	assert(low.lines[1] === "Low disk: 150.0 GB free (15%), under the 20% mark. Largest folders: /code/big 81.0 GB.", low.lines[1]);
-	const recovered = nextState({ lowStreak: 1 }, { ...main.result, disk: { freeBytes: null, totalBytes: null, freePct: null } }, "t2");
-	assert(recovered.lines[1] === "Disk recovered: null GB free.", recovered.lines[1]);
 });
 test("the largest-folders scan returns the top three of a code folder's top level", async () => {
 	const root = base();

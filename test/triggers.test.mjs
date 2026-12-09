@@ -153,7 +153,7 @@ test("only-worktrees-does-not-move-the-schedule", async () => {
 	const { isDue, readState } = await T();
 	const dir = newDir();
 	const { calls } = await runWith(dir, { only: "worktrees" });
-	assert.deepEqual(calls, [{ apply: false, only: "worktrees", lowMarkPct: 20 }]);
+	assert.deepEqual(calls, [{ apply: false, only: "worktrees", lowMarkPct: 20, measureLargest: true }]);
 	let state = readState(dir);
 	assert.equal(state.lastFullStartAt, undefined);
 	assert.equal(state.last.only, "worktrees");
@@ -166,7 +166,7 @@ test("only-worktrees-does-not-move-the-schedule", async () => {
 	assert.equal(readState(dir).lastFullStartAt, new Date(NOW).toISOString());
 	// A limit reaches the rules, and a limited run of the test folders still keeps the schedule.
 	const limited = await runWith(dir, { only: "tests", limit: 2, now: () => NOW + 86_400_000 });
-	assert.deepEqual(limited.calls, [{ apply: false, only: "tests", lowMarkPct: 20, limit: 2 }]);
+	assert.deepEqual(limited.calls, [{ apply: false, only: "tests", lowMarkPct: 20, measureLargest: true, limit: 2 }]);
 	assert.equal(readState(dir).lastFullStartAt, new Date(NOW).toISOString());
 
 	// The cleanup itself skips what is not in the class, whichever class it is.
@@ -703,6 +703,7 @@ test("state-lines-say-low-critical-and-recovered-in-percent", async () => {
 	assert.equal(crit.lines[2], "Space is still critical: 50.0 GB free (5%), under the 10% mark.");
 	// The marks come from the settings.
 	assert.equal(nextState({}, res(disk(25)), "t6", { lowMarkPct: 30, criticalMarkPct: 26 }).lines.length, 3);
+	assert.equal(nextState({ lowStreak: 1 }, res({ freeBytes: null, totalBytes: null, freePct: null }), "t8").lines[1], "Disk recovered: null GB free.");
 	// Unreadable disk is neither low nor critical.
 	assert.equal(nextState({}, res({ freeBytes: null, totalBytes: null, freePct: null }), "t7").lines.length, 1);
 	assert.equal(readState(join(tmp(), "none")).lines, undefined);
@@ -710,6 +711,52 @@ test("state-lines-say-low-critical-and-recovered-in-percent", async () => {
 	assert.equal(isDue({ lastFullStartAt: "soon" }, NOW, 60), true);
 	assert.equal(isDue({ lastFullStartAt: new Date(NOW - 59_999).toISOString() }, NOW, 60), false);
 	assert.equal(isDue({ lastFullStartAt: new Date(NOW - 60_000).toISOString() }, NOW, 60), true);
+});
+
+test("largest-folders-measured-once-per-low-space-stretch", async () => {
+	const { readState } = await T();
+	const dir = newDir();
+	const big = [{ path: "/code/big", bytes: 81 * GB }];
+	const asked = [];
+	// The fake cleanup measures only when asked, as runLeftoversCleanup does.
+	const run = async (pct) => {
+		const r = await runWith(dir, { pct, result: fakeResult({ disk: disk(pct), largest: null }) });
+		const opts = r.calls[0];
+		asked.push(opts.measureLargest);
+		return opts;
+	};
+	const measuring = async (pct) => {
+		const r = await runWith(dir, { pct, result: fakeResult({ disk: disk(pct), largest: big }) });
+		asked.push(r.calls[0].measureLargest);
+	};
+	await measuring(15);
+	await run(14);
+	await run(13);
+	assert.deepEqual(asked, [true, false, false]);
+	// Every run of the stretch still names the folders the first run measured.
+	assert.match(readState(dir).lines[1], /Largest folders: \/code\/big 81\.0 GB\.$/);
+	await run(50);
+	assert.deepEqual(readState(dir).largest, []);
+	await measuring(15);
+	assert.deepEqual(asked, [true, false, false, false, true]);
+	// A state from before this field measures again.
+	writeJson(dir, "state.json", { lowStreak: 3 });
+	await measuring(15);
+	assert.equal(asked.at(-1), true);
+
+	// The cleanup itself: no size scan when told not to, null for "not measured".
+	const root = tmp();
+	const duDepth = [];
+	const execImpl = async (cmd, args) => {
+		if (cmd === "/usr/bin/du" && args.includes("-d")) duDepth.push(args.at(-1));
+		return { stdout: "" };
+	};
+	const lowFs = () => ({ bavail: 1n, bsize: 4096n, blocks: 100n });
+	const base = { apply: false, now: NOW, volume: root, deps: { execImpl, statfsImpl: lowFs, settings: { repoRoots: [root] }, chromeRoots: [], vmRoots: [], registryPath: join(root, "none.json"), gh: null, home: root, scratchRoot: join(root, "no-scratch"), sessionsDir: join(root, "no-sessions"), historyDir: join(root, "no-history"), playwrightRoot: null, uvBin: null } };
+	assert.deepEqual((await L.runLeftoversCleanup(base)).largest, []);
+	assert.deepEqual(duDepth, [root]);
+	assert.equal((await L.runLeftoversCleanup({ ...base, measureLargest: false })).largest, null);
+	assert.deepEqual(duDepth, [root]);
 });
 
 test("the-report-takes-the-class-and-the-limit", async () => {
