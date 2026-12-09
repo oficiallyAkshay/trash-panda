@@ -27,7 +27,7 @@ import { existsSync, lstatSync, readFileSync, readdirSync, readlinkSync, realpat
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { promisify } from "node:util";
-import { duBytes, freeBytes, git, openFilePaths, pathKeys, removeDirectChild, stillGoes } from "./claude-leftovers.mjs";
+import { diskSpace, duBytes, git, openFilePaths, pathKeys, removeDirectChild, stillGoes } from "./claude-leftovers.mjs";
 import { LSOF_BIN, dirHasLiveCwd, liveCwds } from "./worktree-liveness.mjs";
 
 const execFileP = promisify(execFile);
@@ -375,7 +375,7 @@ export async function pruneUvCache({ uvBin, apply = false, execImpl = execFileP 
 		out.removed.push({ path: cacheDir, bytes: null, reason });
 		return out;
 	}
-	const before = freeBytes(cacheDir);
+	const before = diskSpace(cacheDir).freeBytes;
 	try {
 		await execImpl(uvBin, ["cache", "prune"], { timeout: 600_000 });
 	} catch {
@@ -383,7 +383,7 @@ export async function pruneUvCache({ uvBin, apply = false, execImpl = execFileP 
 		out.errors += 1;
 		return out;
 	}
-	const after = freeBytes(cacheDir);
+	const after = diskSpace(cacheDir).freeBytes;
 	const gain = before === null || after === null ? 0 : Math.max(after - before, 0);
 	out.removed.push({ path: cacheDir, bytes: gain, reason, measured: true });
 	out.bytes += gain;

@@ -10,6 +10,7 @@
  */
 
 import "./_lib/hermetic-env.mjs";
+import { git } from "./_lib/git.mjs";
 import assert from "node:assert/strict";
 import { execFile, execFileSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
@@ -34,7 +35,6 @@ const OLD_CHROME = { etime: "10-00:00:00", args: "/Applications/Google Chrome.ap
 
 const base = (prefix = "rules-proof-") => realpathSync(mkdtempSync(join(tmpdir(), prefix)));
 const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-const git = (cwd, ...args) => execFileSync("git", ["-c", "user.email=test", "-c", "user.name=t", "-c", "commit.gpgsign=false", "-C", cwd, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
 const branchExists = (repo, branch) => {
 	try {
 		git(repo, "rev-parse", "--verify", "-q", `refs/heads/${branch}`);

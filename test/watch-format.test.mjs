@@ -176,6 +176,25 @@ test("history-scrolls: the arrow keys move the history window, which stops at bo
 	}
 });
 
+test("watch-reads-history-only-after-a-run: a tick with the same last run keeps the history it has; a new finishedAt reads it again", () => {
+	const dir = tmp();
+	try {
+		const last = { finishedAt: TEN.at(-1).finishedAt };
+		writeLive(dir, { last });
+		writeHistory(dir, TEN);
+		const first = readView(dir, { now: NOW });
+		assert.equal(first.history.length, 10);
+		writeHistory(dir, TEN.slice(0, 3));
+		writeFileSync(join(dir, "history.jsonl.1"), "");
+		const same = readView(dir, { now: NOW, prev: first });
+		assert.equal(same.history, first.history, "history.jsonl is not read again while no run has finished");
+		writeLive(dir, { last: { finishedAt: new Date(NOW).toISOString() } });
+		assert.equal(readView(dir, { now: NOW, prev: same }).history.length, 3, "a finished run reads history.jsonl again");
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
+});
+
 test("watch-writes-nothing: reading the folder, with or without a terminal, changes no file and makes no folder", { timeout: 20_000 }, async () => {
 	const dir = tmp();
 	try {
