@@ -3,9 +3,11 @@
  * variables that would point the test's git and gh calls at the caller's
  * repository or account (a git hook sets GIT_DIR and friends), and gives the file
  * one temp root, which every folder it makes is under and which goes at its end.
+ * HOME is an empty folder in that root, set before any source module loads (each
+ * test file imports this first), so no test reads or writes the real home.
  */
 
-import { chmodSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -18,6 +20,8 @@ delete process.env.GITHUB_TOKEN;
 // Read by tmpdir() here and in every program a test starts.
 const root = mkdtempSync(join(tmpdir(), "trash-panda-tests-"));
 process.env.TMPDIR = root;
+process.env.HOME = join(root, "home");
+mkdirSync(process.env.HOME);
 
 /** A test may leave a folder nobody can list: open each one, so all of it can go. */
 function openUp(dir) {
