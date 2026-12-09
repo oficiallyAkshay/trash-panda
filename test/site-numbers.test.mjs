@@ -17,19 +17,3 @@ test('the footer shows the Footfall clone total, and its floor for a number the 
   const shown = [...el.innerHTML.matchAll(/<dd>(.*?)<\/dd>/g)].map((m) => m[1]);
   assert.deepEqual(shown, ['563', '&lt; 50', '&lt; 3']);
 });
-
-test('the page counters show the Footfall clone total and keep the other floors', async () => {
-  const cells = { clones: { textContent: '< 50' }, forks: { textContent: '< 3' }, stars: { textContent: '< 50' } };
-  const document = {
-    querySelectorAll: (s) => {
-      const key = /^\[data-ff="(.*)"\]$/.exec(s)?.[1];
-      return key ? [cells[key]].filter(Boolean) : Object.values(cells);
-    },
-  };
-  const source = read('site.js');
-  const block = source.slice(source.indexOf('/* 6. The numbers'), source.lastIndexOf('})();'));
-  vm.runInNewContext(block, { document, fetch: fetchNumbers });
-  await settle();
-  // The page keeps "<" and its number together with its own kind of space.
-  assert.deepEqual(Object.values(cells).map((c) => c.textContent.replace(/\s/g, ' ')), ['563', '< 3', '< 50']);
-});

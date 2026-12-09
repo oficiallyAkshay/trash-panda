@@ -231,18 +231,4 @@
 
   // Preview: what it would clear, and nothing deleted.
   D.ledger.slice(0, 5).forEach(function (r) { var li = document.createElement('li'); li.innerHTML = '<span>' + esc(r.what) + '</span><span>' + fmt(r.gb) + ' GB</span>'; $('ghost').appendChild(li); });
-
-  /* 6. The numbers: Footfall's file when there is one, its floors until then. */
-  var REPO = 'oficiallyAkshay/trash-panda';
-  function tight() { [].forEach.call(document.querySelectorAll('[data-ff]'), function (e) { e.textContent = e.textContent.replace(/^<\s*/, '< '); }); }
-  tight();
-  fetch('https://raw.githubusercontent.com/' + REPO + '/footfall/footfall.numbers.json').then(function (r) { return r.ok ? r.json() : null; }).then(function (j) {
-    if (!j || !j.metrics) return;
-    var metric = { clones: 'clonometer.clones_total', forks: 'github.forks', stars: 'github.stars' };
-    Object.keys(metric).forEach(function (k) {
-      var m = j.metrics[metric[k]]; if (!m || typeof m.display !== 'string') return;
-      [].forEach.call(document.querySelectorAll('[data-ff="' + k + '"]'), function (e) { e.textContent = m.display; });
-    });
-    tight();
-  }).catch(function () {});
 })();
