@@ -31,8 +31,26 @@ test('a pull request runs the suite once, with coverage', () => {
   assert.match(runs[0].run, /--experimental-test-coverage/);
 });
 
+// A test file that starts the suite again runs every test twice in the one step.
+const NESTED = [
+  /[\x22\x27\x60]--test[\x22\x27\x60]/, // --test as its own argument
+  // node --test or npm (run) test as a command: at the start of a string or after &&, ||, ; or |, so a test
+  // title that names the command is not a run.
+  /[\x22\x27\x60](?:[^\x22\x27\x60\n]*(?:&&|\|\||;|\|))?\s*node\s+(?:[^\x22\x27\x60\n]*\s)?--test(?![-\w])/,
+  /[\x22\x27\x60](?:[^\x22\x27\x60\n]*(?:&&|\|\||;|\|))?\s*npm\s+(?:run\s+)?test\b/,
+  /[\x22\x27\x60]npm[\x22\x27\x60]\s*,\s*\[\s*(?:[\x22\x27\x60]run[\x22\x27\x60]\s*,\s*)?[\x22\x27\x60]test[\x22\x27\x60]/, // npm started with test as its argument
+  /\bimport\s*\{[^}]*\brun\b[^}]*\}\s*from\s*[\x22\x27\x60]node:test[\x22\x27\x60]/, // the run() API of node:test
+];
+function nestedSuiteRuns(dir) {
+  return fs.readdirSync(dir).filter((f) => f.endsWith('.test.mjs')).filter((f) => {
+    const text = fs.readFileSync(new URL(f, dir), 'utf8');
+    return NESTED.some((re) => re.test(text));
+  });
+}
+
 test('a push to main runs the suite once', () => {
   assert.equal(suiteRuns('push').length, 1);
+  assert.deepEqual(nestedSuiteRuns(new URL('./', import.meta.url)), [], 'a test file starts the suite again');
 });
 
 // Each job installs from the saved lockfile, as the release build does, so a lockfile out of step with
@@ -64,7 +82,12 @@ test('exactly one job runs on macOS, and it runs npm ci, npm test and swift test
   const mac = jobs.filter((j) => /^ {4}runs-on: .*macos/m.test(j));
   assert.equal(mac.length, 1);
   assert.match(mac[0], /^macos:\n/);
-  for (const step of ['- run: npm ci --ignore-scripts --no-audit', '- run: npm test', 'run: swift test --package-path mac']) assert.ok(mac[0].includes(step), step);
+  for (const step of ['- run: npm ci --ignore-scripts --no-audit', '\n          npm test\n', 'run: swift test --package-path mac']) assert.ok(mac[0].includes(step), step);
+});
+
+// The macOS suite runs with TMPDIR set to an empty folder, and fails when anything is left in it.
+test('the macOS suite runs in an empty temp folder and fails when the suite leaves anything there', () => {
+  assert.match(jobText('macos'), /^ {10}TMPDIR=\$\(mktemp -d\)\n {10}export TMPDIR\n {10}npm test\n {10}left=\$\(ls -A "\$TMPDIR"\)\n {10}if \[ -n "\$left" \]; then .*exit 1; fi$/m);
 });
 
 test('the Swift step runs only when node-matrix reports that mac/ changed', () => {

@@ -161,7 +161,13 @@ jobs:
         with:
           node-version: 22
       - run: npm ci --ignore-scripts --no-audit
-      - run: npm test
+      - name: The suite, with TMPDIR set to an empty folder that must be empty again at the end
+        run: |
+          TMPDIR=$(mktemp -d)
+          export TMPDIR
+          npm test
+          left=$(ls -A "$TMPDIR")
+          if [ -n "$left" ]; then echo "the suite left these in the temp folder:"; echo "$left"; exit 1; fi
       - if: runner.os == 'macOS' && needs.node-matrix.outputs.mac == 'true'
         run: swift test --package-path mac
 
