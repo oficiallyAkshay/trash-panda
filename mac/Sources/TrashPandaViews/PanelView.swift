@@ -48,7 +48,7 @@ public struct PanelView: View {
 
     private func message(_ text: String) -> some View {
         Text(text)
-            .font(.system(size: 12.5)).foregroundStyle(.secondary)
+            .font(.row).foregroundStyle(.secondary)
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(10).inset()
@@ -103,7 +103,7 @@ public struct PanelView: View {
     private var runList: some View {
         VStack(spacing: 0) {
             ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
-                if index > 0 { Divider().opacity(0.5) }
+                if index > 0 { SoftDivider() }
                 HStack(spacing: 10) {
                     VStack(alignment: .leading, spacing: 1) {
                         Text(row.title).lineLimit(1).foregroundStyle(row.isNext ? .secondary : .primary)
@@ -114,7 +114,7 @@ public struct PanelView: View {
                         .font(.system(size: row.hasGain ? 12.5 : 12, weight: row.hasGain ? .semibold : .regular))
                         .foregroundStyle(row.hasGain ? .primary : Palette.ink3)
                 }
-                .font(.system(size: 12.5))
+                .font(.row)
                 .padding(.vertical, 6)
             }
         }

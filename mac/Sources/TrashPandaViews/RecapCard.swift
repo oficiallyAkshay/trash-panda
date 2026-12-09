@@ -43,12 +43,12 @@ public struct RecapCard: View {
             if !recap.lines.isEmpty || recap.note != nil {
                 VStack(spacing: 0) {
                     ForEach(Array(recap.lines.enumerated()), id: \.element.id) { index, line in
-                        if index > 0 { Divider().opacity(0.5) }
+                        if index > 0 { SoftDivider() }
                         KindRow(label: line.label, count: "\(line.items)", size: line.sizeText, zero: line.bytes == 0)
                     }
                     if let note = recap.note {
-                        if !recap.lines.isEmpty { Divider().opacity(0.5) }
-                        Text(note).font(.system(size: 12.5)).foregroundStyle(.secondary)
+                        if !recap.lines.isEmpty { SoftDivider() }
+                        Text(note).font(.row).foregroundStyle(.secondary)
                             .frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 6)
                     }
                 }

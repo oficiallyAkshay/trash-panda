@@ -26,7 +26,7 @@ public struct SettingsView: View {
             Text("Settings").font(.system(size: 14, weight: .semibold)).padding(.leading, 2)
             block("Run") {
                 toggleRow("When free space is low", on: s.lowDiskOn) { onAction(.on(.lowDiskOn, !s.lowDiskOn)) }
-                Divider().opacity(0.5)
+                SoftDivider()
                 HStack(spacing: 8) {
                     Text("Every").frame(maxWidth: .infinity, alignment: .leading)
                     intervalPick
@@ -35,10 +35,10 @@ public struct SettingsView: View {
                         .accessibilityElement().accessibilityLabel("Run on a schedule")
                         .accessibilityValue(s.scheduleOn ? "On" : "Off").accessibilityAddTraits(.isButton)
                 }
-                .font(.system(size: 12.5)).padding(.vertical, 6)
-                Divider().opacity(0.5)
+                .font(.row).padding(.vertical, 6)
+                SoftDivider()
                 toggleRow("When a Claude session starts", on: s.sessionStartOn) { onAction(.on(.sessionStartOn, !s.sessionStartOn)) }
-                Divider().opacity(0.5)
+                SoftDivider()
                 toggleRow("Preview only, remove nothing", on: s.preview) { onAction(.on(.preview, !s.preview)) }
             }
             block("Marks") {
@@ -46,7 +46,7 @@ public struct SettingsView: View {
                     SettingsModel.lowChange(to: Int(v), critical: Int(critical)).forEach(onAction)
                     critical = min(critical, Double(SettingsModel.criticalMax(low: Int(v))))
                 }
-                Divider().opacity(0.5)
+                SoftDivider()
                 markRow("Critical below", value: $critical,
                         range: SettingsModel.criticalRange.lowerBound...SettingsModel.criticalMax(low: Int(low)), label: "Critical mark") { v in
                     SettingsModel.criticalChange(to: Int(v), low: Int(low)).forEach(onAction)
@@ -54,9 +54,9 @@ public struct SettingsView: View {
             }
             block("App") {
                 toggleRow("Open at login", on: model.openAtLogin) { onAction(.appLogin(!model.openAtLogin)) }
-                Divider().opacity(0.5)
+                SoftDivider()
                 toggleRow("Update automatically", on: s.autoUpdate) { onAction(.on(.autoUpdate, !s.autoUpdate)) }
-                Divider().opacity(0.5)
+                SoftDivider()
                 toggleRow("Share anonymous metrics", on: s.metrics) { onAction(.metrics(!s.metrics)) }
             }
         }
@@ -85,7 +85,7 @@ public struct SettingsView: View {
                 Text(title).frame(maxWidth: .infinity, alignment: .leading)
                 SwitchView(on: on)
             }
-            .font(.system(size: 12.5)).padding(.vertical, 6).contentShape(Rectangle())
+            .font(.row).padding(.vertical, 6).contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityValue(on ? "On" : "Off")
@@ -105,7 +105,7 @@ public struct SettingsView: View {
             }
             .monospacedDigit().frame(width: 64, alignment: .trailing)
         }
-        .font(.system(size: 12.5)).padding(.vertical, 6)
+        .font(.row).padding(.vertical, 6)
     }
 
     private var intervalLabel: some View {
