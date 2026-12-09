@@ -580,6 +580,7 @@ test("claude-vm-images: an image no process uses goes; an open one, a non-Claude
 	const other = bundle("NotClaude");
 	mkdirSync(join(support, "Claude", "vm_bundles", "warm"));
 	assert.deepEqual(vmBundleRoots(support).sort(), [join(support, "Claude", "vm_bundles"), join(support, "Claude-3p", "vm_bundles")].sort());
+	assert.deepEqual(vmBundleRoots(join(support, "missing")), [], "an Application Support folder that cannot be read gives no roots");
 	const root = base();
 	const run = (execImpl, apply = true) =>
 		runLeftoversCleanup({
