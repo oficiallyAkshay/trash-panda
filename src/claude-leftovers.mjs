@@ -124,12 +124,17 @@ const DATA_VOLUME = "/System/Volumes/Data";
 export const isLowSpace = (disk, lowMarkPct = DEFAULTS.lowMarkPct) => disk?.freePct != null && disk.freePct < lowMarkPct;
 /** True when the free share of the disk is under the critical mark (a percent). Unreadable space is not critical. */
 export const isCriticalSpace = (disk, criticalMarkPct) => isLowSpace(disk, criticalMarkPct);
-export const formatGb = (b) => `${(b / 1024 ** 3).toFixed(1)} GB`;
+/** Sizes are decimal (1 GB = 1,000,000,000 bytes), as the disk's own total and the Mac app's Format.swift are. */
+export const GB = 1e9;
+/** "28.3 GB": one decimal. */
+export const formatGb = (b) => `${(b / GB).toFixed(1)} GB`;
+/** "494 GB": a disk's total, no decimal, as the Mac app's Format.totalGB. */
+export const formatTotalGb = (b) => `${Math.round(b / GB)} GB`;
 /** One item's size, in the largest unit that fits; null is a size nothing measured. */
 export function formatSize(b) {
 	if (b === null) return "size not measured";
-	if (b >= 1024 ** 3) return formatGb(b);
-	return b >= 1024 ** 2 ? `${(b / 1024 ** 2).toFixed(1)} MB` : `${(b / 1024).toFixed(1)} KB`;
+	if (b >= GB) return formatGb(b);
+	return b >= 1e6 ? `${(b / 1e6).toFixed(1)} MB` : `${(b / 1e3).toFixed(1)} KB`;
 }
 // The classes a run may be limited to (--only), each as the rules it holds.
 export const CLASSES = {

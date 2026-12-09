@@ -26,7 +26,7 @@ import { randomBytes } from "node:crypto";
 import { linkSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { CLASSES, CLEANUP_RULES, diskSpace, formatGb, formatSize, isCriticalSpace, isLowSpace, runLeftoversCleanup, summaryLine } from "./claude-leftovers.mjs";
+import { CLASSES, CLEANUP_RULES, diskSpace, formatGb, GB, formatSize, isCriticalSpace, isLowSpace, runLeftoversCleanup, summaryLine } from "./claude-leftovers.mjs";
 import { afterRun } from "./metrics.mjs";
 import { isAlive as isProcessAlive } from "./rebuildables.mjs";
 import { appendRecord, recordCrossings, recordError, runDetails, skippedRules } from "./records.mjs";
@@ -438,7 +438,7 @@ async function runLocked({ dir, by, only, limit, session, report, runImpl, now, 
 	recordCrossings(dir, { disk, settings, now: now() });
 	const critical = isCriticalSpace(disk, settings.criticalMarkPct);
 	if (critical && !state.criticalFired && settings.onCritical) {
-		const ran = await criticalImpl(settings.onCritical, { timeoutSec: settings.onCriticalTimeoutSec, freeGb: (disk.freeBytes / 1024 ** 3).toFixed(1), freePct: disk.freePct });
+		const ran = await criticalImpl(settings.onCritical, { timeoutSec: settings.onCriticalTimeoutSec, freeGb: (disk.freeBytes / GB).toFixed(1), freePct: disk.freePct });
 		const failure = criticalFailure(ran, settings.onCriticalTimeoutSec);
 		if (failure) recordError(dir, "onCritical", failure, { now });
 	}
