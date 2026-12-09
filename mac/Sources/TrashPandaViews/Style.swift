@@ -36,6 +36,18 @@ enum Palette {
     static let ink3 = Color.secondary.opacity(0.8)
 }
 
+// MARK: type and rules
+
+extension Font {
+    /// The text size of a list row and of body text in the panel, settings and card.
+    static let row = Font.system(size: 12.5)
+}
+
+/// The faint line between rows.
+struct SoftDivider: View {
+    var body: some View { Divider().opacity(0.5) }
+}
+
 // MARK: surfaces
 
 struct Surface: ViewModifier {
@@ -251,7 +263,7 @@ struct KindRow: View {
             Text(size).fontWeight(zero ? .medium : .semibold).foregroundStyle(zero ? Palette.ink3 : .primary)
                 .frame(width: 64, alignment: .trailing)
         }
-        .font(.system(size: 12.5)).monospacedDigit()
+        .font(.row).monospacedDigit()
         .padding(.vertical, 6)
     }
 }
