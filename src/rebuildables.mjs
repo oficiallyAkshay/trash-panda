@@ -13,7 +13,8 @@
  *     folder is renamed aside and checked again before it is deleted.
  *   - uv cache: `uv cache prune` (never forced) when nothing holds the cache lock.
  *   - old Playwright builds: builds no installed playwright's browsers.json names.
- *   - stale worktree records: `git worktree prune` of records whose folder is gone.
+ *   - stale worktree records: `git worktree prune` of records whose folder is gone,
+ *     only when every such record is a session copy under `.claude/worktrees/`.
  *
  * A listed folder or a folder inside it is never followed through a link. Any
  * failed probe means keep. Every sweep returns
@@ -456,13 +457,42 @@ export async function sweepPlaywright({ root, repos = [], openPaths, apply = fal
 
 // ── stale worktree records ──────────────────────────────────────────────────
 
+// The session copy a dead record points at: its folder sat right under
+// `.claude/worktrees/`. A hand-made worktree that was moved, or sits on an
+// unmounted disk, is not one, and pruning its record breaks it.
+function sessionCopyRecord(realRepo, realWtRoot, name) {
+	try {
+		const parent = dirname(dirname(readFileSync(join(realRepo, ".git/worktrees", name, "gitdir"), "utf8").trim()));
+		let real = parent;
+		try {
+			real = realpathSync(parent);
+		} catch {
+			// parent gone too — the literal path decides
+		}
+		return Boolean(realWtRoot) && real.toLowerCase() === realWtRoot.toLowerCase();
+	} catch {
+		return false;
+	}
+}
+
 export async function pruneWorktreeRecords({ repos, apply = false, execImpl = execFileP }) {
 	const out = empty();
-	for (const { realRepo } of new Map(repos.map((r) => [r.realRepo, r])).values()) {
+	for (const { realRepo, realWtRoot } of new Map(repos.map((r) => [r.realRepo, r])).values()) {
 		try {
 			// git prints the verbose lines on stderr
-			const { stdout, stderr } = await execImpl("git", ["-C", realRepo, "worktree", "prune", ...(apply ? [] : ["--dry-run"]), "--verbose"], { timeout: 60_000 });
-			for (const m of `${stdout ?? ""}\n${stderr ?? ""}`.matchAll(/^Removing worktrees\/([^:\n]+): *(.*)/gm)) {
+			const prune = async (dry) => {
+				const { stdout, stderr } = await execImpl("git", ["-C", realRepo, "worktree", "prune", ...(dry ? ["--dry-run"] : []), "--verbose"], { timeout: 60_000 });
+				return [...`${stdout ?? ""}\n${stderr ?? ""}`.matchAll(/^Removing worktrees\/([^:\n]+): *(.*)/gm)];
+			};
+			let found = await prune(true);
+			// git prunes every dead record at once: one outside the session copies keeps the repository
+			const outside = found.find((m) => !sessionCopyRecord(realRepo, realWtRoot, m[1]));
+			if (outside) {
+				out.kept.push({ path: join(realRepo, ".git/worktrees", outside[1]), reason: "a dead record outside .claude/worktrees/ keeps this repository unpruned", repo: realRepo });
+				continue;
+			}
+			if (apply && found.length) found = await prune(false);
+			for (const m of found) {
 				// git's own reason; nothing measures a record
 				out.removed.push({ path: join(realRepo, ".git/worktrees", m[1]), bytes: null, reason: m[2], repo: realRepo });
 			}

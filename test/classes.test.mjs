@@ -16,7 +16,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFile, execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -106,7 +106,7 @@ function makeRepo({ ignoreLock = false } = {}) {
 		if (ignoreLock) writeFileSync(join(real, "package-lock.json"), '{"lockfileVersion":3}\n');
 		return real;
 	};
-	const repos = () => [{ realRepo: repo, records: parseWorktreePorcelain(sh(repo, "worktree", "list", "--porcelain")) }];
+	const repos = () => [{ realRepo: repo, realWtRoot: realpathSync(wtDir), records: parseWorktreePorcelain(sh(repo, "worktree", "list", "--porcelain")) }];
 	return { root, repo, addWt, wts, repos };
 }
 
@@ -410,6 +410,47 @@ test("stale-worktree-records-pruned: preview lists a dead record, apply prunes i
 	assert.match(listed(), /live-wt/, "a live worktree's record stays");
 	assert.equal(wasRemoved(applied, record), true);
 	assert.equal(existsSync(live), true);
+});
+
+test("records-keep-hand-made-worktree: a moved worktree outside the session copies keeps the repository unpruned", async () => {
+	const r = makeRepo();
+	const gone = r.addWt("gone-wt");
+	rmSync(gone, { recursive: true, force: true });
+	const hand = join(r.root, "hand");
+	sh(r.repo, "worktree", "add", "-q", "-b", "b-hand", hand, "trunk");
+	writeFileSync(join(hand, "staged.txt"), "work\n");
+	sh(hand, "add", "staged.txt");
+	renameSync(hand, join(r.root, "hand-moved"));
+	const listed = () => sh(r.repo, "worktree", "list", "--porcelain");
+
+	const res = await pruneWorktreeRecords({ repos: r.repos(), apply: true, execImpl: fakeExec() });
+	assert.match(listed(), /hand/, "the hand-made worktree's record stays");
+	assert.match(listed(), /gone-wt/, "git prunes all at once, so the session copy's record waits too");
+	assert.deepEqual(res.removed, []);
+	assert.equal(res.kept[0]?.path, join(r.repo, ".git", "worktrees", "hand"));
+	assert.equal(res.errors, 0);
+	renameSync(join(r.root, "hand-moved"), hand);
+	assert.match(sh(hand, "diff", "--cached", "--name-only"), /staged\.txt/, "moved back, its staged change is still there");
+});
+
+test("records-keep-unmounted-or-unreadable: a record whose disk is gone, or whose gitdir file is gone, keeps the repository unpruned", async () => {
+	const r = makeRepo();
+	const disk = join(r.root, "disk");
+	mkdirSync(disk);
+	sh(r.repo, "worktree", "add", "-q", "-b", "b-far", join(disk, "far"), "trunk");
+	rmSync(disk, { recursive: true, force: true });
+	const listed = () => sh(r.repo, "worktree", "list", "--porcelain");
+
+	const unmounted = await pruneWorktreeRecords({ repos: r.repos(), apply: true, execImpl: fakeExec() });
+	assert.match(listed(), /far/, "a record on a missing disk stays");
+	assert.deepEqual(unmounted.removed, []);
+	assert.equal(unmounted.kept[0]?.path, join(r.repo, ".git", "worktrees", "far"));
+
+	rmSync(join(r.repo, ".git", "worktrees", "far", "gitdir"));
+	const unreadable = await pruneWorktreeRecords({ repos: r.repos(), apply: true, execImpl: fakeExec() });
+	assert.equal(existsSync(join(r.repo, ".git", "worktrees", "far")), true, "a record without a gitdir file stays");
+	assert.deepEqual(unreadable.removed, []);
+	assert.equal(unreadable.kept[0]?.path, join(r.repo, ".git", "worktrees", "far"));
 });
 
 // ─── Playwright ─────────────────────────────────────────────────────────────
