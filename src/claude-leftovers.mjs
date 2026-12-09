@@ -91,7 +91,11 @@ const execFileP = promisify(execFile);
 export const CHROME_ROOT_RE = /^\/private\/var\/folders\/[^/]{2}\/[^/]+\/X\/(com\.google\.Chrome|org\.chromium\.Chromium)\.code_sign_clone$/;
 const CHROME_ROOT_NAMES = ["com.google.Chrome.code_sign_clone", "org.chromium.Chromium.code_sign_clone"];
 const CHROME_COPY_PREFIX = "code_sign_clone.";
-const CHROME_PROCESS_RE = /Google Chrome|Chromium/;
+// The browser executable itself: the command up to its first option ends in
+// the app's own binary name. An app that only names Chromium in its options
+// (an Electron or CEF helper) is not a running Chrome.
+const CHROME_EXEC_RE = /(?:^|\/)(?:Google Chrome|Chromium)$/;
+const isChrome = (args) => CHROME_EXEC_RE.test(args.split(" -")[0].trimEnd());
 // ps gives a start time to the second only: a Chrome this close to the copy's
 // birth counts as started before it.
 const PS_CLOCK_SLACK_MS = 5_000;
@@ -370,7 +374,7 @@ function chromeCopyKeeps(path, { openPaths, procs }) {
 	// The later of birth and change time: a file system without birth times,
 	// or a copy changed since, only makes more running Chromes count as older.
 	const made = Math.max(st.birthtimeMs || 0, st.ctimeMs);
-	if (procs.some((p) => CHROME_PROCESS_RE.test(p.args) && p.startMs <= made + PS_CLOCK_SLACK_MS)) return "a Chrome started before it is running";
+	if (procs.some((p) => isChrome(p.args) && p.startMs <= made + PS_CLOCK_SLACK_MS)) return "a Chrome started before it is running";
 	return null;
 }
 
