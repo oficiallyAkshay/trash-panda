@@ -277,6 +277,7 @@ async function fullRun({ lsofCwds, lsofOpen, registry, gitConfig, setup, wrap = 
 		deps: {
 			execImpl: exec,
 			chromeRoots: [chrome.chromeRoot, chrome.strayRoot],
+			vmRoots: [],
 			chromeRootRe: chrome.rootRe,
 			registryPath: registry ?? repo.registry,
 			gh: FAKE_GH,
@@ -345,6 +346,7 @@ async function codeFolderRun({ registry } = {}) {
 		deps: {
 			execImpl: fakeExec({ prs }),
 			chromeRoots: [],
+			vmRoots: [],
 			registryPath: registry ?? fx.registry,
 			gh: FAKE_GH,
 			home: root,

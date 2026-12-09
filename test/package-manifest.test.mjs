@@ -32,7 +32,7 @@ test("the reference and one example of each shared file ship in the package", ()
   assert.ok(manifest.files.includes("docs/reference.md"), "files holds docs/reference.md");
   assert.ok(manifest.files.includes("examples"), "files holds examples");
   const live = JSON.parse(readFileSync(new URL("../examples/live.json", import.meta.url), "utf8"));
-  assert.deepEqual(Object.keys(live), ["format", "at", "preview", "state", "disk", "marks", "triggers", "everySec", "tickSec", "autoUpdate", "metrics", "run", "last", "lastFullStartAt", "nextRunAt", "lowDiskWaitPct", "inCharge", "command"]);
+  assert.deepEqual(Object.keys(live), ["format", "at", "preview", "state", "disk", "marks", "triggers", "everySec", "tickSec", "autoUpdate", "metrics", "run", "last", "lastFullStartAt", "nextRunAt", "inCharge", "command"]);
   assert.deepEqual(Object.keys(live.last), ["by", "only", "startedAt", "finishedAt", "preview", "removed", "freedBytes", "critical"]);
   const signal = JSON.parse(readFileSync(new URL("../examples/in-charge.json", import.meta.url), "utf8"));
   assert.deepEqual(Object.keys(signal), ["format", "tool", "pid", "at", "ttlSec"]);

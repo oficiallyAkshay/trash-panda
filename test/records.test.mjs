@@ -74,6 +74,7 @@ test("history-details: a run of every trigger records free space, its kinds, why
 			uv: { items: 0, freedBytes: 0 },
 			playwright: { items: 0, freedBytes: 0 },
 			temp: { items: 3, freedBytes: 0 },
+			vm: { items: 0, freedBytes: 0 },
 		});
 		assert.deepEqual(line.kept, [{ reason: "locked", count: 2 }, { reason: "gh failed", count: 1 }, { reason: "process N is running", count: 1 }]);
 		// The kinds add up to the run's freed bytes.
