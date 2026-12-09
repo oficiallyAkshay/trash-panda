@@ -49,7 +49,7 @@ jobs:
           done
           for t in $TAGS; do
             left=""
-            for try in $(seq 1 12); do # npm can take a minute to show a change
+            for _ in $(seq 1 12); do # npm can take a minute to show a change
               left=$(npm view "$name" "dist-tags.$t" 2>/dev/null || true)
               [ -z "$left" ] && break
               sleep 10
