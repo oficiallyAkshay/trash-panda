@@ -110,6 +110,15 @@ h1 { text-wrap: balance; font-size: clamp(38px, 4.6vw, 68px); line-height: 1.02;
 .khead .tabs2 span { padding: 1px 7px; border-radius: 8px; }
 .khead .tabs2 span.on { background: rgba(0,0,0,.08); color: #1f1f1f; }
 .chart svg { width: 100%; height: 86px; display: block; }
+.chart .low line { stroke: rgba(0,0,0,.25); }
+.chart .low text { fill: #6e685e; }
+.chart .critical line { stroke: rgba(194,59,48,.5); }
+.chart .critical text { fill: #a5362c; }
+.chart .area { fill: #3a3a3a; }
+.chart .line, .chart .dot { stroke: #3a3a3a; }
+.chart .dot { fill: #fff; }
+.chart .cut { fill: #1f1f1f; }
+.chart .tick { fill: #8b857a; }
 .run { display: grid; grid-template-columns: 1fr auto; gap: 10px; padding: 5px 0; border-top: 1px solid rgba(0,0,0,.08); align-items: center; }
 .run:first-child { border-top: 0; }
 .run .nm small { display: block; font-size: 10.5px; color: #8b857a; }
@@ -130,6 +139,10 @@ h1 { text-wrap: balance; font-size: clamp(38px, 4.6vw, 68px); line-height: 1.02;
 .screen { padding: 12px 14px; white-space: pre; font: 12.1px/1.46 "SF Mono", Menlo, ui-monospace, monospace; color: #d9dbd6; }
 .screen .r { height: 1.46em; }
 .screen b { font-weight: 700; }
+.screen .bad { color: var(--bad); }
+.screen .ok { color: var(--ok); }
+.screen .work { color: var(--work); }
+.screen .gray { color: var(--gray); }
 
 /* beats: one section each, its own heading and visual, a full screen of room */
 .beat { min-height: 112vh; max-width: 1180px; margin: 0 auto; padding: 18vh 40px 14vh; display: flex; flex-direction: column; justify-content: center; gap: 56px; }

@@ -4,16 +4,6 @@ trash-panda removes the files coding-agent sessions leave on a developer's disk.
 
 ## What the tool does
 
-The `trash-panda` command has these modes:
-
-- Run with no command: report what it would remove; nothing is removed.
-- `run` (old spelling `--apply`): start one cleanup. Preview is on by default: until `~/.trash-panda/settings.json` holds `"preview": false`, every start only reports. A settings file that cannot be read keeps preview on.
-- `--limit <n>`, with `run` or alone: remove at most `n` test folders in one run.
-- `tick`: check low disk and the schedule; the launchd job runs it.
-- `session-start`: print the previous run's summary and start a cleanup in the background. It always exits 0.
-- `setup` and `remove`: add or remove the launchd job and the session-start hook.
-- `watch`: a live screen of disk space, the current cleanup and the history; it only reads. `watch --demo <state>` shows made-up data (`idle`, `running`, `critical`, `in-charge`, `preview`, `empty`). With no terminal it prints one plain frame.
-
 [docs/reference.md](docs/reference.md) lists every command, option, exit code, setting and file.
 
 ## Set up
