@@ -26,7 +26,7 @@ import { randomBytes } from "node:crypto";
 import { linkSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { CLASSES, CLEANUP_RULES, diskSpace, formatGb, formatSize, isLowSpace, runLeftoversCleanup, summaryLine } from "./claude-leftovers.mjs";
+import { CLASSES, CLEANUP_RULES, diskSpace, formatGb, formatSize, isCriticalSpace, isLowSpace, runLeftoversCleanup, summaryLine } from "./claude-leftovers.mjs";
 import { afterRun } from "./metrics.mjs";
 import { isAlive as isProcessAlive } from "./rebuildables.mjs";
 import { appendRecord, recordCrossings, recordError, runDetails, skippedRules } from "./records.mjs";
@@ -49,7 +49,6 @@ const statePath = (dir) => join(dir, "state.json");
 const lockPath = (dir) => join(dir, "lock");
 // One list (removed or kept) across every cleanup rule, in rule order.
 const acrossRules = (result, list) => CLEANUP_RULES.flatMap(({ key }) => result[key][list]);
-const isCritical = (disk, criticalMarkPct) => disk?.freePct != null && disk.freePct < criticalMarkPct;
 const loadSettings = (dir) => readSettings(settingsPath(dir)).settings;
 
 /** Write `path` whole or not at all: a temp file beside it, then a rename. */
@@ -108,7 +107,7 @@ export function nextState(prev, result, startedAt, { disk = result.disk, lowMark
 		const biggest = (result.largest ?? []).map((f) => `${f.path} ${formatGb(f.bytes)}`).join(", ");
 		lines.push(`Low disk: ${freeGb} free (${disk.freePct}%), under the ${lowMarkPct}% mark${lowStreak > 1 ? ` for ${lowStreak} cleanup runs in a row` : ""}${biggest ? `. Largest folders: ${biggest}` : ""}.`);
 	} else if ((prev.lowStreak ?? 0) >= 1) lines.push(`Disk recovered: ${freeGb} free.`);
-	if (isCritical(disk, criticalMarkPct)) lines.push(`Space is still critical: ${freeGb} free (${disk.freePct}%), under the ${criticalMarkPct}% mark.`);
+	if (isCriticalSpace(disk, criticalMarkPct)) lines.push(`Space is still critical: ${freeGb} free (${disk.freePct}%), under the ${criticalMarkPct}% mark.`);
 	return {
 		startedAt,
 		finishedAt: result.at,
@@ -441,7 +440,7 @@ async function runLocked({ dir, by, only, limit, session, report, runImpl, now, 
 	const result = await runImpl(withLimit({ apply, only, lowMarkPct: settings.lowMarkPct }, limit));
 	const disk = diskImpl();
 	recordCrossings(dir, { disk, settings, now: now() });
-	const critical = isCritical(disk, settings.criticalMarkPct);
+	const critical = isCriticalSpace(disk, settings.criticalMarkPct);
 	if (critical && !state.criticalFired && settings.onCritical) {
 		const ran = await criticalImpl(settings.onCritical, { timeoutSec: settings.onCriticalTimeoutSec, freeGb: (disk.freeBytes / 1024 ** 3).toFixed(1), freePct: disk.freePct });
 		const failure = criticalFailure(ran, settings.onCriticalTimeoutSec);

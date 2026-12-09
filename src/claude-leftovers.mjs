@@ -110,6 +110,8 @@ const PROTECTED_BRANCHES = ["main", "master"];
 const DATA_VOLUME = "/System/Volumes/Data";
 /** True when the free share of the disk is under the low mark (a percent). Unreadable space is not low. */
 export const isLowSpace = (disk, lowMarkPct = DEFAULTS.lowMarkPct) => disk?.freePct != null && disk.freePct < lowMarkPct;
+/** True when the free share of the disk is under the critical mark (a percent). Unreadable space is not critical. */
+export const isCriticalSpace = (disk, criticalMarkPct) => isLowSpace(disk, criticalMarkPct);
 export const formatGb = (b) => `${(b / 1024 ** 3).toFixed(1)} GB`;
 /** One item's size, in the largest unit that fits; null is a size nothing measured. */
 export function formatSize(b) {
@@ -174,11 +176,6 @@ export function diskSpace(volume = DATA_VOLUME, { statfsImpl = statfsSync } = {}
 	} catch {
 		return { freeBytes: null, totalBytes: null, freePct: null };
 	}
-}
-
-/** Free bytes on `volume`, or null when it cannot be read. */
-export function freeBytes(volume = DATA_VOLUME, opts) {
-	return diskSpace(volume, opts).freeBytes;
 }
 
 /** True when `dir` or a folder inside it is on another device than `dev`. No link is followed. */
@@ -307,8 +304,8 @@ function historyNames(dir = CLAUDE_HISTORY_DIR) {
 /** One fresh look: working folders, open files, processes, session records, history and free space. */
 async function lookAround({ execImpl, sessionsDir, historyDir, volume, statfsImpl, lowMarkPct }) {
 	const [cwds, openPaths, procs] = await Promise.all([liveCwds({ execImpl }), openFilePaths({ execImpl }), processList({ execImpl })]);
-	const pct = diskSpace(volume, { statfsImpl }).freePct;
-	return { cwds, openPaths, procs, sessions: readSessionRecords(sessionsDir), history: historyNames(historyDir), lowSpace: isLowSpace({ freePct: pct }, lowMarkPct), freePct: pct };
+	const disk = diskSpace(volume, { statfsImpl });
+	return { cwds, openPaths, procs, sessions: readSessionRecords(sessionsDir), history: historyNames(historyDir), lowSpace: isLowSpace(disk, lowMarkPct), freePct: disk.freePct };
 }
 
 /**
@@ -910,7 +907,7 @@ export async function runLeftoversCleanup({ apply = false, only = null, limit = 
 	const want = (key) => allowed === null || allowed.has(key);
 	const statfsImpl = deps.statfsImpl ?? statfsSync;
 	const probe = () => lookAround({ execImpl, sessionsDir: deps.sessionsDir, historyDir: deps.historyDir, volume, statfsImpl, lowMarkPct: settings.lowMarkPct });
-	const before = freeBytes(volume, { statfsImpl });
+	const before = diskSpace(volume, { statfsImpl }).freeBytes;
 	const look = await probe();
 	const gh = deps.gh === undefined ? findGh() : deps.gh;
 	const common = { look, probe, gh, home: deps.home, execImpl };
