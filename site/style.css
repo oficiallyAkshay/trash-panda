@@ -330,10 +330,11 @@ footer .ffb { margin-top: 24px; }
   .states { grid-template-columns: 1fr 1fr; }
   .shelf li { font-size: 16px; padding: 14px; }
   .vault { padding: 24px; }
-  .close { grid-template-columns: minmax(0, 1fr); gap: 28px; padding: 12vh 22px 10vh; }
+  .close { grid-template-columns: minmax(0, 1fr); gap: 20px; padding: 56px 20px 64px; }
+  .close .cl-art { order: -1; }
   .dcap { flex-direction: column; gap: 4px; }
   .dcap b, .dcap .back { font-size: 19px; }
-  .cl-art { width: 200px; }
+  .cl-art { width: 120px; }
   .groups { grid-template-columns: 1fr; }
 }
 @media (prefers-reduced-motion: reduce) {
