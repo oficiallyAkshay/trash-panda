@@ -17,8 +17,9 @@
 
   /* 1. Both surfaces, each at one fixed size, scaled as one picture. */
   [].forEach.call(document.querySelectorAll('.fit'), function (fit) {
-    var frame = fit.querySelector('.frame'), w = +fit.dataset.w;
-    function scale() { frame.style.transform = 'scale(' + (fit.clientWidth / w) + ')'; }
+    // On a phone a scaled window has unreadable text: show it at its true size, the Mac cut to its right edge, the terminal scrolling sideways.
+    var frame = fit.querySelector('.frame'), w = +fit.dataset.w, phone = matchMedia('(max-width: 760px)');
+    function scale() { frame.style.transform = phone.matches ? 'translateX(' + (fit.dataset.edge === 'right' ? Math.min(0, fit.clientWidth - w) : 0) + 'px)' : 'scale(' + (fit.clientWidth / w) + ')'; }
     if ('ResizeObserver' in window) new ResizeObserver(scale).observe(fit); else addEventListener('resize', scale);
     scale();
   });
