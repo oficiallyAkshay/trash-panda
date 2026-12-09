@@ -98,7 +98,7 @@ const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
  * requests (an array, or "fail") and with none open unless it fails, and git
  * and du run for real.
  */
-function fakeExec({ cwds = [], openFiles = [], prs = {} } = {}) {
+function fakeExec({ cwds = [], openFiles = [], prs = {}, ps = "" } = {}) {
 	return async (cmd, args, opts) => {
 		if (cmd === LSOF_BIN) {
 			const cwdPass = args.includes("cwd");
@@ -106,7 +106,7 @@ function fakeExec({ cwds = [], openFiles = [], prs = {} } = {}) {
 			if (list === null) throw new Error("lsof failed");
 			return { stdout: list.map((p, i) => `p${100 + i}\nn${p}`).join("\n") };
 		}
-		if (cmd === PS_BIN) return { stdout: "" };
+		if (cmd === PS_BIN) return { stdout: ps };
 		if (cmd === FAKE_GH) {
 			const branch = args[args.indexOf("--head") + 1];
 			const isOpen = args[args.indexOf("--state") + 1] === "open";
@@ -256,7 +256,7 @@ function scratchFixture(root, fx) {
 	return s;
 }
 
-async function fullRun({ lsofCwds, lsofOpen, registry, gitConfig, setup, wrap = (e) => e } = {}) {
+async function fullRun({ lsofCwds, lsofOpen, registry, gitConfig, setup, ps, wrap = (e) => e } = {}) {
 	const root = base();
 	const chrome = chromeFixture(root);
 	const repo = repoFixture(root);
@@ -268,6 +268,7 @@ async function fullRun({ lsofCwds, lsofOpen, registry, gitConfig, setup, wrap = 
 			cwds: lsofCwds === undefined ? [repo.live.path] : lsofCwds,
 			openFiles: lsofOpen === undefined ? [join(chrome.open, "Google Chrome.app.bundle", "binary"), "/usr/lib/dyld"] : lsofOpen,
 			prs: repo.prs,
+			ps,
 		}),
 	);
 	const result = await runLeftoversCleanup({
@@ -385,6 +386,17 @@ for (const k of ["open", "other", "stray"]) {
 test("Chrome: a symlink escaping the root is kept, and its target untouched", () => {
 	assert(existsSync(main.chrome.link), "symlink removed");
 	assert(readFileSync(join(main.chrome.outside, "precious"), "utf8") === "keep", "target touched");
+});
+test("Chrome: a process that only names Chromium in its arguments does not keep a copy", async () => {
+	const helper = "/Applications/Some App.app/Contents/Frameworks/Some Helper.app/Contents/MacOS/Some Helper --type=renderer --product=Chromium --flag=/x/Google Chrome";
+	const r = await fullRun({ ps: `4-00:00:00 ${helper}\n` });
+	assert(!existsSync(r.chrome.old), "old copy kept for a non-Chrome process");
+});
+test("Chrome: a Chrome or Chromium executable started before a copy keeps it", async () => {
+	for (const exe of ["/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "/Applications/Chromium.app/Contents/MacOS/Chromium --user-data-dir=/tmp/p"]) {
+		const r = await fullRun({ ps: `4-00:00:00 ${exe}\n` });
+		assert(existsSync(r.chrome.old), `old copy removed while ${exe} runs`);
+	}
 });
 test("Chrome: the root itself is never removed", () => assert(existsSync(main.chrome.chromeRoot), "root removed"));
 test("Chrome: the real pattern accepts a macOS temp root and refuses others", () => {
