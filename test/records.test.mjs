@@ -10,7 +10,7 @@
 import "./_lib/hermetic-env.mjs";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
@@ -25,6 +25,7 @@ const T = () => import("../src/triggers.mjs");
 const R = () => import("../src/records.mjs");
 
 const GB = 1024 ** 3;
+const SCRIPT_FILE = fileURLToPath(new URL("../scripts/claude-leftovers-cleanup.mjs", import.meta.url));
 const NOW = Date.parse("2026-12-03T12:00:00.000Z");
 const HOUR = 3_600_000;
 const iso = (ms) => new Date(ms).toISOString();
@@ -286,6 +287,18 @@ test("diagnose-command: the last errors, the checks with no answer, the job and 
 	const wired = await diagnose();
 	assert.deepEqual([wired.job, wired.hook], [{ installed: true, loaded: true }, { installed: true }]);
 	assert.match(asked[0], /^print gui\/\d+\/io\.github\.trash-panda\.tick$/);
+
+	// diagnose-catches-a-missing-or-temporary-job-path: the job quits when its file goes, so diagnose names it.
+	assert.equal(none.script, null, "no setup, no path to check");
+	assert.deepEqual(wired.script, { path: "/p/claude-leftovers-cleanup.mjs", problem: "is missing" });
+	assert.ok((await go(["diagnose"])).out.includes("Job script: /p/claude-leftovers-cleanup.mjs is missing; run setup again from the installed copy"));
+	const temp = join(realpathSync(mkdtempSync(join(tmpdir(), "tp-npx-"))), "claude-leftovers-cleanup.mjs");
+	writeFileSync(temp, "");
+	writeFileSync(join(dir, "setup.json"), JSON.stringify({ command: ["/n", temp] }));
+	assert.deepEqual((await diagnose()).script, { path: temp, problem: "is in a temporary folder" });
+	writeFileSync(join(dir, "setup.json"), JSON.stringify({ command: ["/n", SCRIPT_FILE] }));
+	assert.deepEqual((await diagnose()).script, { path: SCRIPT_FILE, problem: null });
+	assert.ok((await go(["diagnose"])).out.includes(`Job script: ${SCRIPT_FILE}`));
 
 	// A run's own records, then each command that fails.
 	await run(dir, { by: "hand" });

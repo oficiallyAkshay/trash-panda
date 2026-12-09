@@ -191,6 +191,13 @@ async function runCommand(argv, d) {
 		return watch(rest, { dir: d.dir, stdout: d.stdout, err: d.err });
 	}
 	if ((command === "setup" || command === "remove") && rest.length === 0) {
+		if (command === "setup") {
+			const { isTemporary } = await import("../src/setup.mjs");
+			if (isTemporary(d.scriptPath)) {
+				d.err(`Setup refused: ${d.scriptPath} is in a temporary folder, and the job would stop when it is cleaned. Install the package and run setup from the installed copy.`);
+				return 1;
+			}
+		}
 		const setup = d[command] ?? (await import("../src/setup.mjs"))[command];
 		const result = await setup({ home: homedir(), dir: d.dir, scriptPath: d.scriptPath, uid: process.getuid(), tickSec: readSettings(settingsPath(d.dir)).settings.tickSec });
 		for (const problem of result.problems) d.err(problem);
