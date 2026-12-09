@@ -27,12 +27,14 @@ first and deletes nothing until you tell it to.
 - **Old Playwright browser builds** that no installed Playwright needs.
 - **Old entries of the macOS user temp folder**, only those whose names start with a prefix you list
   (`tempPrefixes`), a small batch at a time with a pause between. Nothing is listed by default.
+- **The Claude desktop app's VM image** (`vm_bundles/claudevm.bundle`), when no process uses it.
+  The app downloads it again when it needs it.
 
 ## How it stays safe
 
 - **Proof, not age.** No rule waits for something to get old. An item goes only when a check
   proves it is finished, and something made a minute ago can go once it is proven. The one
-  exception is the temp entries you list: there, age (7 days by default) is one more guard, because
+  exception is the temp entries you list: there, age (6 hours by default) is one more guard, because
   a name cannot prove that an entry is finished.
 - **When in doubt, it keeps.** It keeps anything in use, unfinished, locked or unclear: a folder a
   process works in or has a file open in, uncommitted or unpushed work, an open pull request, a
@@ -57,8 +59,8 @@ preview back on and is named in the summary.
 ## How it runs
 
 - **Three triggers**, each with its own switch: low disk, a schedule (once an hour by default) and
-  the start of a Claude session. With one off, the others still work. Only one cleanup runs at a
-  time.
+  the start of a Claude session. With one off, the others still work. Each starts a cleanup every
+  time it fires, whatever the last run freed. Only one cleanup runs at a time.
 - **Two marks.** Free space under the low mark (20% by default) starts a cleanup. Under the
   critical mark (10% by default) after a cleanup, the summary says so, and an optional critical
   script of yours runs once for each fall, with a time limit.

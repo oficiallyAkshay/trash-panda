@@ -22,7 +22,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { main } from "../scripts/claude-leftovers-cleanup.mjs";
-import { CLASSES, CLEANUP_RULES, runLeftoversCleanup, stillGoes, summaryLine } from "../src/claude-leftovers.mjs";
+import { CLASSES, CLEANUP_RULES, runLeftoversCleanup, stillGoes, summaryLine, vmBundleRoots } from "../src/claude-leftovers.mjs";
 import { findUv, isAlive, pruneUvCache, pruneWorktreeRecords, sweepModuleCaches, sweepPlaywright, sweepRebuildables, sweepTestFolders } from "../src/rebuildables.mjs";
 import { DEFAULTS, readSettings } from "../src/settings.mjs";
 import { parseWorktreePorcelain } from "../src/worktree-git.mjs";
@@ -508,6 +508,7 @@ test("empty-lists-touch-nothing: empty testDirs and moduleCacheDirs remove and r
 		deps: {
 			execImpl: fakeExec(),
 			chromeRoots: [],
+			vmRoots: [],
 			registryPath: join(root, "no-registry.json"),
 			gh: null,
 			home: root,
@@ -521,6 +522,48 @@ test("empty-lists-touch-nothing: empty testDirs and moduleCacheDirs remove and r
 	});
 	assert.ok(r.tests.removed.length === 0 && r.tests.kept.length === 0 && r.caches.removed.length === 0 && r.caches.kept.length === 0, "default settings touch no test folder or cache");
 	assert.equal(existsSync(join(unlisted, "4243-x", "f")), true, "the unlisted dead-pid folder survives a full run");
+});
+
+// ─── Claude VM images ───────────────────────────────────────────────────────
+
+test("claude-vm-images: an image no process uses goes; an open one, a non-Claude folder and the rest of vm_bundles stay", async () => {
+	const support = base();
+	const bundle = (app) => {
+		const b = join(support, app, "vm_bundles", "claudevm.bundle");
+		mkdirSync(b, { recursive: true });
+		writeFileSync(join(b, "rootfs.img"), "x".repeat(8192));
+		return b;
+	};
+	const unused = bundle("Claude");
+	const open = bundle("Claude-3p");
+	const other = bundle("NotClaude");
+	mkdirSync(join(support, "Claude", "vm_bundles", "warm"));
+	assert.deepEqual(vmBundleRoots(support).sort(), [join(support, "Claude", "vm_bundles"), join(support, "Claude-3p", "vm_bundles")].sort());
+	const root = base();
+	const run = (execImpl, apply = true) =>
+		runLeftoversCleanup({
+			apply,
+			only: "vm",
+			volume: root,
+			deps: { execImpl, chromeRoots: [], vmRoots: vmBundleRoots(support), registryPath: join(root, "none.json"), gh: null, home: root, scratchRoot: join(root, "none"), settings: { preview: false }, uvBin: null, playwrightRoot: null, alive: () => false },
+		});
+	const r = await run(fakeExec({ open: [join(open, "rootfs.img")] }));
+	assert.deepEqual(r.vm.removed.map((x) => x.path), [unused]);
+	assert.ok(r.vm.removed[0].bytes >= 8192);
+	assert.deepEqual(r.vm.kept, [{ path: open, reason: "a process has a file open inside" }]);
+	assert.equal(existsSync(unused), false);
+	assert.equal(existsSync(join(support, "Claude", "vm_bundles", "warm")), true);
+	assert.equal(existsSync(open) && existsSync(other), true);
+	assert.match(summaryLine(r), /removed .*1 Claude VM images \(0\.0 GB\)/);
+	// Opened between the look and the delete: kept.
+	const again = bundle("Claude");
+	const late = await run(fakeExec({ open: (n) => (n === 1 ? [join(open, "rootfs.img")] : [join(again, "rootfs.img"), join(open, "rootfs.img")]) }));
+	assert.equal(existsSync(again), true);
+	assert.deepEqual(late.vm.kept.map((k) => k.reason).sort(), ["a process has a file open inside", "changed before the delete"]);
+	// No lsof answer keeps every image.
+	const blind = await run(async (cmd, args, opts) => (cmd === LSOF_BIN && !args.includes("cwd") ? Promise.reject(new Error("lsof failed")) : fakeExec()(cmd, args, opts)));
+	assert.equal(existsSync(again), true);
+	assert.deepEqual(blind.vm.removed, []);
 });
 
 // ─── why each item goes ─────────────────────────────────────────────────────
@@ -600,7 +643,7 @@ test("preview-lists-every-kind-and-deletes-nothing: a preview run reports every 
 
 	assert.deepEqual(
 		CLEANUP_RULES.map((r) => r.key),
-		["chrome", "repos", "codeFolder", "scratch", "rebuild", "tests", "caches", "uv", "playwright", "records", "temp"],
+		["chrome", "repos", "codeFolder", "scratch", "rebuild", "tests", "caches", "uv", "playwright", "records", "temp", "vm"],
 	);
 
 	const result = await runLeftoversCleanup({
@@ -609,6 +652,7 @@ test("preview-lists-every-kind-and-deletes-nothing: a preview run reports every 
 		deps: {
 			execImpl: fakeExec({ cacheDir }),
 			chromeRoots: [],
+			vmRoots: [],
 			registryPath: join(root, "no-registry.json"),
 			gh: null,
 			home: root,

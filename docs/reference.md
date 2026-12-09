@@ -14,7 +14,7 @@ when the bin is not on `PATH`.
 | `trash-panda [--only <class>] [--limit <n>]` | Reports what a cleanup would remove, each item with its size and the reason it can go. Removes nothing. | 0; 2 for a bad `--limit` |
 | `trash-panda run [--only <class>] [--by <tool>] [--limit <n>]` | Starts one cleanup in its own process session and returns at once. Without `--by` the start is by `hand`. A hand run or a run by a tool always starts, unless the lock is held. `--limit` caps the test folders removed in this run. | 0 started; 3 one is already running; 4 an automatic start waits for the tool in charge; 2 a bad `--limit`; any other: it could not start (1 for a bad option) |
 | `trash-panda tick` | Checks low disk and the schedule and starts at most one cleanup. The launchd job runs it. | 0 |
-| `trash-panda session-start` | The session-start hook: prints the last run's lines and, when its switch is on and the last full run started at least one tick ago, starts a cleanup in the background. Never delays a session. | 0 |
+| `trash-panda session-start` | The session-start hook: prints the last run's lines and, when its switch is on, starts a cleanup in the background. Never delays a session. | 0 |
 | `trash-panda setup` | Adds one launchd job and one session-start hook. Starts in preview. | 0 done; 1 refused or failed |
 | `trash-panda remove` | Removes the job and the hook, and puts back only what setup changed. | 0 done; 1 failed |
 | `trash-panda update` | Installs the newest version from npm, as [Updates](#updates) says. | 0 done or already the newest; 1 failed (the old version stays) or this copy cannot update; 3 a cleanup or another update is running |
@@ -41,6 +41,7 @@ when the bin is not on `PATH`.
 | `uv` | The uv cache, pruned |
 | `playwright` | Playwright browser builds that no installed Playwright needs |
 | `temp` | Old entries of the macOS user temp folder whose names start with one of `tempPrefixes` |
+| `vm` | The Claude desktop app's VM image (`vm_bundles/claudevm.bundle` in each `~/Library/Application Support/Claude` or `Claude-*` folder) when no process is inside, has a file open inside or names it; the app downloads it again |
 
 A folder that holds a mounted disk or share is not removed. Repo copies are not checked for this:
 `git worktree remove` deletes them.
@@ -89,7 +90,7 @@ and preview turns on. Nothing is deleted because of a bad file.
 | `triggers.lowDisk.on` | `true` | Start when free space is below the low mark. |
 | `triggers.schedule.on` | `true` | Start on a schedule. |
 | `triggers.schedule.everySec` | `3600` | Seconds between scheduled starts (60 to 604800). |
-| `triggers.sessionStart.on` | `true` | Start when a new Claude session starts, at most once per tick. |
+| `triggers.sessionStart.on` | `true` | Start when a new Claude session starts. |
 | `tickSec` | `300` | Seconds between ticks of the launchd job (60 to 86400). |
 | `onCritical` | `null` | A command list, first a full path, to run when space is still critical after a cleanup. |
 | `onCriticalTimeoutSec` | `60` | The script is stopped after this many seconds (1 to 3600). |
@@ -97,7 +98,7 @@ and preview turns on. Nothing is deleted because of a bad file.
 | `testDirs` | `[]` | Folders whose `<pid>-*` children are test folders. |
 | `moduleCacheDirs` | `[]` | Folders whose hash-named children are shared package caches. |
 | `tempPrefixes` | `[]` | Starts of the names in the macOS user temp folder that may go when old. Never empty, never with a slash. |
-| `tempMinAgeDays` | `7` | An entry goes only when the birth and last change of it, and of everything inside it, are older (1 to 3650). |
+| `tempMinAgeHours` | `6` | An entry goes only when the birth and last change of it, and of everything inside it, are older (1 to 87600). |
 | `tempBatchSize` | `2000` | Entries in one batch (1 to 100000). |
 | `tempBatchPauseSec` | `30` | Seconds between two batches (1 to 3600). |
 | `tempMaxBatches` | `20` | Batches in one run; the next run goes on (1 to 1000). |
@@ -111,8 +112,7 @@ the pass. A link is removed as a link. The summary gives, for each prefix, how m
 name, with the entries in the folder at the start and the end and fseventsd's memory before each batch; no size
 and no line for each entry. A preview shows what one run would take. A pass holds the run lock, pauses included.
 
-Low disk: after a run that leaves space low, the next low-disk start waits until free space falls
-one more point (`lowDiskWaitPct` in `live.json`), or rises above the low mark and falls again.
+Low disk: every tick under the low mark starts a cleanup, whatever the last run freed.
 
 Critical: after a cleanup that leaves space under the critical mark, the summary and `live.json` say so.
 `onCritical` runs once for each fall below the mark, as the user, also in preview, with
@@ -130,7 +130,7 @@ A `history.jsonl` line has the keys of `last` in `live.json`, then:
 |---|---|
 | `session` | only on a `sessionStart` line: the session's title when the person set one, else its folder's name, or null. It is in no other file. |
 | `freeBefore`, `freeAfter` | free bytes before and after the run, or null |
-| `kinds` | per kind (`worktrees`, `records`, `rebuildables`, `caches`, `scratch`, `tests`, `chrome`, `uv`, `playwright`, `temp`): `items` removed (in preview, what would go) and `freedBytes` (0 in preview, and always 0 for `temp`, whose sizes are not read), listed by size |
+| `kinds` | per kind (`worktrees`, `records`, `rebuildables`, `caches`, `scratch`, `tests`, `chrome`, `uv`, `playwright`, `temp`, `vm`): `items` removed (in preview, what would go) and `freedBytes` (0 in preview, and always 0 for `temp`, whose sizes are not read), listed by size |
 | `kept` | the ten most common reasons items were kept, each `reason` and `count`, without paths or numbers |
 | `errors` | how many removals failed |
 
@@ -171,7 +171,6 @@ See `examples/live.json` in the package. Keys:
 | `last` | the last finished run (`by`, `only`, `startedAt`, `finishedAt`, `preview`, `removed`, `freedBytes`, `critical`), or null |
 | `lastFullStartAt` | the start of the last run without `--only` |
 | `nextRunAt` | the next scheduled start, or null when the schedule is off |
-| `lowDiskWaitPct` | null when low disk does not wait; else it starts again only below this percent |
 | `inCharge` | the tool in charge, or null |
 | `command` | the Node path and the command file that `setup` saved, or null when not set up |
 

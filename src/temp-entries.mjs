@@ -4,7 +4,7 @@
  *
  * An entry is a candidate only when its name starts with a prefix the person
  * lists (`tempPrefixes`, empty by default) and the birth and last change of it
- * and of everything inside it are older than `tempMinAgeDays`. A name cannot prove who made an entry,
+ * and of everything inside it are older than `tempMinAgeHours`. A name cannot prove who made an entry,
  * so age is one more guard here, on a list the person writes. An entry stays
  * while a process has a file open in it or it holds a `<pid>-*` child of a
  * running process.
@@ -28,7 +28,7 @@ import { openFilePaths, removeDirectChild } from "./claude-leftovers.mjs";
 import { isAlive } from "./rebuildables.mjs";
 
 const execFileP = promisify(execFile);
-const DAY_MS = 86_400_000;
+const HOUR_MS = 3_600_000;
 const MB_IN = { B: 1 / 1024 ** 2, K: 1 / 1024, M: 1, G: 1024 };
 
 export const TOP_BIN = "/usr/bin/top";
@@ -95,7 +95,7 @@ export async function sweepTempEntries({ root, rootRe = TEMP_ROOT_RE, settings, 
 		out.byPrefix[prefix].matched += 1;
 		matches.push({ path: join(realRoot, name), name, prefix });
 	}
-	const cutoff = now - settings.tempMinAgeDays * DAY_MS;
+	const cutoff = now - settings.tempMinAgeHours * HOUR_MS;
 	// A preview shows what one run would take, in one look and with no pause.
 	const [size, batches] = apply ? [settings.tempBatchSize, settings.tempMaxBatches] : [settings.tempBatchSize * settings.tempMaxBatches, 1];
 	let next = 0;

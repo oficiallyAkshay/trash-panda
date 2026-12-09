@@ -63,6 +63,9 @@
  *   - Stale worktree records: `git worktree prune` of records whose folder is gone.
  *   - Temp entries: old entries of the user temp folder whose names start with a
  *     listed prefix, in small batches; nothing is listed by default.
+ *   - Claude VM images: `vm_bundles/claudevm.bundle` in each Claude desktop app
+ *     data folder (`Claude`, `Claude-*`), when no process is inside, has a file
+ *     open inside or names it. The app downloads it again when it needs it.
  *
  * Preview (src/settings.mjs, on by default) turns every delete into a report.
  */
@@ -94,6 +97,10 @@ const PS_CLOCK_SLACK_MS = 5_000;
 export const PS_BIN = "/bin/ps";
 
 const CLAUDE_WORKTREE_REGISTRY = join(homedir(), "Library/Application Support/Claude/git-worktrees.json");
+// The folder that holds the Claude desktop app's data folders, one per app copy.
+const APP_SUPPORT_DIR = join(homedir(), "Library/Application Support");
+const CLAUDE_APP_DIR_RE = /^Claude(-.+)?$/;
+const VM_BUNDLE = "claudevm.bundle";
 // The desktop app's session records (`cwd`, `worktreePath`, `isArchived`) and
 // Claude's history folders, one per working directory.
 const APP_SESSIONS_DIR = join(homedir(), "Library/Application Support/Claude/claude-code-sessions");
@@ -130,6 +137,7 @@ export const CLASSES = {
 	uv: ["uv"],
 	playwright: ["playwright"],
 	temp: ["temp"],
+	vm: ["vm"],
 };
 // The cleanup rules, as keys of a run's result, with the name the summary prints.
 export const CLEANUP_RULES = [
@@ -144,6 +152,7 @@ export const CLEANUP_RULES = [
 	{ key: "playwright", label: "old Playwright builds" },
 	{ key: "records", label: "stale worktree records" },
 	{ key: "temp", label: "old temp entries" },
+	{ key: "vm", label: "Claude VM images" },
 ];
 const DIRTY_REASON = "uncommitted or untracked files";
 const RECHECK_REASON = "changed before the delete";
@@ -403,6 +412,48 @@ async function sweepChromeCopies({ roots, look: first, probe, apply = false, roo
 				out.kept.push({ path, reason: e.message });
 				if (e.code) out.errors += 1;
 			}
+		}
+	}
+	return out;
+}
+
+// ── Claude VM images ────────────────────────────────────────────────────────
+
+/** The `vm_bundles` folder of each Claude desktop app data folder under `dir`, or [] when it cannot be read. */
+export function vmBundleRoots(dir = APP_SUPPORT_DIR) {
+	try {
+		return readdirSync(dir)
+			.filter((n) => CLAUDE_APP_DIR_RE.test(n))
+			.map((n) => join(dir, n, "vm_bundles"));
+	} catch {
+		return [];
+	}
+}
+
+/**
+ * The Claude VM image rule: `claudevm.bundle` in each root goes when nothing
+ * uses it (`inUse`), checked again with a fresh look just before the delete.
+ */
+async function sweepVmImages({ roots, look, probe, apply = false, uid = process.getuid(), execImpl = execFileP }) {
+	const out = { removed: [], kept: [], errors: 0, bytes: 0, skipped: null };
+	for (const root of roots) {
+		const path = join(root, VM_BUNDLE);
+		if (!existsSync(path)) continue;
+		try {
+			const realRoot = realpathSync(root);
+			if (statSync(realRoot).uid !== uid) throw new Error("root not owned by this user");
+			const why = inUse(path, look);
+			if (why) throw new Error(why);
+			const bytes = await duBytes(path, { execImpl });
+			if (apply) {
+				if (!(await stillGoes({ check: async () => inUse(path, await probe()) === null }))) throw new Error(RECHECK_REASON);
+				await removeDirectChild(path, realRoot);
+			}
+			out.removed.push({ path, bytes, reason: "no process is inside, has a file open inside or names it; the app downloads it again" });
+			if (typeof bytes === "number") out.bytes += bytes;
+		} catch (e) {
+			out.kept.push({ path, reason: e.message });
+			if (e.code) out.errors += 1;
 		}
 	}
 	return out;
@@ -925,12 +976,13 @@ export async function runLeftoversCleanup({ apply = false, only = null, limit = 
 	const tests = want("tests") ? await sweepTestFolders({ dirs: settings.testDirs, openPaths, apply: deletes, limit, alive: deps.alive, execImpl }) : notInOnly();
 	const caches = want("caches") ? await sweepModuleCaches({ dirs: settings.moduleCacheDirs, repos: visited, cwds, openPaths, apply: deletes, execImpl }) : notInOnly();
 	const uv = want("uv") ? await pruneUvCache({ uvBin: deps.uvBin === undefined ? findUv() : deps.uvBin, apply: deletes, execImpl }) : notInOnly();
+	const vm = want("vm") ? await sweepVmImages({ roots: deps.vmRoots ?? vmBundleRoots(), look, probe, apply: deletes, execImpl }) : notInOnly();
 	// Last: its pauses must not delay another rule. Nothing listed asks for no folder.
 	const temp = want("temp") ? await sweepTempEntries({ root: settings.tempPrefixes.length ? (deps.tempRoot ?? userTempDir()) : null, rootRe: deps.tempRootRe, settings, apply: deletes, now, alive: deps.alive, sleep: deps.sleep, execImpl }) : notInOnly();
 	const diskAfter = diskSpace(volume, { statfsImpl });
 	// The size scan runs here, in the detached apply run, and only when space is low.
 	const largest = isLowSpace(diskAfter, settings.lowMarkPct) && settings.repoRoots.length ? (await Promise.all(settings.repoRoots.map((r) => largestFolders(r, { execImpl })))).flat().sort((a, b) => b.bytes - a.bytes).slice(0, 3) : [];
-	const rules = { chrome, repos, codeFolder, scratch, rebuild, tests, caches, uv, playwright, records, temp };
+	const rules = { chrome, repos, codeFolder, scratch, rebuild, tests, caches, uv, playwright, records, temp, vm };
 	return {
 		at: new Date(now).toISOString(),
 		apply: deletes,
@@ -981,6 +1033,7 @@ export function summaryLine(r) {
 		count(r.caches.removed.length, "module caches", r.caches.bytes),
 		count(r.playwright.removed.length, "old Playwright builds", r.playwright.bytes),
 		count(r.records.removed.length, "stale worktree records"),
+		count(r.vm.removed.length, "Claude VM images", r.vm.bytes),
 	];
 	const uvState = r.apply && r.uv.removed.length ? `pruned, ${formatGb(r.uv.bytes)} measured` : !r.apply && r.uv.wouldPrune ? "would be pruned" : "not pruned";
 	let line = `Claude leftovers cleanup ${r.at}: ${verb} ${parts.join(", ")}, uv cache ${uvState}; up to ${formatGb(r.duBytes)} listed by size (copies can share disk space, so a delete can free less)`;

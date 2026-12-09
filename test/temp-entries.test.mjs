@@ -23,6 +23,7 @@ import { LSOF_BIN } from "../src/worktree-liveness.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const DAY = 86_400_000;
+const HOUR = 3_600_000;
 const LATER = Date.now() + 8 * DAY;
 const newRoot = () => realpathSync(mkdtempSync(join(tmpdir(), "temp-entries-")));
 
@@ -70,18 +71,20 @@ async function sweep(root, over = {}) {
 	return { out, pauses, calls: execImpl.calls };
 }
 
-test("an entry younger than tempMinAgeDays stays", async () => {
+test("an entry younger than tempMinAgeHours stays", async () => {
 	const { root, at } = scene(["job-a", "job-b"]);
-	const six = await sweep(root, { now: Date.now() + 6 * DAY });
-	assert.equal(six.out.removedCount, 0);
+	const five = await sweep(root, { now: Date.now() + 5 * HOUR });
+	assert.equal(five.out.removedCount, 0);
 	assert.ok(existsSync(join(at("job-a"), "f")));
+	// Six hours by default: a test leftover goes the same day.
+	assert.equal((await sweep(scene(["job-d"]).root, { now: Date.now() + 7 * HOUR, settings: { tempMinAgeHours: DEFAULTS.tempMinAgeHours } })).out.removedCount, 1);
 	// The age is a setting.
-	assert.equal((await sweep(scene(["job-c"]).root, { now: Date.now() + 6 * DAY, settings: { tempMinAgeDays: 5 } })).out.removedCount, 1);
+	assert.equal((await sweep(scene(["job-c"]).root, { now: Date.now() + 3 * HOUR, settings: { tempMinAgeHours: 2 } })).out.removedCount, 1);
 	// A content date set back does not make it old: its last change is now.
 	utimesSync(at("job-a"), new Date("2020-01-01"), new Date("2020-01-01"));
 	assert.equal((await sweep(root, { now: Date.now() })).out.removedCount, 0);
 	// A content date inside the age keeps it, though its birth is old.
-	utimesSync(at("job-b"), new Date(LATER - DAY), new Date(LATER - DAY));
+	utimesSync(at("job-b"), new Date(LATER - HOUR), new Date(LATER - HOUR));
 	const eight = await sweep(root);
 	assert.deepEqual(readdirSync(root), ["job-b"], "the old twin goes");
 	assert.equal(eight.out.removedCount, 1);
@@ -101,7 +104,7 @@ test("an entry with a recent write deep inside stays", async () => {
 	const { root, at } = scene(["job-a", "job-b"]);
 	mkdirSync(join(at("job-a"), "sub"));
 	writeFileSync(join(at("job-a"), "sub", "run.log"), "x");
-	utimesSync(join(at("job-a"), "sub", "run.log"), new Date(LATER - DAY), new Date(LATER - DAY));
+	utimesSync(join(at("job-a"), "sub", "run.log"), new Date(LATER - HOUR), new Date(LATER - HOUR));
 	await sweep(root);
 	assert.deepEqual(readdirSync(root), ["job-a"], "the old twin goes");
 });
@@ -264,7 +267,7 @@ test("preview deletes nothing, and both runs report counts, entries and memory w
 			deps: {
 				execImpl: async (cmd, args, opts) => (cmd === LSOF_BIN || cmd === TOP_BIN ? execImpl(cmd, args, opts) : { stdout: "" }),
 				settings: { preview, tempPrefixes: ["job-", "log-"], tempBatchSize: 2 },
-				registryPath: none, gh: null, home, scratchRoot: none, sessionsDir: none, historyDir: none, chromeRoots: [], playwrightRoot: null, uvBin: null,
+				registryPath: none, gh: null, home, scratchRoot: none, sessionsDir: none, historyDir: none, chromeRoots: [], vmRoots: [], playwrightRoot: null, uvBin: null,
 				tempRoot: root, tempRootRe: /./, alive: () => false, sleep: async () => {},
 			},
 		});
@@ -301,14 +304,14 @@ test("a preview shows what one run would take", async () => {
 });
 
 test("the temp settings have defaults, and a prefix that matches everything or leaves the folder is refused", () => {
-	assert.deepEqual([DEFAULTS.tempPrefixes, DEFAULTS.tempMinAgeDays, DEFAULTS.tempBatchSize, DEFAULTS.tempBatchPauseSec, DEFAULTS.tempStopFseventsdMb, DEFAULTS.tempMaxBatches], [[], 7, 2000, 30, 300, 20]);
+	assert.deepEqual([DEFAULTS.tempPrefixes, DEFAULTS.tempMinAgeHours, DEFAULTS.tempBatchSize, DEFAULTS.tempBatchPauseSec, DEFAULTS.tempStopFseventsdMb, DEFAULTS.tempMaxBatches], [[], 6, 2000, 30, 300, 20]);
 	const path = join(newRoot(), "settings.json");
 	const read = (v) => {
 		writeFileSync(path, JSON.stringify({ preview: false, ...v }));
 		return readSettings(path);
 	};
 	assert.deepEqual(read({ tempPrefixes: ["job-"], tempBatchSize: 5 }).problems, []);
-	for (const bad of [{ tempPrefixes: [""] }, { tempPrefixes: ["a/b"] }, { tempPrefixes: "job-" }, { tempPrefixes: [1] }, { tempMinAgeDays: 0 }, { tempBatchSize: 0 }, { tempBatchPauseSec: 0 }, { tempStopFseventsdMb: 0 }, { tempMaxBatches: 1.5 }]) {
+	for (const bad of [{ tempPrefixes: [""] }, { tempPrefixes: ["a/b"] }, { tempPrefixes: "job-" }, { tempPrefixes: [1] }, { tempMinAgeHours: 0 }, { tempBatchSize: 0 }, { tempBatchPauseSec: 0 }, { tempStopFseventsdMb: 0 }, { tempMaxBatches: 1.5 }]) {
 		const r = read(bad);
 		assert.equal(r.problems.length, 1, JSON.stringify(bad));
 		assert.ok(r.problems[0].startsWith(Object.keys(bad)[0]));
