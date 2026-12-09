@@ -27,7 +27,7 @@ import { existsSync, lstatSync, readFileSync, readdirSync, readlinkSync, realpat
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { promisify } from "node:util";
-import { diskSpace, duBytes, git, openFilePaths, pathKeys, removeDirectChild, stillGoes } from "./claude-leftovers.mjs";
+import { diskSpace, duBytes, git, openFilePaths, pathKeys, removeDirectChild, stillGoes } from "./probes.mjs";
 import { LSOF_BIN, dirHasLiveCwd, liveCwds } from "./worktree-liveness.mjs";
 
 const execFileP = promisify(execFile);
@@ -104,6 +104,8 @@ async function rebuildVerdict({ wt, name, rec, owned, lowSpace, cwds, open, exec
 	if (rec.locked) return "locked";
 	if (rec.prunable) return "registration only";
 	if (dirHasLiveCwd(cwds, wt) !== false || open.some((o) => inside(o, wt))) return "in use";
+	// Before any git run: an unowned worktree on a disk with room never goes.
+	if (!lowSpace && !isOwned(wt, owned)) return "no owner and space is not low";
 	try {
 		if (await git(["-C", wt, "status", "--porcelain", "--untracked-files=all"], execImpl)) return "unfinished: local changes";
 	} catch {
@@ -133,7 +135,6 @@ async function rebuildVerdict({ wt, name, rec, owned, lowSpace, cwds, open, exec
 			return "package file or lockfile not committed and unchanged";
 		}
 	}
-	if (!lowSpace && !isOwned(wt, owned)) return "no owner and space is not low";
 	return true;
 }
 

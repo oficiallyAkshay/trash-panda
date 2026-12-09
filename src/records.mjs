@@ -13,7 +13,7 @@
 
 import { appendFileSync, mkdirSync, readFileSync, renameSync, statSync } from "node:fs";
 import { basename, join } from "node:path";
-import { CLEANUP_RULES, formatSize } from "./claude-leftovers.mjs";
+import { CLEANUP_RULES, formatSize, rulesBy } from "./claude-leftovers.mjs";
 import { readSettings, settingsPath } from "./settings.mjs";
 import { LABEL, defaultLaunchctl, scriptProblem, wiring } from "./setup.mjs";
 
@@ -24,21 +24,9 @@ const TOP = 10;
 const TAIL_LINES = 20;
 const SINCE_MS = { h: 3_600_000, d: 86_400_000, w: 7 * 86_400_000 };
 const MARKS = ["low", "critical"];
-// The kinds of a history line, each as the rules it adds up.
-export const KINDS = {
-	worktrees: ["repos", "codeFolder"],
-	records: ["records"],
-	rebuildables: ["rebuild"],
-	caches: ["caches"],
-	scratch: ["scratch"],
-	tests: ["tests"],
-	chrome: ["chrome"],
-	uv: ["uv"],
-	playwright: ["playwright"],
-	temp: ["temp"],
-	vm: ["vm"],
-};
-const KIND_LABELS = { worktrees: "worktrees", records: "worktree records", rebuildables: "rebuildable folders", caches: "module caches", scratch: "scratch folders", tests: "test folders", chrome: "Chrome copies", uv: "uv cache", playwright: "old Playwright builds", temp: "old temp entries", vm: "Claude VM images" };
+// The kinds of a history line, each as the rules it adds up, and the name each prints.
+export const KINDS = rulesBy("kind");
+const KIND_LABELS = Object.fromEntries(CLEANUP_RULES.map((r) => [r.kind, r.kindLabel]));
 // A keep reason that means a check got no answer, not that the item is in use.
 const NO_ANSWER_RE = /unreadable|unresolvable|unavailable|unknown|failed|could not|no readable|not found/i;
 

@@ -89,16 +89,19 @@ export function housekeeping(state, disk, { criticalMarkPct }) {
 /**
  * The next state from a finished run: its summary line, the low-space line (on
  * every run under the low mark, naming the largest folders, with one recovery
- * line when it clears) and a plain line while space is critical.
+ * line when it clears) and a plain line while space is critical. The largest
+ * folders are measured once per low-space stretch and kept in the state until
+ * space recovers; a run that did not measure them (`largest: null`) reuses them.
  */
 export function nextState(prev, result, startedAt, { disk = result.disk, lowMarkPct = DEFAULTS.lowMarkPct, criticalMarkPct = DEFAULTS.criticalMarkPct } = {}) {
 	const low = isLowSpace(disk, lowMarkPct);
 	const lowStreak = low ? (prev.lowStreak ?? 0) + 1 : 0;
+	const largest = low ? (result.largest ?? prev.largest ?? []) : [];
 	const lines = [summaryLine(result)];
 	// Unreadable free space prints as "null GB".
 	const freeGb = disk?.freeBytes == null ? "null GB" : formatGb(disk.freeBytes);
 	if (low) {
-		const biggest = (result.largest ?? []).map((f) => `${f.path} ${formatGb(f.bytes)}`).join(", ");
+		const biggest = largest.map((f) => `${f.path} ${formatGb(f.bytes)}`).join(", ");
 		lines.push(`Low disk: ${freeGb} free (${disk.freePct}%), under the ${lowMarkPct}% mark${lowStreak > 1 ? ` for ${lowStreak} cleanup runs in a row` : ""}${biggest ? `. Largest folders: ${biggest}` : ""}.`);
 	} else if ((prev.lowStreak ?? 0) >= 1) lines.push(`Disk recovered: ${freeGb} free.`);
 	if (isCriticalSpace(disk, criticalMarkPct)) lines.push(`Space is still critical: ${freeGb} free (${disk.freePct}%), under the ${criticalMarkPct}% mark.`);
@@ -110,6 +113,7 @@ export function nextState(prev, result, startedAt, { disk = result.disk, lowMark
 		dfDeltaBytes: result.dfDeltaBytes,
 		freeBytesAfter: result.freeBytesAfter,
 		lowStreak,
+		largest,
 		removed: acrossRules(result, "removed").map(({ path, reason, bytes }) => ({ path, reason, bytes })),
 		kept: acrossRules(result, "kept"),
 		skipped: skippedRules(result),
@@ -433,7 +437,9 @@ async function runLocked({ dir, by, only, limit, session, report, runImpl, now, 
 	const apply = !settings.preview;
 	const before = diskImpl();
 	recordCrossings(dir, { disk: before, settings, now: now() });
-	const result = await runImpl(withLimit({ apply, only, lowMarkPct: settings.lowMarkPct }, limit));
+	// The largest folders are measured on the first run of a low-space stretch only.
+	const measureLargest = !((state.lowStreak ?? 0) >= 1 && Array.isArray(state.largest));
+	const result = await runImpl(withLimit({ apply, only, lowMarkPct: settings.lowMarkPct, measureLargest }, limit));
 	const disk = diskImpl();
 	recordCrossings(dir, { disk, settings, now: now() });
 	const critical = isCriticalSpace(disk, settings.criticalMarkPct);
