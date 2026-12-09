@@ -24,7 +24,7 @@ import { unlink } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as sleepMs } from "node:timers/promises";
 import { promisify } from "node:util";
-import { openFilePaths, removeDirectChild } from "./claude-leftovers.mjs";
+import { openFilePaths, removeDirectChild } from "./probes.mjs";
 import { isAlive } from "./rebuildables.mjs";
 
 const execFileP = promisify(execFile);
