@@ -17,8 +17,9 @@
 
   /* 1. Both surfaces, each at one fixed size, scaled as one picture. */
   [].forEach.call(document.querySelectorAll('.fit'), function (fit) {
-    var frame = fit.querySelector('.frame'), w = +fit.dataset.w;
-    function scale() { frame.style.transform = 'scale(' + (fit.clientWidth / w) + ')'; }
+    // On a phone a scaled window has unreadable text: show it at its true size, the Mac cut to its right edge, the terminal scrolling sideways.
+    var frame = fit.querySelector('.frame'), w = +fit.dataset.w, phone = matchMedia('(max-width: 760px)');
+    function scale() { frame.style.transform = phone.matches ? 'translateX(' + (fit.dataset.edge === 'right' ? Math.min(0, fit.clientWidth - w) : 0) + 'px)' : 'scale(' + (fit.clientWidth / w) + ')'; }
     if ('ResizeObserver' in window) new ResizeObserver(scale).observe(fit); else addEventListener('resize', scale);
     scale();
   });
@@ -35,13 +36,13 @@
     sw: { low: true, hour: true, start: true, login: true, update: true } };
   var panel = $('panel'), mbi = $('mbi'), mbiT = $('mbiT');
   function chart() {
-    var S = SERIES[st.range], W = 326, H = 86, pl = 4, pr = 40, pt = 6, pb = 15, max = 130;
+    var S = SERIES[st.range], W = 326, H = 100, pl = 4, pr = 50, pt = 16, pb = 18, max = 130;
     var x = function (m) { return pl + (m / 60) * (W - pl - pr); }, y = function (g) { return pt + (1 - g / max) * (H - pt - pb); };
     var pts = S.pts.map(function (p) { return x(p[0]).toFixed(1) + ',' + y(p[1]).toFixed(1); });
     var s = '<svg viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="Free space">';
     [[.2, 'low'], [.1, 'critical']].forEach(function (m) {
       var yy = y(DISK * m[0]);
-      s += '<g class="' + m[1] + '"><line x1="' + pl + '" x2="' + (W - pr) + '" y1="' + yy + '" y2="' + yy + '" stroke-dasharray="2 3"/><text x="' + (W - pr + 4) + '" y="' + (yy + 3) + '" font-size="9.5">' + m[1] + '</text></g>';
+      s += '<g class="' + m[1] + '"><line x1="' + pl + '" x2="' + (W - pr) + '" y1="' + yy + '" y2="' + yy + '" stroke-dasharray="2 3"/><text x="' + (W - pr + 4) + '" y="' + (yy + 3) + '" font-size="12.5">' + m[1] + '</text></g>';
     });
     var last = S.pts[S.pts.length - 1][0];
     s += '<path d="M' + x(S.pts[0][0]) + ',' + y(0) + ' L' + pts.join(' L') + ' L' + x(last) + ',' + y(0) + ' Z" class="area" opacity=".1"/>';
@@ -49,9 +50,9 @@
     S.marks.forEach(function (r) {
       var i = S.pts.findIndex(function (q) { return q[0] >= r[0]; }), b = S.pts[i], a = S.pts[Math.max(0, i - 1)];
       var g = b[0] === a[0] ? b[1] : a[1] + (b[1] - a[1]) * (r[0] - a[0]) / (b[0] - a[0]);
-      s += '<circle cx="' + x(r[0]) + '" cy="' + y(g) + '" r="3.2" class="dot" stroke-width="1.6"/><text class="cut" x="' + (x(r[0]) + 5) + '" y="' + (y(g) - 6) + '" font-size="9.5" font-weight="600">' + MINUS + r[1] + ' GB</text>';
+      s += '<circle cx="' + x(r[0]) + '" cy="' + y(g) + '" r="3.2" class="dot" stroke-width="1.6"/><text class="cut" x="' + (x(r[0]) + 5) + '" y="' + (y(g) - 6) + '" font-size="12.5" font-weight="600">' + MINUS + r[1] + ' GB</text>';
     });
-    S.ticks.forEach(function (t, i) { s += '<text x="' + (x(i * 25) + (i ? -10 : 0)) + '" y="' + (H - 2) + '" class="tick" font-size="9.5">' + t + '</text>'; });
+    S.ticks.forEach(function (t, i) { s += '<text x="' + (x(i * 25) + (i ? -10 : 0)) + '" y="' + (H - 2) + '" class="tick" font-size="12.5">' + t + '</text>'; });
     return s + '</svg>';
   }
   function pct() { return st.free / DISK * 100; }
