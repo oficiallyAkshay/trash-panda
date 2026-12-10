@@ -1,0 +1,59 @@
+# Removes stale npm dist-tags from the package. Manual trigger only.
+# npm trusted publishing (OIDC) cannot manage dist-tags (E403 "This trusted publisher cannot manage
+# dist-tags", 2026-12-05), so this job uses a granular npm access token: secret NPM_TOKEN in the
+# GitHub environment "release" (deployment branch policy: main and `v*` tags only). The token needs
+# read and write on this package only, with 2FA bypass for automation.
+# Run: gh workflow run dist-tag-rm.yml -f tags="next placeholder"
+# The job refuses to remove latest, then proves that the registry no longer lists the removed tags.
+name: dist-tag-rm
+
+on:
+  workflow_dispatch:
+    inputs:
+      tags:
+        description: space-separated dist-tags to remove (never latest)
+        required: true
+        default: next placeholder
+
+permissions: {}
+
+jobs:
+  remove:
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+          registry-url: https://registry.npmjs.org
+      - name: Remove the tags and verify
+        env:
+          TAGS: ${{ inputs.tags }}
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          [ -n "$NODE_AUTH_TOKEN" ] || { echo "failed: secret NPM_TOKEN is not set in the release environment"; exit 1; }
+          name=$(node -p 'require("./package.json").name')
+          for t in $TAGS; do
+            case "$t" in
+              latest) echo "refused: latest is never removed"; exit 1 ;;
+              *[!A-Za-z0-9._-]*) echo "refused: bad tag name $t"; exit 1 ;;
+            esac
+          done
+          for t in $TAGS; do
+            if npm view "$name" "dist-tags.$t" | grep -q .; then npm dist-tag rm "$name" "$t"; else echo "$t is already gone"; fi
+          done
+          for t in $TAGS; do
+            left=""
+            for _ in $(seq 1 12); do # npm can take a minute to show a change
+              left=$(npm view "$name" "dist-tags.$t" 2>/dev/null || true)
+              [ -z "$left" ] && break
+              sleep 10
+            done
+            [ -z "$left" ] || { echo "failed: $t still points to $left"; exit 1; }
+          done
+          npm view "$name" dist-tags
