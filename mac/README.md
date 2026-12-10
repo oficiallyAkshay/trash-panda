@@ -52,7 +52,7 @@ swift test --package-path mac --enable-swift-testing \
   -Xlinker -rpath -Xlinker $F/Frameworks -Xlinker -rpath -Xlinker $F/usr/lib
 ```
 
-With Xcode installed, `swift test --package-path mac` is enough, and the `mac` job of `ci` runs it.
+With Xcode installed, `swift test --package-path mac` is enough, and the `macos` job of `ci` runs it when `mac/` changed.
 
 Every label is in sentence case. `Format.label` is the one rule for it, and the tests fail on a label it would change.
 

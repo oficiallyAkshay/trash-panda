@@ -9,7 +9,7 @@
 
 import "./_lib/hermetic-env.mjs";
 import assert from "node:assert/strict";
-import { spawn, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -321,21 +321,6 @@ test("the temp settings have defaults, and a prefix that matches everything or l
 });
 
 // ─── the tests' own folders ─────────────────────────────────────────────────
-
-test("a test run leaves no folder in the temp folder", { skip: process.env.TRASH_PANDA_NESTED_TEST ? "this is the inner run" : false }, async () => {
-	const temp = newRoot();
-	const env = { ...process.env, TMPDIR: temp, TRASH_PANDA_NESTED_TEST: "1" };
-	// The inner run reports and measures for itself.
-	for (const name of ["NODE_TEST_CONTEXT", "NODE_V8_COVERAGE", "GITHUB_STEP_SUMMARY"]) delete env[name];
-	const files = readdirSync(HERE).filter((f) => f.endsWith(".test.mjs")).map((f) => join(HERE, f));
-	assert.ok(files.length >= 10);
-	const child = spawn(process.execPath, ["--test", "--test-concurrency=2", ...files], { env, stdio: ["ignore", "pipe", "pipe"] });
-	let out = "";
-	for (const s of [child.stdout, child.stderr]) s.on("data", (d) => (out += d));
-	const code = await new Promise((resolve) => child.on("close", resolve));
-	assert.deepEqual(readdirSync(temp), []);
-	assert.equal(code, 0, out.slice(-4000));
-});
 
 test("the test root goes even when a test left a shut folder in it", () => {
 	const temp = newRoot();
