@@ -1,5 +1,5 @@
 /**
- * src/temp-entries.mjs — old test entries left in the macOS user temp folder,
+ * src/temp-entries.mjs — old test entries left in the user temp folder,
  * a small batch at a time.
  *
  * An entry is a candidate only when its name starts with a prefix the person
@@ -18,33 +18,17 @@
  * Counts only: no size is read and no entry is listed.
  */
 
-import { execFile } from "node:child_process";
 import { lstatSync, readdirSync, realpathSync } from "node:fs";
 import { unlink } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as sleepMs } from "node:timers/promises";
-import { promisify } from "node:util";
 import { openFilePaths, removeDirectChild } from "./probes.mjs";
 import { isAlive } from "./rebuildables.mjs";
+import { platform } from "./platform/index.mjs";
 
-const execFileP = promisify(execFile);
 const HOUR_MS = 3_600_000;
-const MB_IN = { B: 1 / 1024 ** 2, K: 1 / 1024, M: 1, G: 1024 };
-
-export const TOP_BIN = "/usr/bin/top";
-// The only shape the swept folder may resolve to.
-export const TEMP_ROOT_RE = /^\/private\/var\/folders\/[^/]{2}\/[^/]+\/T$/;
-
-/** fseventsd's memory in MB, or null when it cannot be read. top counts compressed pages; ps does not. */
-export async function fseventsdMb({ execImpl = execFileP } = {}) {
-	try {
-		const { stdout } = await execImpl(TOP_BIN, ["-l", "1", "-stats", "command,mem"], { maxBuffer: 16 * 1024 * 1024, timeout: 60_000 });
-		const m = /^fseventsd\s+([\d.]+)([BKMG])[+-]?\s*$/m.exec(String(stdout));
-		return m ? Math.round(Number(m[1]) * MB_IN[m[2]]) : null;
-	} catch {
-		return null;
-	}
-}
+// The memory probe and the one shape the swept folder may resolve to are the platform's.
+export const { TEMP_ROOT_RE, TOP_BIN, fseventsdMb } = platform;
 
 /**
  * True when the birth and last change of the entry, and of everything inside it,
@@ -71,7 +55,7 @@ function namesInUse(openPaths, root) {
 	return names;
 }
 
-export async function sweepTempEntries({ root, rootRe = TEMP_ROOT_RE, settings, apply = false, now = Date.now(), alive = isAlive, sleep = sleepMs, uid = process.getuid(), execImpl = execFileP }) {
+export async function sweepTempEntries({ root, rootRe = TEMP_ROOT_RE, settings, apply = false, now = Date.now(), alive = isAlive, sleep = sleepMs, uid = platform.userId(), execImpl }) {
 	const out = { removed: [], kept: [], errors: 0, bytes: 0, skipped: null, removedCount: 0, inUse: 0, fseventsdMb: [] };
 	const prefixes = settings.tempPrefixes;
 	if (!prefixes.length) return out;

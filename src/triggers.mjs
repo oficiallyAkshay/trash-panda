@@ -31,6 +31,7 @@ import { afterRun } from "./metrics.mjs";
 import { isAlive as isProcessAlive } from "./rebuildables.mjs";
 import { appendRecord, recordCrossings, recordError, runDetails, skippedRules } from "./records.mjs";
 import { DEFAULTS, readSettings, settingsPath, trashPandaDir } from "./settings.mjs";
+import { platform } from "./platform/index.mjs";
 
 export { trashPandaDir };
 
@@ -290,7 +291,7 @@ export async function startRun({ dir = trashPandaDir(), by = "hand", only = null
  * kill the whole group. Resolves `{ code, timedOut }` and never throws: a script
  * that cannot start has code null.
  */
-export function runCritical(cmd, { timeoutSec, freeGb, freePct, spawnImpl = spawn, killImpl = process.kill }) {
+export function runCritical(cmd, { timeoutSec, freeGb, freePct, spawnImpl = spawn, killImpl }) {
 	return new Promise((resolve) => {
 		let timedOut = false;
 		let timer;
@@ -310,7 +311,7 @@ export function runCritical(cmd, { timeoutSec, freeGb, freePct, spawnImpl = spaw
 		timer = setTimeout(() => {
 			timedOut = true;
 			try {
-				killImpl(-child.pid, "SIGKILL");
+				platform.killGroup(child.pid, killImpl);
 			} catch {
 				// the group is already gone
 			}

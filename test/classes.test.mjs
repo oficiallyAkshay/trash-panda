@@ -845,6 +845,21 @@ test("rebuild-keeps-a-committed-folder: a node_modules git tracks and has pushed
 	assert.equal(existsSync(join(wt, "node_modules", "pkg", "index.js")), true);
 });
 
+test("rebuild-asks-the-live-remote: a commit only a stale remote-tracking ref holds is unfinished work, as in the worktree rule", async () => {
+	const r = makeRepo();
+	const wt = r.addWt("w");
+	fill(join(wt, "node_modules"));
+	writeFileSync(join(wt, "note.txt"), "work\n");
+	sh(wt, "add", "note.txt");
+	sh(wt, "commit", "-q", "-m", "work");
+	sh(wt, "push", "-q", "origin", "HEAD");
+	// The live remote drops the branch; this copy's origin/b-w still names the commit.
+	execFileSync("git", ["-C", join(r.root, "remote.git"), "branch", "-q", "-D", "b-w"]);
+	const res = await sweepRebuildables({ repos: r.repos(), listedPaths: [wt], cwds: [], openPaths: [], lowSpace: true, apply: true, execImpl: fakeExec() });
+	assert.equal(keptFor(res, wt)?.reason, "unfinished: commits on no remote");
+	assert.equal(existsSync(join(wt, "node_modules", "pkg", "index.js")), true);
+});
+
 test("recheck-before-delete-keeps-a-changed-folder: a file opened after the first read keeps it; a swapped-in link is refused", async () => {
 	const dir = base();
 	mkdirSync(join(dir, "7001-x"));

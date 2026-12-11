@@ -53,6 +53,7 @@ import { buildDiagnosis, buildStats, diagnosisLines, parseSince, readHookInput, 
 import { getSetting, readSettings, setSetting, settingsPath, trashPandaDir } from "../src/settings.mjs";
 import { SESSION_ENV, defaultScriptPath, reportOnly, runOnce, sessionStart, startRun, tick } from "../src/triggers.mjs";
 import { checkUpdate, maybeAutoUpdate, readPackage, showNotice, update } from "../src/update.mjs";
+import { platform, refusal } from "../src/platform/index.mjs";
 
 export { acquireRunLock, isDue, nextState, readState, releaseRunLock, runOnce, sessionStart } from "../src/triggers.mjs";
 
@@ -60,6 +61,9 @@ const USAGE = `Usage: claude-leftovers-cleanup.mjs [run [--only ${Object.keys(CL
 const STOPPED = { 1: "Could not start a cleanup.", 3: "A cleanup is already running.", 4: "Another tool is in charge; not starting." };
 const OLD_SPELLINGS = { "--apply": "run", "--session-start": "session-start" };
 const BAD_LIMIT = "bad limit";
+
+/** The background job's test seams in `d` (the platform names them), passed on as they are. */
+const jobDeps = (d) => Object.fromEntries((platform.JOB_SEAMS ?? []).map((k) => [k, d[k]]));
 
 /**
  * `{ by, only, limit }` from `--by <x>`, `--only <x>` and `--limit <n>` pairs;
@@ -98,8 +102,16 @@ function saveMetrics(on, d) {
 	return 0;
 }
 
-/** Run the command in `argv`, then the update notice; returns the exit code. `deps` replaces any piece, for tests. */
+/**
+ * Run the command in `argv`, then the update notice; returns the exit code. `deps` replaces any piece, for tests.
+ * On a system the platform module does not support, every command only prints the refusal and exits 78.
+ */
 export async function main(argv, deps = {}) {
+	const refused = refusal(deps.platform ?? platform);
+	if (refused) {
+		(deps.err ?? ((l) => process.stderr.write(`${l}\n`)))(refused.line);
+		return refused.code;
+	}
 	const d = { log: (l) => process.stdout.write(`${l}\n`), err: (l) => process.stderr.write(`${l}\n`), out: (l) => process.stdout.write(`${l}\n`), stdin: process.stdin, stdout: process.stdout, scriptPath: defaultScriptPath, dir: trashPandaDir(), startRun, tick, sessionStart, runOnce, reportOnly, update, checkUpdate, autoUpdate: maybeAutoUpdate, notice: showNotice, readHookInput, askMetrics, dailyMetrics: maybeSendDaily, sendMetrics: send, ...deps };
 	const code = await runCommand(argv, d);
 	await d.notice({ argv, dir: d.dir });
@@ -163,7 +175,7 @@ async function runCommand(argv, d) {
 		let report;
 		if (command === "diagnose") {
 			if (args.length) return usage();
-			report = buildDiagnosis({ dir: d.dir, home: d.home ?? homedir(), uid: process.getuid(), now: Date.now(), launchctl: d.launchctl });
+			report = buildDiagnosis({ ...jobDeps(d), dir: d.dir, home: d.home ?? homedir(), now: Date.now() });
 		} else {
 			const sinceMs = parseSince(args.length === 0 ? "7d" : args.length === 2 && args[0] === "--since" ? args[1] : "");
 			if (sinceMs === null) return usage();
@@ -199,7 +211,7 @@ async function runCommand(argv, d) {
 			}
 		}
 		const setup = d[command] ?? (await import("../src/setup.mjs"))[command];
-		const result = await setup({ home: homedir(), dir: d.dir, scriptPath: d.scriptPath, uid: process.getuid(), tickSec: readSettings(settingsPath(d.dir)).settings.tickSec });
+		const result = await setup({ home: homedir(), dir: d.dir, scriptPath: d.scriptPath, tickSec: readSettings(settingsPath(d.dir)).settings.tickSec });
 		for (const problem of result.problems) d.err(problem);
 		// Asked once, only in a terminal; an update's setup and a headless one stay off.
 		if (command === "setup" && result.ok && d.stdin.isTTY && d.stdout.isTTY && shouldAsk(d.dir)) {
@@ -217,7 +229,7 @@ async function runCommand(argv, d) {
 	}
 	if (command === "app" && rest.length === 1 && (rest[0] === "on" || rest[0] === "off")) {
 		const { appLogin } = await import("../src/setup.mjs");
-		const result = await appLogin({ on: rest[0] === "on", home: d.home ?? homedir(), launchctl: d.launchctl, appDirs: d.appDirs });
+		const result = await appLogin({ ...jobDeps(d), on: rest[0] === "on", home: d.home ?? homedir(), appDirs: d.appDirs });
 		for (const problem of result.problems) d.err(problem);
 		if (result.ok) d.log(rest[0] === "on" ? "The app opens at login." : "The app no longer opens at login. The engine keeps running.");
 		return result.ok ? 0 : 1;
@@ -229,7 +241,7 @@ async function runCommand(argv, d) {
 			if (name !== "tickSec" || text === undefined) return 0;
 			// The job holds its own copy of the interval.
 			const { resetup } = await import("../src/setup.mjs");
-			const result = await resetup({ home: d.home ?? homedir(), dir: d.dir, launchctl: d.launchctl });
+			const result = await resetup({ ...jobDeps(d), home: d.home ?? homedir(), dir: d.dir });
 			for (const problem of result.problems) d.err(problem);
 			return result.ok ? 0 : 1;
 		} catch (e) {
