@@ -6,6 +6,11 @@
  * A system with no part, or whose part says `supported = false`, gets the
  * refusal: every command prints `refusal(platform).line` and exits with
  * `refusal(platform).code` (78, EX_CONFIG).
+ *
+ * `TRASH_PANDA_PLATFORM` (a `process.platform` value) picks the part instead.
+ * The test suite sets it to `darwin` (test/_lib/hermetic-env.mjs), so the
+ * macOS part and its injected fakes run the same on the Linux CI runner as on
+ * a Mac, and the refusal tests clear it to see the real choice.
  */
 
 import * as darwin from "./darwin.mjs";
@@ -19,7 +24,13 @@ export function choosePlatform(name) {
 	return PARTS[name] ?? { supported: false, systemName: name };
 }
 
-export const platform = choosePlatform(process.platform);
+/** The environment variable that overrides `process.platform` when the part is picked. */
+export const PLATFORM_ENV = "TRASH_PANDA_PLATFORM";
+
+/** The system name the part is picked by: the override when set, else `process.platform`. */
+export const systemKey = (env = process.env) => env[PLATFORM_ENV] || process.platform;
+
+export const platform = choosePlatform(systemKey());
 
 export const UNSUPPORTED_EXIT = 78;
 

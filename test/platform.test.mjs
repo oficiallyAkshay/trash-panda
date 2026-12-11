@@ -11,12 +11,18 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { main } from "../scripts/claude-leftovers-cleanup.mjs";
 import { REFUSAL_COMMANDS, refusalProblems } from "../scripts/ci-platform.mjs";
-import { choosePlatform, platform, refusal } from "../src/platform/index.mjs";
+import { PLATFORM_ENV, choosePlatform, platform, refusal, systemKey } from "../src/platform/index.mjs";
 
 const CLI = fileURLToPath(new URL("../scripts/claude-leftovers-cleanup.mjs", import.meta.url));
 const CI = fileURLToPath(new URL("../scripts/ci-platform.mjs", import.meta.url));
 const as = (name) => `data:text/javascript,Object.defineProperty(process,"platform",{value:${JSON.stringify(name)}})`;
-const runAs = (name, script, args = []) => spawnSync(process.execPath, ["--import", as(name), script, ...args], { encoding: "utf8", timeout: 60_000 });
+// The suite's override (test/_lib/hermetic-env.mjs) is cleared, so the faked system is the one chosen.
+const realEnv = () => {
+	const env = { ...process.env };
+	delete env[PLATFORM_ENV];
+	return env;
+};
+const runAs = (name, script, args = []) => spawnSync(process.execPath, ["--import", as(name), script, ...args], { encoding: "utf8", timeout: 60_000, env: realEnv() });
 
 test("platform-choice: each system gets its own part, chosen from process.platform", () => {
 	assert.equal(choosePlatform("darwin").supported, true);
@@ -24,7 +30,16 @@ test("platform-choice: each system gets its own part, chosen from process.platfo
 	assert.deepEqual([choosePlatform("linux").supported, choosePlatform("linux").systemName], [false, "Linux"]);
 	assert.deepEqual([choosePlatform("win32").supported, choosePlatform("win32").systemName], [false, "Windows"]);
 	assert.deepEqual(choosePlatform("freebsd"), { supported: false, systemName: "freebsd" });
-	assert.equal(platform, choosePlatform(process.platform));
+	assert.equal(platform, choosePlatform(systemKey()));
+});
+
+test("platform-override: TRASH_PANDA_PLATFORM picks the part, process.platform when it is unset or empty", () => {
+	assert.equal(systemKey({ [PLATFORM_ENV]: "darwin" }), "darwin");
+	assert.equal(systemKey({ [PLATFORM_ENV]: "" }), process.platform);
+	assert.equal(systemKey({}), process.platform);
+	const r = spawnSync(process.execPath, [CLI, "run"], { encoding: "utf8", timeout: 60_000, env: { ...realEnv(), [PLATFORM_ENV]: "win32" } });
+	assert.equal(r.status, 78, r.stderr);
+	assert.equal(r.stderr, "trash-panda: not supported on Windows yet\n");
 });
 
 test("platform-refusal: the line and exit code 78 on a system not supported, none on a supported one", () => {
