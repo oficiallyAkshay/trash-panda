@@ -40,7 +40,7 @@
  *     uses it and it has no tracked change and no nested repository.
  *     `git worktree remove` only: never a branch delete or an unlock, and
  *     forced only to drop the untracked files of such a low-space copy.
- *   - Scratch: `/private/tmp/claude-<uid>/` folders named (every
+ *   - Scratch: folders in Claude's scratch root (`claude-<uid>`) named (every
  *     non-alphanumeric character becomes `-`) after a worktree that no longer
  *     exists. An ended session can resume, so one goes only once its app
  *     session is archived or its Claude history is gone, and nothing uses it:
@@ -71,27 +71,27 @@
  * Preview (src/settings.mjs, on by default) turns every delete into a report.
  */
 
-import { execFile, execFileSync } from "node:child_process";
-import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync, statSync, statfsSync } from "node:fs";
+import { execFile } from "node:child_process";
+import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, dirname, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { basename, dirname, join } from "node:path";
 import { promisify } from "node:util";
-import { PLAYWRIGHT_ROOT, findUv, pruneUvCache, pruneWorktreeRecords, sweepModuleCaches, sweepPlaywright, sweepRebuildables, sweepTestFolders } from "./rebuildables.mjs";
-import { DATA_VOLUME, diskSpace, duBytes, git, openFilePaths, pathKeys, removeDirectChild, stillGoes } from "./probes.mjs";
+import { findUv, pruneUvCache, pruneWorktreeRecords, sweepModuleCaches, sweepPlaywright, sweepRebuildables, sweepTestFolders } from "./rebuildables.mjs";
+import { DATA_VOLUME, commitsMissingFromLiveRemote, diskSpace, duBytes, git, openFilePaths, pathKeys, removeDirectChild, stillGoes } from "./probes.mjs";
 import { DEFAULTS, readSettings } from "./settings.mjs";
 import { sweepTempEntries, tempReport } from "./temp-entries.mjs";
 import { commitsBeyondMergedHead, mergedPrInfo, openPrCount, parseWorktreePorcelain } from "./worktree-git.mjs";
 import { dirHasLiveCwd, liveCwds } from "./worktree-liveness.mjs";
+import { platform } from "./platform/index.mjs";
 
-export { diskSpace, removeDirectChild, stillGoes };
+export { commitsMissingFromLiveRemote, diskSpace, removeDirectChild, stillGoes };
 
 const execFileP = promisify(execFile);
 
-// The only shape a Chrome-copy root may resolve to: the per-user temp parent
-// macOS hands out under /private/var/folders, then X/<bundle id>.code_sign_clone.
-export const CHROME_ROOT_RE = /^\/private\/var\/folders\/[^/]{2}\/[^/]+\/X\/(com\.google\.Chrome|org\.chromium\.Chromium)\.code_sign_clone$/;
-const CHROME_ROOT_NAMES = ["com.google.Chrome.code_sign_clone", "org.chromium.Chromium.code_sign_clone"];
+// The system's own parts: the Chrome-copy roots and the one shape they may
+// resolve to, the process list, the user temp folder and the gh lookup.
+export const { CHROME_ROOT_RE, PS_BIN, chromeCopyRoots, findGh, userTempDir } = platform;
+const { OPEN_FILES_FAILED, PROCESSES_FAILED } = platform;
 const CHROME_COPY_PREFIX = "code_sign_clone.";
 // The browser executable itself: the command up to its first option ends in
 // the app's own binary name. An app that only names Chromium in its options
@@ -101,19 +101,10 @@ const isChrome = (args) => CHROME_EXEC_RE.test(args.split(" -")[0].trimEnd());
 // ps gives a start time to the second only: a Chrome this close to the copy's
 // birth counts as started before it.
 const PS_CLOCK_SLACK_MS = 5_000;
-export const PS_BIN = "/bin/ps";
 
-const CLAUDE_WORKTREE_REGISTRY = join(homedir(), "Library/Application Support/Claude/git-worktrees.json");
-// The folder that holds the Claude desktop app's data folders, one per app copy.
-const APP_SUPPORT_DIR = join(homedir(), "Library/Application Support");
+const CLAUDE_WORKTREE_REGISTRY = platform.worktreeRegistryPath?.();
 const CLAUDE_APP_DIR_RE = /^Claude(-.+)?$/;
 const VM_BUNDLE = "claudevm.bundle";
-// The desktop app's session records (`cwd`, `worktreePath`, `isArchived`) and
-// Claude's history folders, one per working directory.
-const APP_SESSIONS_DIR = join(homedir(), "Library/Application Support/Claude/claude-code-sessions");
-const CLAUDE_HISTORY_DIR = join(homedir(), ".claude/projects");
-// Absolute, because a detached session-start process may have no PATH to it.
-const GH_CANDIDATES = [join(homedir(), ".local/bin/gh"), "/opt/homebrew/bin/gh", "/usr/local/bin/gh", "/usr/bin/gh"];
 // Ignored paths a merged repo copy may still hold: dependencies, coverage and
 // the code graph, which a fresh checkout rebuilds. Generic names (build, dist,
 // .cache) are not here: a hand-placed file there, a secret included, keeps the
@@ -202,32 +193,6 @@ function nestedRepoOrLinkOut(dir, { links = true } = {}) {
 
 // ── probes: one fresh look at the machine ───────────────────────────────────
 
-/** ps `etime` (`[[dd-]hh:]mm:ss`) in ms, or NaN. */
-function etimeMs(s) {
-	const m = /^(?:(\d+)-)?(?:(\d+):)?(\d+):(\d+)$/.exec(s);
-	if (!m) return Number.NaN;
-	const [, d = 0, h = 0, min, sec] = m;
-	return (((Number(d) * 24 + Number(h)) * 60 + Number(min)) * 60 + Number(sec)) * 1000;
-}
-
-/** Every process's start time and command line, or null when ps failed or gave an unreadable line. */
-async function processList({ execImpl = execFileP, now = Date.now() } = {}) {
-	try {
-		const { stdout } = await execImpl(PS_BIN, ["-axww", "-o", "etime=", "-o", "args="], { maxBuffer: 64 * 1024 * 1024, timeout: 30_000 });
-		const procs = [];
-		for (const line of String(stdout).split("\n")) {
-			const m = /^\s*(\S+)\s+(.*)$/.exec(line);
-			if (!m) continue;
-			const ms = etimeMs(m[1]);
-			if (Number.isNaN(ms)) return null;
-			procs.push({ startMs: now - ms, args: m[2] });
-		}
-		return procs;
-	} catch {
-		return null;
-	}
-}
-
 function readJsonFiles(dir, depth) {
 	const out = [];
 	for (const ent of readdirSync(dir, { withFileTypes: true })) {
@@ -242,7 +207,7 @@ function readJsonFiles(dir, depth) {
  * The app's session records as `{ paths, archived }`, or null when the folder
  * or any record cannot be read. `archived` is true only for `isArchived: true`.
  */
-function readSessionRecords(dir = APP_SESSIONS_DIR) {
+function readSessionRecords(dir = platform.appSessionsDir) {
 	try {
 		return readJsonFiles(dir, 4)
 			.filter((r) => r && typeof r === "object")
@@ -253,10 +218,10 @@ function readSessionRecords(dir = APP_SESSIONS_DIR) {
 	}
 }
 
-/** The names of Claude's history folders, lowercased, or null when the folder cannot be read. */
-function historyNames(dir = CLAUDE_HISTORY_DIR) {
+/** The path keys of Claude's history folder names, or null when the folder cannot be read. */
+function historyNames(dir = platform.historyDir) {
 	try {
-		return new Set(readdirSync(dir).map((n) => n.toLowerCase()));
+		return new Set(readdirSync(dir).map(platform.pathKey));
 	} catch {
 		return null;
 	}
@@ -264,7 +229,7 @@ function historyNames(dir = CLAUDE_HISTORY_DIR) {
 
 /** One fresh look: working folders, open files, processes, session records, history and free space. */
 async function lookAround({ execImpl, sessionsDir, historyDir, volume, statfsImpl, lowMarkPct }) {
-	const [cwds, openPaths, procs] = await Promise.all([liveCwds({ execImpl }), openFilePaths({ execImpl }), processList({ execImpl })]);
+	const [cwds, openPaths, procs] = await Promise.all([liveCwds({ execImpl }), openFilePaths({ execImpl }), platform.processList({ execImpl })]);
 	const disk = diskSpace(volume, { statfsImpl });
 	return { cwds, openPaths, procs, sessions: readSessionRecords(sessionsDir), history: historyNames(historyDir), lowSpace: isLowSpace(disk, lowMarkPct), freePct: disk.freePct };
 }
@@ -283,26 +248,10 @@ function inUse(path, { cwds, openPaths, procs }) {
 
 // ── Chrome copies ───────────────────────────────────────────────────────────
 
-/** The user temp folder macOS names, whatever TMPDIR says, or null when it cannot be read. */
-export function userTempDir({ execFileSyncImpl = execFileSync } = {}) {
-	try {
-		const tmp = String(execFileSyncImpl("/usr/bin/getconf", ["DARWIN_USER_TEMP_DIR"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] })).trim();
-		return tmp.replace(/\/+$/, "") || null;
-	} catch {
-		return null;
-	}
-}
-
-/** The two Chrome-copy roots under this user's temp parent, or [] when it cannot be read. */
-export function chromeCopyRoots(opts) {
-	const tmp = userTempDir(opts);
-	return tmp ? CHROME_ROOT_NAMES.map((n) => join(dirname(tmp), "X", n)) : [];
-}
-
 /** Why one Chrome copy stays, or null when it may go. */
 function chromeCopyKeeps(path, { openPaths, procs }) {
-	if (!Array.isArray(openPaths)) return "lsof failed";
-	if (!Array.isArray(procs)) return "ps failed";
+	if (!Array.isArray(openPaths)) return OPEN_FILES_FAILED;
+	if (!Array.isArray(procs)) return PROCESSES_FAILED;
 	const st = lstatSync(path);
 	if (st.isSymbolicLink() || !st.isDirectory()) return "not a plain directory";
 	if (openPaths.some((o) => within(o, path))) return "a process has a file open inside";
@@ -315,13 +264,13 @@ function chromeCopyKeeps(path, { openPaths, procs }) {
 
 /**
  * The Chrome-copy rule. `look` is the run's look (openPaths and procs), `probe`
- * takes a fresh one; a failed lsof or ps skips the whole rule. Never removes a
+ * takes a fresh one; a failed open-file or process list skips the whole rule. Never removes a
  * root itself.
  */
-async function sweepChromeCopies({ roots, look: first, probe, apply = false, rootRe = CHROME_ROOT_RE, uid = process.getuid(), execImpl = execFileP }) {
+async function sweepChromeCopies({ roots, look: first, probe, apply = false, rootRe = CHROME_ROOT_RE, uid = platform.userId(), execImpl = execFileP }) {
 	const out = { removed: [], kept: [], errors: 0, bytes: 0, skipped: null };
 	if (!Array.isArray(first.openPaths) || !Array.isArray(first.procs)) {
-		out.skipped = Array.isArray(first.openPaths) ? "ps failed" : "lsof failed";
+		out.skipped = Array.isArray(first.openPaths) ? PROCESSES_FAILED : OPEN_FILES_FAILED;
 		return out;
 	}
 	for (const root of roots) {
@@ -360,7 +309,7 @@ async function sweepChromeCopies({ roots, look: first, probe, apply = false, roo
 // ── Claude VM images ────────────────────────────────────────────────────────
 
 /** The `vm_bundles` folder of each Claude desktop app data folder under `dir`, or [] when it cannot be read. */
-export function vmBundleRoots(dir = APP_SUPPORT_DIR) {
+export function vmBundleRoots(dir = platform.appSupportDir) {
 	try {
 		return readdirSync(dir)
 			.filter((n) => CLAUDE_APP_DIR_RE.test(n))
@@ -374,7 +323,7 @@ export function vmBundleRoots(dir = APP_SUPPORT_DIR) {
  * The Claude VM image rule: `claudevm.bundle` in each root goes when nothing
  * uses it (`inUse`), checked again with a fresh look just before the delete.
  */
-async function sweepVmImages({ roots, look, probe, apply = false, uid = process.getuid(), execImpl = execFileP }) {
+async function sweepVmImages({ roots, look, probe, apply = false, uid = platform.userId(), execImpl = execFileP }) {
 	const out = { removed: [], kept: [], errors: 0, bytes: 0, skipped: null };
 	for (const root of roots) {
 		const path = join(root, VM_BUNDLE);
@@ -419,10 +368,6 @@ export function readWorktreeRegistry(path = CLAUDE_WORKTREE_REGISTRY) {
 function registryListed(path) {
 	const reg = readWorktreeRegistry(path);
 	return reg.ok ? new Set(reg.entries.flatMap((e) => (typeof e.path === "string" ? pathKeys(e.path) : []))) : null;
-}
-
-export function findGh({ existsSyncImpl = existsSync } = {}) {
-	return GH_CANDIDATES.find((p) => existsSyncImpl(p)) ?? null;
 }
 
 /** One repository, resolved and checked, or null when it does not qualify. */
@@ -477,40 +422,6 @@ async function mergedCarriesAll(branch, { repo, gh, execImpl }) {
 	const beyond = await commitsBeyondMergedHead(branch, info.headRefOid, { execImpl, repoRoot: repo });
 	if (beyond !== 0) return { ok: false, count: 1, reason: "commits beyond the merged pull request" };
 	return { ok: true, prNumber: info.prNumber };
-}
-
-/** True when a remote of the copy at `path` is a folder on this disk at or under `dir`. */
-async function remoteIsUnder(path, remote, dir, execImpl) {
-	const url = (await git(["-C", path, "remote", "get-url", remote], execImpl)).trim();
-	// A host (`scheme://` or `host:path`) is somewhere else.
-	if (!url.startsWith("file://") && /^[^/]+:/.test(url)) return false;
-	const real = realpathSync(url.startsWith("file://") ? fileURLToPath(url) : resolve(path, url));
-	return real === dir || real.startsWith(`${dir}/`);
-}
-
-/**
- * Commits on `revs` that no branch of any live remote holds, asked of the
- * remotes themselves (`git ls-remote`), never the local copy of them; null when
- * any remote could not be read. A remote under `doomed`, a folder about to be
- * removed, holds nothing. No remote at all means every commit is missing.
- */
-export async function commitsMissingFromLiveRemote(path, execImpl, { revs = ["HEAD"], doomed = null } = {}) {
-	try {
-		const remotes = (await git(["-C", path, "remote"], execImpl)).split("\n").filter(Boolean);
-		const shas = [];
-		for (const r of remotes) {
-			if (doomed && (await remoteIsUnder(path, r, doomed, execImpl))) continue;
-			for (const line of (await git(["-C", path, "ls-remote", "--heads", r], execImpl)).split("\n")) {
-				const sha = line.split(/\s/)[0];
-				if (/^[0-9a-f]{40,64}$/.test(sha)) shas.push(sha);
-			}
-		}
-		// A live tip this copy never fetched cannot hold its commits: --ignore-missing drops it.
-		const n = Number.parseInt(await git(["-C", path, "rev-list", "--ignore-missing", "--count", ...revs, "--not", ...shas], execImpl), 10);
-		return Number.isInteger(n) && n >= 0 ? n : null;
-	} catch {
-		return null;
-	}
 }
 
 /**
@@ -753,20 +664,11 @@ async function sweepCodeFolder({ repoRoots = DEFAULTS.repoRoots, registryPath = 
 	return out;
 }
 
-/** The `limit` largest folders directly under `dir`, from one `du` pass (partial output kept on timeout). */
+/** The `limit` largest folders directly under `dir`, from one size pass (partial output kept on timeout). */
 export async function largestFolders(dir, { execImpl = execFileP, limit = 3 } = {}) {
-	let stdout = "";
-	try {
-		({ stdout } = await execImpl("/usr/bin/du", ["-k", "-d", "1", dir], { timeout: 120_000, maxBuffer: 16 * 1024 * 1024 }));
-	} catch (e) {
-		stdout = e?.stdout ?? "";
-	}
 	const root = dir.replace(/\/+$/, "");
-	return String(stdout)
-		.split("\n")
-		.map((l) => l.match(/^(\d+)\s+(.+)$/))
-		.filter((m) => m && m[2].replace(/\/+$/, "") !== root)
-		.map((m) => ({ path: m[2], bytes: Number(m[1]) * 1024 }))
+	return (await platform.childSizes(dir, { execImpl }))
+		.filter((f) => f.path.replace(/\/+$/, "") !== root)
 		.sort((a, b) => b.bytes - a.bytes)
 		.slice(0, limit);
 }
@@ -791,7 +693,7 @@ function gitCopiesIn(dir) {
 }
 
 /** The app session records that name the copy a scratch folder belongs to. */
-const sessionsNaming = (look, name) => look.sessions.filter((s) => s.paths.some((p) => claudeScratchName(p).toLowerCase() === name));
+const sessionsNaming = (look, name) => look.sessions.filter((s) => s.paths.some((p) => platform.pathKey(claudeScratchName(p)) === name));
 
 /** Why one scratch folder stays, or null when it may go. */
 async function scratchKeeps(path, name, look, execImpl) {
@@ -817,7 +719,7 @@ async function scratchKeeps(path, name, look, execImpl) {
  * or registered copy forwards to it or to a parent of it; scratchKeeps then
  * decides, and again just before the delete.
  */
-export async function sweepScratch({ scratchRoot = `/private/tmp/claude-${process.getuid()}`, repos, listedPaths = [], look, probe, apply = false, execImpl = execFileP }) {
+export async function sweepScratch({ scratchRoot = platform.scratchRoot(), repos, listedPaths = [], look, probe, apply = false, execImpl = execFileP }) {
 	const out = { removed: [], kept: [], errors: 0, bytes: 0, skipped: null };
 	let realRoot;
 	try {
@@ -826,21 +728,21 @@ export async function sweepScratch({ scratchRoot = `/private/tmp/claude-${proces
 		out.skipped = "no scratch folder";
 		return out;
 	}
-	const live = new Set(listedPaths.map((p) => claudeScratchName(p).toLowerCase()));
+	const live = new Set(listedPaths.map((p) => platform.pathKey(claudeScratchName(p))));
 	const prefixes = [];
 	for (const repo of repos) {
-		prefixes.push(`${claudeScratchName(repo.realWtRoot)}-`.toLowerCase());
+		prefixes.push(platform.pathKey(`${claudeScratchName(repo.realWtRoot)}-`));
 		// Session copies only: the main checkout's own name prefixes every one.
-		for (const r of repo.records) if (r.path !== repo.realRepo) live.add(claudeScratchName(r.path).toLowerCase());
+		for (const r of repo.records) if (r.path !== repo.realRepo) live.add(platform.pathKey(claudeScratchName(r.path)));
 		try {
-			for (const n of readdirSync(repo.realWtRoot)) live.add(claudeScratchName(join(repo.realWtRoot, n)).toLowerCase());
+			for (const n of readdirSync(repo.realWtRoot)) live.add(platform.pathKey(claudeScratchName(join(repo.realWtRoot, n))));
 		} catch {
 			// unreadable — no copy here can be proven gone
 			return { ...out, skipped: "session-copy folder unreadable" };
 		}
 	}
 	for (const ent of readdirSync(realRoot, { withFileTypes: true })) {
-		const name = ent.name.toLowerCase();
+		const name = platform.pathKey(ent.name);
 		const prefix = prefixes.find((p) => name.startsWith(p) && name.length > p.length);
 		if (!prefix) continue;
 		if ([...live].some((l) => name === l || name.startsWith(`${l}-`))) continue;
@@ -883,7 +785,7 @@ export async function runLeftoversCleanup({ apply = false, only = null, limit = 
 	const deletes = apply && settings.preview === false;
 	const allowed = only === null ? null : new Set(CLASSES[only]);
 	const want = (key) => allowed === null || allowed.has(key);
-	const statfsImpl = deps.statfsImpl ?? statfsSync;
+	const statfsImpl = deps.statfsImpl;
 	const probe = () => lookAround({ execImpl, sessionsDir: deps.sessionsDir, historyDir: deps.historyDir, volume, statfsImpl, lowMarkPct: settings.lowMarkPct });
 	const before = diskSpace(volume, { statfsImpl }).freeBytes;
 	const look = await probe();
@@ -898,7 +800,7 @@ export async function runLeftoversCleanup({ apply = false, only = null, limit = 
 	const visited = [...new Map([...repos.repos, ...codeFolder.repos].map((r) => [r.realRepo, r])).values()];
 	const { cwds, openPaths, lowSpace } = look;
 	const records = want("records") ? await pruneWorktreeRecords({ repos: visited, apply: deletes, execImpl }) : notInOnly();
-	const playwright = want("playwright") ? await sweepPlaywright({ root: deps.playwrightRoot === undefined ? PLAYWRIGHT_ROOT : deps.playwrightRoot, repos: visited, openPaths, apply: deletes, execImpl }) : notInOnly();
+	const playwright = want("playwright") ? await sweepPlaywright({ root: deps.playwrightRoot === undefined ? platform.playwrightRoot : deps.playwrightRoot, repos: visited, openPaths, apply: deletes, execImpl }) : notInOnly();
 	const rebuild = want("rebuild") ? await sweepRebuildables({ repos: visited, listedPaths: repos.listedPaths, cwds, openPaths, lowSpace, apply: deletes, execImpl }) : notInOnly();
 	const tests = want("tests") ? await sweepTestFolders({ dirs: settings.testDirs, openPaths, apply: deletes, limit, alive: deps.alive, execImpl }) : notInOnly();
 	const caches = want("caches") ? await sweepModuleCaches({ dirs: settings.moduleCacheDirs, repos: visited, cwds, openPaths, apply: deletes, execImpl }) : notInOnly();

@@ -17,6 +17,10 @@ for (const name of Object.keys(process.env)) {
 delete process.env.GH_TOKEN;
 delete process.env.GITHUB_TOKEN;
 
+// The suite tests the macOS part on every runner (the Linux CI one too), as it did before the platform module;
+// the refusal on other systems is tested with this cleared (test/platform.test.mjs).
+process.env.TRASH_PANDA_PLATFORM = "darwin";
+
 // Read by tmpdir() here and in every program a test starts.
 const root = mkdtempSync(join(tmpdir(), "trash-panda-tests-"));
 process.env.TMPDIR = root;

@@ -28,6 +28,8 @@ when the bin is not on `PATH`.
 
 `--apply` is the old spelling of `run`, and `--session-start` the old spelling of `session-start`.
 
+On a system trash-panda does not support yet (Linux and Windows today), every command only prints `trash-panda: not supported on <system> yet` and exits with code 78.
+
 ### Classes for `--only`
 
 | Class | What it cleans |

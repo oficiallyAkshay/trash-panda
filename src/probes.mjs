@@ -1,44 +1,18 @@
 /**
  * src/probes.mjs — the small helpers every cleanup rule shares: free space,
- * folder size, the open-file list, path keys, one git call, the last check
- * before a delete and the delete itself. It imports no other module of
- * trash-panda, so the rule modules can share it without importing each other.
+ * folder size, the open-file list, path keys, one git call, the one check of
+ * what a live remote lacks, the last check before a delete and the delete itself. It imports only the platform module
+ * (src/platform/), so the rule modules can share it without importing each other.
  */
 
-import { execFile } from "node:child_process";
-import { lstatSync, readdirSync, realpathSync, statfsSync } from "node:fs";
+import { lstatSync, readdirSync, realpathSync } from "node:fs";
 import { rm } from "node:fs/promises";
-import { dirname, join } from "node:path";
-import { promisify } from "node:util";
-import { LSOF_BIN, parseLsofCwds } from "./worktree-liveness.mjs";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { platform } from "./platform/index.mjs";
 
-const execFileP = promisify(execFile);
-
-// The free-space figure lives on the data volume; `/` is the sealed system one.
-export const DATA_VOLUME = "/System/Volumes/Data";
-
-export async function duBytes(path, { execImpl = execFileP } = {}) {
-	try {
-		const { stdout } = await execImpl("/usr/bin/du", ["-sk", path], { timeout: 120_000 });
-		const kb = Number.parseInt(String(stdout).split(/\s/)[0], 10);
-		return Number.isFinite(kb) ? kb * 1024 : 0;
-	} catch {
-		return 0;
-	}
-}
-
-/** Free bytes, total bytes and free percent (one decimal) of `volume`; all null when it cannot be read. */
-export function diskSpace(volume = DATA_VOLUME, { statfsImpl = statfsSync } = {}) {
-	try {
-		const s = statfsImpl(volume);
-		const free = Number(s.bavail) * Number(s.bsize);
-		const total = Number(s.blocks) * Number(s.bsize);
-		if (!(total > 0)) throw new Error("no size");
-		return { freeBytes: free, totalBytes: total, freePct: Math.round((free / total) * 1000) / 10 };
-	} catch {
-		return { freeBytes: null, totalBytes: null, freePct: null };
-	}
-}
+// The system calls (free space, folder size, the open-file list) are the platform's.
+export const { DATA_VOLUME, diskSpace, duBytes, openFilePaths } = platform;
 
 /** True when `dir` or a folder inside it is on another device than `dev`. No link is followed. */
 function holdsOtherVolume(dir, dev, lstat) {
@@ -60,16 +34,6 @@ export async function removeDirectChild(path, realRoot, { lstat = lstatSync } = 
 	await rm(real, { recursive: true, force: false });
 }
 
-/** Every open file path on the system from one lsof pass, or null when lsof failed. */
-export async function openFilePaths({ execImpl = execFileP } = {}) {
-	try {
-		const { stdout } = await execImpl(LSOF_BIN, ["-n", "-P", "-w", "-F", "n"], { maxBuffer: 512 * 1024 * 1024, timeout: 120_000 });
-		return parseLsofCwds(stdout);
-	} catch {
-		return null;
-	}
-}
-
 /**
  * The last word before a delete: runs every check of `item` again
  * (`item.check()`); only a plain `true` lets it go, anything else or a throw keeps it.
@@ -82,11 +46,11 @@ export async function stillGoes(item) {
 	}
 }
 
-// Paths compared case-insensitively: APFS is, so two spellings are one folder.
+// Paths compared by the platform's path key: on a case-insensitive volume two spellings are one folder.
 export function pathKeys(p) {
-	const keys = [String(p).replace(/\/+$/, "").toLowerCase()];
+	const keys = [platform.pathKey(String(p).replace(/\/+$/, ""))];
 	try {
-		keys.push(realpathSync(p).toLowerCase());
+		keys.push(platform.pathKey(realpathSync(p)));
 	} catch {
 		// gone — the literal path still counts as listed
 	}
@@ -96,4 +60,38 @@ export function pathKeys(p) {
 export async function git(args, execImpl) {
 	const { stdout } = await execImpl("git", args, { timeout: 60_000, maxBuffer: 64 * 1024 * 1024 });
 	return String(stdout ?? "").trim();
+}
+
+/** True when a remote of the copy at `path` is a folder on this disk at or under `dir`. */
+async function remoteIsUnder(path, remote, dir, execImpl) {
+	const url = (await git(["-C", path, "remote", "get-url", remote], execImpl)).trim();
+	// A host (`scheme://` or `host:path`) is somewhere else.
+	if (!url.startsWith("file://") && /^[^/]+:/.test(url)) return false;
+	const real = realpathSync(url.startsWith("file://") ? fileURLToPath(url) : resolve(path, url));
+	return real === dir || real.startsWith(`${dir}/`);
+}
+
+/**
+ * Commits on `revs` that no branch of any live remote holds, asked of the
+ * remotes themselves (`git ls-remote`), never the local copy of them; null when
+ * any remote could not be read. A remote under `doomed`, a folder about to be
+ * removed, holds nothing. No remote at all means every commit is missing.
+ */
+export async function commitsMissingFromLiveRemote(path, execImpl, { revs = ["HEAD"], doomed = null } = {}) {
+	try {
+		const remotes = (await git(["-C", path, "remote"], execImpl)).split("\n").filter(Boolean);
+		const shas = [];
+		for (const r of remotes) {
+			if (doomed && (await remoteIsUnder(path, r, doomed, execImpl))) continue;
+			for (const line of (await git(["-C", path, "ls-remote", "--heads", r], execImpl)).split("\n")) {
+				const sha = line.split(/\s/)[0];
+				if (/^[0-9a-f]{40,64}$/.test(sha)) shas.push(sha);
+			}
+		}
+		// A live tip this copy never fetched cannot hold its commits: --ignore-missing drops it.
+		const n = Number.parseInt(await git(["-C", path, "rev-list", "--ignore-missing", "--count", ...revs, "--not", ...shas], execImpl), 10);
+		return Number.isInteger(n) && n >= 0 ? n : null;
+	} catch {
+		return null;
+	}
 }

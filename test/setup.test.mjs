@@ -214,7 +214,8 @@ test("the-job-runs-with-launchds-default-path", () => {
 	mkdirSync(join(real, ".trash-panda"));
 	writeFileSync(join(real, ".trash-panda", "settings.json"), JSON.stringify({ triggers: { lowDisk: { on: false }, schedule: { on: false }, sessionStart: { on: false } } }));
 	const job = plistArgs(jobPlist({ nodePath: process.execPath, scriptPath: SCRIPT, tickSec: 300, dir: join(real, ".trash-panda") }));
-	const t = spawnSync(job[0], job.slice(1), { env: { ...env, HOME: real }, encoding: "utf8" });
+	// The macOS part is under test on every runner, so the platform choice goes with launchd's bare environment.
+	const t = spawnSync(job[0], job.slice(1), { env: { ...env, HOME: real, TRASH_PANDA_PLATFORM: process.env.TRASH_PANDA_PLATFORM }, encoding: "utf8" });
 	assert.equal(t.status, 0, t.stderr);
 	const live = JSON.parse(readFileSync(join(real, ".trash-panda", "live.json"), "utf8"));
 	assert.equal(live.format, 1);

@@ -89,7 +89,8 @@ command and exit code.
 ## Install
 
 Needs macOS and Node 22 or later. It is macOS only: it uses launchd, the macOS temporary folder
-and the Claude desktop app's records.
+and the Claude desktop app's records. On Linux and Windows every command says it is not supported yet
+and exits with code 78.
 
 1. Install the `@oficiallyakshay/trash-panda` package globally with npm. The command it adds is
    `trash-panda`.

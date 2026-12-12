@@ -15,7 +15,7 @@ import { appendFileSync, mkdirSync, readFileSync, renameSync, statSync } from "n
 import { basename, join } from "node:path";
 import { CLEANUP_RULES, formatSize, rulesBy } from "./claude-leftovers.mjs";
 import { readSettings, settingsPath } from "./settings.mjs";
-import { LABEL, defaultLaunchctl, scriptProblem, wiring } from "./setup.mjs";
+import { LABEL, scriptProblem, wiring } from "./setup.mjs";
 
 /** A record file this big is rotated before its next line. */
 const RECORD_MAX_BYTES = 1024 * 1024;
@@ -270,7 +270,7 @@ export function statsLines(s) {
 // ── diagnose ────────────────────────────────────────────────────────────────
 
 /** What is wrong, from the records and the wiring. Reads only. */
-export function buildDiagnosis({ dir, home, uid, now, launchctl = defaultLaunchctl }) {
+export function buildDiagnosis({ dir, home, now, ...job }) {
 	let state = {};
 	try {
 		state = JSON.parse(readText(join(dir, "state.json")));
@@ -301,7 +301,7 @@ export function buildDiagnosis({ dir, home, uid, now, launchctl = defaultLaunchc
 		errors: readRecords(dir, "errors.jsonl").slice(-TOP),
 		unreadable: countReasons(kept.map((r) => [r, 1])),
 		skipped: Array.isArray(state.skipped) ? state.skipped : [],
-		...wiring({ home, uid, launchctl }),
+		...wiring({ home, ...job }),
 		script,
 		tickLog: tick.slice(-TAIL_LINES),
 	};

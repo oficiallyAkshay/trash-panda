@@ -24,11 +24,11 @@
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, lstatSync, readFileSync, readdirSync, readlinkSync, realpathSync, renameSync } from "node:fs";
-import { homedir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { promisify } from "node:util";
-import { diskSpace, duBytes, git, openFilePaths, pathKeys, removeDirectChild, stillGoes } from "./probes.mjs";
-import { LSOF_BIN, dirHasLiveCwd, liveCwds } from "./worktree-liveness.mjs";
+import { commitsMissingFromLiveRemote, diskSpace, duBytes, git, openFilePaths, pathKeys, removeDirectChild, stillGoes } from "./probes.mjs";
+import { dirHasLiveCwd, liveCwds } from "./worktree-liveness.mjs";
+import { platform } from "./platform/index.mjs";
 
 const execFileP = promisify(execFile);
 
@@ -37,12 +37,8 @@ const inside = (p, root) => p === root || p.startsWith(`${root}/`);
 export const LOCKFILES = ["package-lock.json", "npm-shrinkwrap.json", "yarn.lock", "pnpm-lock.yaml", "bun.lock", "bun.lockb"];
 const ASIDE = ".trash-panda-aside-";
 
-const UV_CANDIDATES = [join(homedir(), ".local/bin/uv"), join(homedir(), ".cargo/bin/uv"), "/opt/homebrew/bin/uv", "/usr/local/bin/uv"];
-export const PLAYWRIGHT_ROOT = join(homedir(), "Library/Caches/ms-playwright");
-
-export function findUv({ existsSyncImpl = existsSync } = {}) {
-	return UV_CANDIDATES.find((p) => existsSyncImpl(p)) ?? null;
-}
+export const { findUv } = platform;
+const { OPEN_FILES_FAILED } = platform;
 
 /** True while `pid` is a running process (a process we may not signal still counts). */
 export function isAlive(pid) {
@@ -96,7 +92,7 @@ async function take(out, item, { realRoot, apply, execImpl, ...extra }) {
 const isOwned = (wt, owned) => pathKeys(wt).some((k) => owned.has(k));
 
 async function rebuildVerdict({ wt, name, rec, owned, lowSpace, cwds, open, execImpl }) {
-	if (!Array.isArray(cwds) || !Array.isArray(open)) return "lsof failed";
+	if (!Array.isArray(cwds) || !Array.isArray(open)) return OPEN_FILES_FAILED;
 	const folder = join(wt, name);
 	const st = lstatSync(folder);
 	if (st.isSymbolicLink()) return "a link";
@@ -111,11 +107,8 @@ async function rebuildVerdict({ wt, name, rec, owned, lowSpace, cwds, open, exec
 	} catch {
 		return "unfinished: local changes";
 	}
-	try {
-		if ((await git(["-C", wt, "rev-list", "--count", "HEAD", "--not", "--remotes"], execImpl)) !== "0") return "unfinished: commits on no remote";
-	} catch {
-		return "unfinished: commits on no remote";
-	}
+	// The worktree rule's own check: the live remotes, never the local copy of them.
+	if ((await commitsMissingFromLiveRemote(wt, execImpl)) !== 0) return "unfinished: commits on no remote";
 	try {
 		await git(["-C", wt, "check-ignore", "-q", name], execImpl);
 	} catch {
@@ -141,7 +134,7 @@ async function rebuildVerdict({ wt, name, rec, owned, lowSpace, cwds, open, exec
 export async function sweepRebuildables({ repos, listedPaths = [], cwds, openPaths, lowSpace = false, apply = false, execImpl = execFileP }) {
 	const out = empty();
 	if (!Array.isArray(cwds) || !Array.isArray(openPaths)) {
-		out.skipped = "lsof failed";
+		out.skipped = OPEN_FILES_FAILED;
 		return out;
 	}
 	const owned = new Set(listedPaths.flatMap(pathKeys));
@@ -179,7 +172,7 @@ export async function sweepRebuildables({ repos, listedPaths = [], cwds, openPat
 // ── test folders ────────────────────────────────────────────────────────────
 
 function testVerdict(path, pid, alive, open) {
-	if (!Array.isArray(open)) return "lsof failed";
+	if (!Array.isArray(open)) return OPEN_FILES_FAILED;
 	if (alive(pid)) return `process ${pid} is running`;
 	return open.some((o) => inside(o, path)) ? "a process has a file open inside" : true;
 }
@@ -188,7 +181,7 @@ export async function sweepTestFolders({ dirs, openPaths, apply = false, limit =
 	const out = empty();
 	if (!dirs?.length) return out;
 	if (!Array.isArray(openPaths)) {
-		out.skipped = "lsof failed";
+		out.skipped = OPEN_FILES_FAILED;
 		return out;
 	}
 	for (const dir of dirs) {
@@ -220,7 +213,7 @@ export async function sweepTestFolders({ dirs, openPaths, apply = false, limit =
 // ── module caches ───────────────────────────────────────────────────────────
 
 function cacheVerdict(name, orig, cur, paths, cwds, open) {
-	if (!Array.isArray(cwds) || !Array.isArray(open)) return "lsof failed";
+	if (!Array.isArray(cwds) || !Array.isArray(open)) return OPEN_FILES_FAILED;
 	for (const p of paths) {
 		const link = join(p, "node_modules");
 		try {
@@ -249,7 +242,7 @@ export async function sweepModuleCaches({ dirs, repos, cwds, openPaths, apply = 
 		return out;
 	}
 	if (!Array.isArray(cwds) || !Array.isArray(openPaths)) {
-		out.skipped = "lsof failed";
+		out.skipped = OPEN_FILES_FAILED;
 		return out;
 	}
 	const paths = [...new Set(repos.flatMap((r) => r.records.map((x) => x.path)))];
@@ -333,15 +326,6 @@ async function removeAside(out, name, orig, realDir, itemFor, execImpl) {
 
 // ── uv cache ────────────────────────────────────────────────────────────────
 
-function parseLockHolders(stdout) {
-	const holders = [];
-	for (const line of String(stdout ?? "").split("\n")) {
-		if (line.startsWith("p")) holders.push({ pid: line.slice(1), command: "" });
-		else if (line.startsWith("c") && holders.length) holders.at(-1).command = line.slice(1);
-	}
-	return holders;
-}
-
 export async function pruneUvCache({ uvBin, apply = false, execImpl = execFileP }) {
 	const out = empty();
 	if (!uvBin) {
@@ -356,14 +340,7 @@ export async function pruneUvCache({ uvBin, apply = false, execImpl = execFileP 
 		out.skipped = "uv cache dir failed";
 		return out;
 	}
-	let lsofOut;
-	try {
-		lsofOut = (await execImpl(LSOF_BIN, ["-n", "-P", "-w", "-F", "pc", join(cacheDir, ".lock")], { timeout: 30_000 })).stdout;
-	} catch (e) {
-		// lsof exits 1 with no output when nobody holds the file
-		lsofOut = e?.stdout;
-	}
-	const holders = parseLockHolders(lsofOut);
+	const holders = await platform.fileHolders(join(cacheDir, ".lock"), { execImpl });
 	if (holders.length) {
 		out.holders = holders;
 		out.skipped = `cache lock held by ${holders.map((h) => `${h.pid} ${h.command}`).join(", ")}; a long-running server installed with uv tool install holds no cache lock`;
@@ -433,11 +410,11 @@ export async function sweepPlaywright({ root, repos = [], openPaths, apply = fal
 		return out;
 	}
 	if (!Array.isArray(openPaths)) {
-		out.skipped = "lsof failed";
+		out.skipped = OPEN_FILES_FAILED;
 		return out;
 	}
 	const verdict = (path, name, open) => {
-		if (!Array.isArray(open)) return "lsof failed";
+		if (!Array.isArray(open)) return OPEN_FILES_FAILED;
 		if (needed.has(name)) return "needed by an installed playwright";
 		return open.some((o) => inside(o, path)) ? "in use" : true;
 	};
@@ -470,7 +447,7 @@ function sessionCopyRecord(realRepo, realWtRoot, name) {
 		} catch {
 			// parent gone too — the literal path decides
 		}
-		return Boolean(realWtRoot) && real.toLowerCase() === realWtRoot.toLowerCase();
+		return Boolean(realWtRoot) && platform.pathKey(real) === platform.pathKey(realWtRoot);
 	} catch {
 		return false;
 	}
