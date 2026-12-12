@@ -10,7 +10,8 @@ import { spawnSync } from "node:child_process";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { main } from "../scripts/claude-leftovers-cleanup.mjs";
-import { REFUSAL_COMMANDS, refusalProblems } from "../scripts/ci-platform.mjs";
+import { REFUSAL_COMMANDS, isMain, main as ciMain, refusalProblems, step } from "../scripts/ci-platform.mjs";
+import { childSizes } from "../src/platform/darwin.mjs";
 import { PLATFORM_ENV, choosePlatform, platform, refusal, systemKey } from "../src/platform/index.mjs";
 
 const CLI = fileURLToPath(new URL("../scripts/claude-leftovers-cleanup.mjs", import.meta.url));
@@ -81,4 +82,39 @@ test("ci-platform: a crash or a wrong line fails the refusal check", () => {
 	assert.equal(crash.length, 2, crash.join("\n"));
 	const ok = refusalProblems(linux, { commands: [["run"]], run: () => ({ status: 78, stdout: "", stderr: "trash-panda: not supported on Linux yet\n" }) });
 	assert.deepEqual(ok, []);
+});
+
+test("ci-platform: on a supported system it runs npm test, then the end-to-end check once it exists", () => {
+	const darwin = choosePlatform("darwin");
+	const said = [];
+	const ran = [];
+	const run = (ok) => (cmd, args) => (ran.push([cmd, ...args].join(" ")), ok);
+	assert.equal(ciMain({ part: darwin, run: run(false), exists: () => assert.fail("no e2e after a failed suite"), log: (l) => said.push(l) }), 1);
+	assert.deepEqual(ran, ["npm test"]);
+	ran.length = 0;
+	assert.equal(ciMain({ part: darwin, run: run(true), exists: () => false, log: (l) => said.push(l) }), 0);
+	assert.deepEqual(ran, ["npm test"]);
+	assert.deepEqual(said, ["end-to-end check skipped: scripts/e2e.mjs does not exist yet"]);
+	ran.length = 0;
+	assert.equal(ciMain({ part: darwin, run: run(true), exists: () => true }), 0);
+	assert.equal(ran.length, 2);
+	assert.match(ran[1], /scripts[\\/]e2e\.mjs$/);
+});
+
+test("ci-platform: a step passes on exit 0 only, and isMain is false for no file", () => {
+	assert.equal(step(process.execPath, ["-e", ""]), true);
+	assert.equal(step(process.execPath, ["-e", "process.exit(3)"]), false);
+	assert.equal(isMain("no-such-file"), false);
+	assert.equal(isMain(CI), true);
+});
+
+test("darwin-child-sizes: a du that fails keeps the lines it printed", async () => {
+	const execImpl = async () => {
+		throw Object.assign(new Error("timed out"), { stdout: "8\t/x/a\n16\t/x\n" });
+	};
+	assert.deepEqual(await childSizes("/x", { execImpl }), [
+		{ path: "/x/a", bytes: 8192 },
+		{ path: "/x", bytes: 16384 },
+	]);
+	assert.deepEqual(await childSizes("/x", { execImpl: async () => { throw new Error("no du"); } }), []);
 });

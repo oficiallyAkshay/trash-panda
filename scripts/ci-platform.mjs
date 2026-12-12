@@ -41,33 +41,35 @@ export function refusalProblems(part = platform, { run = runCli, commands = REFU
 }
 
 /** Run one step with its output shown; true when it exited 0. */
-function step(cmd, args) {
+export function step(cmd, args) {
 	// npm is npm.cmd on Windows, which Node starts only through a shell.
 	const r = spawnSync(cmd, args, { cwd: ROOT, stdio: "inherit", shell: process.platform === "win32" });
 	return r.status === 0;
 }
 
-export function main({ log = console.log, err = console.error } = {}) {
-	if (refusal()) {
-		const problems = refusalProblems();
+export function main({ log = console.log, err = console.error, part = platform, run = step, exists = existsSync } = {}) {
+	const want = refusal(part);
+	if (want) {
+		const problems = refusalProblems(part);
 		for (const p of problems) err(`refusal check: ${p}`);
-		if (!problems.length) log(`refusal check: ${REFUSAL_COMMANDS.length} commands exit ${refusal().code} with "${refusal().line}"`);
+		if (!problems.length) log(`refusal check: ${REFUSAL_COMMANDS.length} commands exit ${want.code} with "${want.line}"`);
 		return problems.length ? 1 : 0;
 	}
-	if (!step("npm", ["test"])) return 1;
-	if (!existsSync(E2E)) {
+	if (!run("npm", ["test"])) return 1;
+	if (!exists(E2E)) {
 		log("end-to-end check skipped: scripts/e2e.mjs does not exist yet");
 		return 0;
 	}
-	return step(process.execPath, [E2E]) ? 0 : 1;
+	return run(process.execPath, [E2E]) ? 0 : 1;
 }
 
-const isMain = () => {
+/** True when `argv1` (the started script) is this file, through any link; false when it is no file. */
+export function isMain(argv1 = process.argv[1]) {
 	try {
-		return realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url));
+		return realpathSync(argv1) === realpathSync(fileURLToPath(import.meta.url));
 	} catch {
 		return false;
 	}
-};
+}
 
 if (isMain()) process.exitCode = main();
