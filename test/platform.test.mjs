@@ -10,7 +10,7 @@ import { spawnSync } from "node:child_process";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { main } from "../scripts/claude-leftovers-cleanup.mjs";
-import { REFUSAL_COMMANDS, isMain, main as ciMain, refusalProblems, step } from "../scripts/ci-platform.mjs";
+import { REFUSAL_COMMANDS, SUITE, isMain, main as ciMain, refusalProblems, step } from "../scripts/ci-platform.mjs";
 import { childSizes } from "../src/platform/darwin.mjs";
 import { PLATFORM_ENV, choosePlatform, platform, refusal, systemKey } from "../src/platform/index.mjs";
 
@@ -84,16 +84,17 @@ test("ci-platform: a crash or a wrong line fails the refusal check", () => {
 	assert.deepEqual(ok, []);
 });
 
-test("ci-platform: on a supported system it runs npm test, then the end-to-end check once it exists", () => {
+test("ci-platform: on a supported system it runs the suite, then the end-to-end check once it exists", () => {
 	const darwin = choosePlatform("darwin");
 	const said = [];
 	const ran = [];
+	const suite = [SUITE[0], ...SUITE[1]].join(" ");
 	const run = (ok) => (cmd, args) => (ran.push([cmd, ...args].join(" ")), ok);
 	assert.equal(ciMain({ part: darwin, run: run(false), exists: () => assert.fail("no e2e after a failed suite"), log: (l) => said.push(l) }), 1);
-	assert.deepEqual(ran, ["npm test"]);
+	assert.deepEqual(ran, [suite]);
 	ran.length = 0;
 	assert.equal(ciMain({ part: darwin, run: run(true), exists: () => false, log: (l) => said.push(l) }), 0);
-	assert.deepEqual(ran, ["npm test"]);
+	assert.deepEqual(ran, [suite]);
 	assert.deepEqual(said, ["end-to-end check skipped: scripts/e2e.mjs does not exist yet"]);
 	ran.length = 0;
 	assert.equal(ciMain({ part: darwin, run: run(true), exists: () => true }), 0);

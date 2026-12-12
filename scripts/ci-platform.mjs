@@ -22,6 +22,8 @@ const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const CLI = join(ROOT, "scripts", "claude-leftovers-cleanup.mjs");
 const E2E = join(ROOT, "scripts", "e2e.mjs");
 // The report, a run by hand, the scheduled tick, the hook, setup and the version: each must refuse.
+// The full suite, the first step on a supported system.
+export const SUITE = ["npm", ["test"]];
 export const REFUSAL_COMMANDS = [[], ["run"], ["tick"], ["session-start"], ["setup"], ["--version"]];
 
 const runCli = (args) => spawnSync(process.execPath, [...process.execArgv, CLI, ...args], { cwd: ROOT, encoding: "utf8", timeout: 60_000 });
@@ -55,7 +57,7 @@ export function main({ log = console.log, err = console.error, part = platform, 
 		if (!problems.length) log(`refusal check: ${REFUSAL_COMMANDS.length} commands exit ${want.code} with "${want.line}"`);
 		return problems.length ? 1 : 0;
 	}
-	if (!run("npm", ["test"])) return 1;
+	if (!run(...SUITE)) return 1;
 	if (!exists(E2E)) {
 		log("end-to-end check skipped: scripts/e2e.mjs does not exist yet");
 		return 0;
