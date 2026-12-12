@@ -5,8 +5,9 @@
  *
  * `setup` changes only what it names and writes down what it created in
  * `<dir>/setup.json`; `remove` puts back exactly that. Nothing here is run by
- * the cleanup itself, and every outside effect (launchctl, the live file) is
- * injected so a test never touches the real machine.
+ * the cleanup itself, and every outside effect (the background job, the live
+ * file) is injected so a test never touches the real machine. The job itself is
+ * the platform's (src/platform/).
  */
 
 import { execFileSync } from "node:child_process";
@@ -18,18 +19,16 @@ import { LOCKFILES } from "./rebuildables.mjs";
 import { APP_NAME } from "./metrics.mjs";
 import { readSettings, settingsPath } from "./settings.mjs";
 import { dirHasLiveCwd, liveCwds } from "./worktree-liveness.mjs";
+import { platform } from "./platform/index.mjs";
 
-export const LABEL = "io.github.trash-panda.tick";
-const JOB_PATH = "/usr/bin:/bin:/usr/sbin:/sbin";
-// Runs with $0 = node and $1 = script; when either is gone it logs one line to tick.log and stops.
-const JOB_SCRIPT = 'm=; [ -x "$0" ] || m="$0"; [ -f "$1" ] || m="$1"; [ -z "$m" ] || { echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) trash-panda job: $m is missing; run setup again from the installed copy" >&2; exit 0; }; exec "$0" "$1" tick';
+// The background job: its names, files and loader are the platform's.
+export const { APP_LABEL, LABEL, appPlistPath, defaultLaunchctl, jobPlist, plistPath } = platform;
 const HOOK_TAIL = " session-start; exit 0";
 const OUR_SCRIPT_RE = /claude-leftovers-cleanup\.mjs'$/;
-const REGISTRY_REL = "Library/Application Support/Claude/git-worktrees.json";
 const WANTED = ["node_modules"];
 
 // Folders the system or npx empties; a job that points into one stops when it is cleaned.
-const TEMP_ROOTS = ["/tmp", "/private/tmp", "/var/folders", "/private/var/folders", tmpdir()].map((r) => r.replace(/\/+$/, ""));
+const TEMP_ROOTS = [...(platform.tempRoots?.() ?? []), tmpdir()].map((r) => r.replace(/\/+$/, ""));
 
 /** Whether `path` (or the file it resolves to) is in a temporary folder or npx's cache. */
 export function isTemporary(path) {
@@ -51,12 +50,7 @@ export function scriptProblem(path) {
 
 const isObject = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
 const quote = (s) => `'${String(s).replaceAll("'", "'\\''")}'`;
-const xml = (s) => String(s).replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
 const jsonText = (v) => `${JSON.stringify(v, null, 2)}\n`;
-export const plistPath = (home) => join(home, "Library", "LaunchAgents", `${LABEL}.plist`);
-// The Mac app's login item: its own file, apart from the engine's job.
-export const APP_LABEL = "io.github.trash-panda.app";
-export const appPlistPath = (home) => join(home, "Library", "LaunchAgents", `${APP_LABEL}.plist`);
 
 function readText(path) {
 	try {
@@ -82,45 +76,10 @@ function writeIfDifferent(path, text) {
 	return true;
 }
 
-/** The job plist text: one tick every `tickSec`, launchd's own PATH, never kept alive. */
-export function jobPlist({ nodePath, scriptPath, tickSec, dir }) {
-	const args = ["/bin/sh", "-c", JOB_SCRIPT, nodePath, scriptPath].map((a) => `\t\t<string>${xml(a)}</string>`).join("\n");
-	return `<?xml version="1.0" encoding="UTF-8"?>
-<plist version="1.0">
-<dict>
-	<key>Label</key>
-	<string>${LABEL}</string>
-	<key>ProgramArguments</key>
-	<array>
-${args}
-	</array>
-	<key>StartInterval</key>
-	<integer>${tickSec}</integer>
-	<key>EnvironmentVariables</key>
-	<dict>
-		<key>PATH</key>
-		<string>${JOB_PATH}</string>
-	</dict>
-	<key>ProcessType</key>
-	<string>Background</string>
-	<key>StandardOutPath</key>
-	<string>${xml(join(dir, "tick.log"))}</string>
-	<key>StandardErrorPath</key>
-	<string>${xml(join(dir, "tick.log"))}</string>
-</dict>
-</plist>
-`;
-}
-
 /** The session-start hook command; ends quietly (exit 0) when node or the script is gone. */
 export const hookCommand = (nodePath, scriptPath) => `[ -x ${quote(nodePath)} ] && [ -f ${quote(scriptPath)} ] && ${quote(nodePath)} ${quote(scriptPath)}${HOOK_TAIL}`;
 
 const isOurs = (h) => isObject(h) && typeof h.command === "string" && h.command.endsWith(HOOK_TAIL) && OUR_SCRIPT_RE.test(h.command.slice(0, -HOOK_TAIL.length));
-
-/** The real launchctl; `execImpl` is only swapped by a test. */
-export function defaultLaunchctl(args, execImpl = execFileSync) {
-	execImpl("/bin/launchctl", args, { stdio: "ignore" });
-}
 
 /** Rebuild the live file through src/triggers.mjs; a failure there never fails setup. */
 export async function defaultRefreshLive(opts, importImpl = () => import("./triggers.mjs")) {
@@ -192,7 +151,7 @@ function removeHook(obj, created) {
 }
 
 /** The reason a repo may not share node_modules, or null when every check passes. */
-function repoReason(repo, { cwds, launchAgentsDir, execImpl }) {
+function repoReason(repo, { cwds, jobs, execImpl }) {
 	let real;
 	try {
 		real = realpathSync(repo);
@@ -226,15 +185,8 @@ function repoReason(repo, { cwds, launchAgentsDir, execImpl }) {
 	const worktrees = [join(repo, ".claude", "worktrees"), join(real, ".claude", "worktrees")];
 	const outside = cwds.filter((c) => !worktrees.some((w) => c === w || c.startsWith(`${w}/`)));
 	if (dirHasLiveCwd(outside, repo) || dirHasLiveCwd(outside, real)) return "a session is open in the main checkout";
-	let agents = [];
-	try {
-		agents = readdirSync(launchAgentsDir).filter((f) => f !== `${LABEL}.plist`);
-	} catch {
-		// no LaunchAgents folder
-	}
-	for (const f of agents) {
-		const text = readText(join(launchAgentsDir, f)) ?? "";
-		if (text.includes(repo) || text.includes(real)) return `a LaunchAgents file (${f}) names this repo`;
+	for (const job of jobs) {
+		if (job.text.includes(repo) || job.text.includes(real)) return `${job.label} names this repo`;
 	}
 	return null;
 }
@@ -243,15 +195,16 @@ function repoReason(repo, { cwds, launchAgentsDir, execImpl }) {
  * Link node_modules for each repo that passes every check. Returns
  * `{ set: [{ repo, createdFile, createdWorktree }], skipped: [{ repo, reason }] }`.
  */
-export async function sharedPackages({ home, repos = [], cwds, launchAgentsDir = join(home, "Library", "LaunchAgents"), execImpl = execFileSync }) {
-	const reg = readWorktreeRegistry(join(home, REGISTRY_REL));
+export async function sharedPackages({ home, repos = [], cwds, launchAgentsDir, execImpl = execFileSync }) {
+	const reg = readWorktreeRegistry(platform.worktreeRegistryPath(home));
 	const fromRegistry = reg.ok ? reg.entries.map((e) => e.baseRepo).filter((r) => typeof r === "string") : [];
 	const all = [...new Set([...fromRegistry, ...repos])];
 	const live = cwds !== undefined ? cwds : all.length ? await liveCwds() : null;
 	const out = { set: [], skipped: [] };
+	const jobs = all.length ? platform.otherJobs({ home, launchAgentsDir }) : [];
 	for (const repo of all) {
 		const skip = (reason) => out.skipped.push({ repo, reason });
-		const reason = repoReason(repo, { cwds: live, launchAgentsDir, execImpl });
+		const reason = repoReason(repo, { cwds: live, jobs, execImpl });
 		if (reason) {
 			skip(reason);
 			continue;
@@ -310,7 +263,7 @@ function undoShared(records) {
 const refuse = (problems) => ({ ok: false, changed: false, problems });
 
 /** Wire the job, the hook and the shared packages; `{ ok, changed, problems }`. */
-export async function setup({ home, dir, nodePath = process.execPath, scriptPath, uid = process.getuid(), launchctl = defaultLaunchctl, tickSec, refreshLiveImpl = defaultRefreshLive, repos, cwds, execImpl, launchAgentsDir }) {
+export async function setup({ home, dir, nodePath = process.execPath, scriptPath, tickSec, refreshLiveImpl = defaultRefreshLive, repos, cwds, execImpl, launchAgentsDir, ...job }) {
 	const claudePath = join(home, ".claude", "settings.json");
 	const claude = readClaude(claudePath);
 	if (claude.problem) return refuse([claude.problem]);
@@ -319,28 +272,8 @@ export async function setup({ home, dir, nodePath = process.execPath, scriptPath
 	const old = readText(plist);
 	let changed = false;
 	if (old !== want) {
-		mkdirSync(dirname(plist), { recursive: true });
-		writeFileSync(plist, want);
-		try {
-			await launchctl(["bootout", `gui/${uid}/${LABEL}`]);
-		} catch {
-			// not loaded yet
-		}
-		try {
-			await launchctl(["bootstrap", `gui/${uid}`, plist]);
-		} catch (e) {
-			if (old === null) rmSync(plist);
-			else {
-				writeFileSync(plist, old);
-				// The older job was booted out above; without this the cleanup would stop.
-				try {
-					await launchctl(["bootstrap", `gui/${uid}`, plist]);
-				} catch {
-					// the problem below is the one to report
-				}
-			}
-			return refuse([`launchctl bootstrap failed: ${e.message}`]);
-		}
+		const problem = await platform.startJob({ file: plist, text: want, old, ...job });
+		if (problem) return refuse([problem]);
 		changed = true;
 	}
 	// Start in preview; an existing settings file is never touched.
@@ -383,13 +316,8 @@ export async function resetup({ dir, ...options }) {
 }
 
 /** Whether the job and the hook are there: `{ job: { installed, loaded }, hook: { installed } }`. Reads only. */
-export function wiring({ home, uid, launchctl }) {
-	let loaded = true;
-	try {
-		launchctl(["print", `gui/${uid}/${LABEL}`]);
-	} catch {
-		loaded = false;
-	}
+export function wiring({ home, ...job }) {
+	const loaded = platform.jobLoaded(job);
 	const { obj } = readClaude(join(home, ".claude", "settings.json"));
 	const entries = (obj?.hooks?.SessionStart ?? []).flatMap((entry) => (isObject(entry) && Array.isArray(entry.hooks) ? entry.hooks : []));
 	return { job: { installed: existsSync(plistPath(home)), loaded }, hook: { installed: entries.some(isOurs) } };
@@ -400,42 +328,22 @@ export function wiring({ home, uid, launchctl }) {
  * that opens the app at login; `{ ok, changed, problems }`. The engine's job,
  * hook and settings are never touched, so the engine runs with the app off.
  */
-export async function appLogin({ on, home, uid = process.getuid(), launchctl = defaultLaunchctl, appDirs = ["/Applications", join(home, "Applications")] }) {
+export async function appLogin({ on, home, appDirs = platform.appDirs(home), ...job }) {
 	const item = appPlistPath(home);
 	if (!on) {
 		if (!existsSync(item)) return { ok: true, changed: false, problems: [] };
-		try {
-			await launchctl(["bootout", `gui/${uid}/${APP_LABEL}`]);
-		} catch {
-			// not loaded
-		}
+		await platform.stopJob(APP_LABEL, job);
 		rmSync(item);
 		return { ok: true, changed: true, problems: [] };
 	}
 	const app = appDirs.map((d) => join(d, APP_NAME)).find((p) => existsSync(p));
 	if (!app) return refuse([`The app is not installed: no ${APP_NAME} in ${appDirs.join(" or ")}`]);
-	const args = ["/usr/bin/open", "-a", app].map((a) => `\t\t<string>${xml(a)}</string>`).join("\n");
-	const text = `<?xml version="1.0" encoding="UTF-8"?>
-<plist version="1.0">
-<dict>
-	<key>Label</key>
-	<string>${APP_LABEL}</string>
-	<key>ProgramArguments</key>
-	<array>
-${args}
-	</array>
-	<key>RunAtLoad</key>
-	<true/>
-	<key>ProcessType</key>
-	<string>Interactive</string>
-</dict>
-</plist>
-`;
+	const text = platform.appPlist(app);
 	return { ok: true, changed: writeIfDifferent(item, text), problems: [] };
 }
 
 /** Undo `setup`: the job, our hook entry, what setup created, the shared packages, setup.json. */
-export async function remove({ home, dir, uid = process.getuid(), launchctl = defaultLaunchctl, refreshLiveImpl = defaultRefreshLive }) {
+export async function remove({ home, dir, refreshLiveImpl = defaultRefreshLive, ...job }) {
 	const claudePath = join(home, ".claude", "settings.json");
 	const claude = readClaude(claudePath);
 	if (claude.problem) return refuse([claude.problem]);
@@ -445,11 +353,7 @@ export async function remove({ home, dir, uid = process.getuid(), launchctl = de
 	let changed = false;
 	const plist = plistPath(home);
 	if (existsSync(plist)) {
-		try {
-			await launchctl(["bootout", `gui/${uid}/${LABEL}`]);
-		} catch {
-			// not loaded
-		}
+		await platform.stopJob(LABEL, job);
 		rmSync(plist);
 		changed = true;
 	}

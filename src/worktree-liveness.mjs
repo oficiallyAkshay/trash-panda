@@ -8,58 +8,21 @@
  * processes have their working directory inside a folder; asking it needs no
  * cooperation from the session. Every deleter checks this before the delete.
  *
- * FAIL CLOSED. `lsof` failing, timing out, or exiting non-zero returns
- * `null` ("could not verify"), and every caller treats `null` exactly like
- * "in use" — an instrument failure is never permission to delete.
+ * FAIL CLOSED. The working-folder list failing, timing out, or exiting
+ * non-zero returns `null` ("could not verify"), and every caller treats `null`
+ * exactly like "in use" — an instrument failure is never permission to delete.
+ * The list itself comes from the platform module (src/platform/).
  */
 
-import { execFile } from "node:child_process";
 import { realpathSync } from "node:fs";
-import { promisify } from "node:util";
+import { platform } from "./platform/index.mjs";
 
-const execFileP = promisify(execFile);
-
-// Every process's current working directory, in lsof's machine-readable
-// field form (`p<pid>` / `fcwd` / `n<path>` records). -n/-P skip DNS and port
-// lookups, -w drops warnings; a clean run exits 0 in ~0.2s.
-const LSOF_ARGS = ["-n", "-P", "-w", "-d", "cwd", "-F", "pn"];
-// Absolute, because scheduled jobs run with a PATH that has no /usr/sbin: by
-// bare name the lookup failed there and every pass read "could not verify".
-export const LSOF_BIN = "/usr/sbin/lsof";
-const LSOF_OPTS = { maxBuffer: 64 * 1024 * 1024, timeout: 30_000 };
-
-// In the C locale of a scheduled job lsof writes a byte it cannot print as \xHH.
-const unescapeBytes = (path) => path.replace(/(?:\\x[0-9a-f]{2})+/gi, (run) => Buffer.from(run.replace(/\\x/gi, ""), "hex").toString("utf8"));
-
-/**
- * Pure: the cwd paths in lsof `-F pn` output. An escaped path is listed both as
- * printed and as read back, since a real name can hold the same characters.
- */
-export function parseLsofCwds(stdout) {
-	return String(stdout ?? "")
-		.split("\n")
-		.filter((l) => l.startsWith("n") && l.length > 1)
-		.flatMap((l) => {
-			const printed = l.slice(1);
-			const read = unescapeBytes(printed);
-			return read === printed ? [printed] : [printed, read];
-		});
-}
-
-/** Every live process's cwd, or `null` when lsof could not be run cleanly. */
-export async function liveCwds({ execImpl = execFileP } = {}) {
-	try {
-		const { stdout } = await execImpl(LSOF_BIN, LSOF_ARGS, LSOF_OPTS);
-		return parseLsofCwds(stdout);
-	} catch {
-		return null;
-	}
-}
+export const { LSOF_BIN, parseLsofCwds, liveCwds } = platform;
 
 /**
  * Pure: `true` when any cwd is `dir` or inside it, `false` when none is,
  * `null` when the cwd list itself is unknown. Compares against both the path
- * as given and its resolved form, since lsof reports resolved paths.
+ * as given and its resolved form, since the list holds resolved paths.
  */
 export function dirHasLiveCwd(cwds, dir, { realpathImpl = realpathSync } = {}) {
 	if (!Array.isArray(cwds)) return null;

@@ -27,6 +27,7 @@ import { fileURLToPath } from "node:url";
 import { styleText } from "node:util";
 import { readSettings, settingsPath, trashPandaDir } from "./settings.mjs";
 import { acquireRunLock, lockHolder, releaseRunLock } from "./triggers.mjs";
+import { platform } from "./platform/index.mjs";
 
 export const DAY_MS = 24 * 60 * 60 * 1000;
 const packageRoot = dirname(dirname(fileURLToPath(import.meta.url)));
@@ -59,11 +60,8 @@ export function installKind(root = packageRoot) {
 	return existsSync(join(dirname(parent), "package.json")) ? "nested" : "global";
 }
 
-/** npm run by the given Node when npm sits beside it, so a job with a bare PATH finds it. */
-export function npmCommand(nodePath) {
-	const cli = join(dirname(dirname(nodePath)), "lib", "node_modules", "npm", "bin", "npm-cli.js");
-	return existsSync(cli) ? [nodePath, cli] : ["npm"];
-}
+/** npm as the platform runs it: by the given Node when npm sits beside it, so a job with a bare PATH finds it. */
+export const { npmCommand } = platform;
 
 /** Run a program; never throws. `{ code, stdout, stderr }`. */
 export function execRun(cmd, args) {

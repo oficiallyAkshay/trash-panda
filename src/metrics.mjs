@@ -13,15 +13,15 @@
  * Network: one host, PostHog Cloud US.
  */
 
-import { execFileSync, spawn } from "node:child_process";
+import { spawn } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
 import { existsSync, linkSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { CLASSES } from "./claude-leftovers.mjs";
 import { rawSettings, readSettings, settingsPath, trashPandaDir, writeSetting } from "./settings.mjs";
+import { platform } from "./platform/index.mjs";
 
 export const ENDPOINT = "https://us.i.posthog.com/i/v0/e/";
 // PostHog's public, write-only project key: anyone may read it, and it can only add events.
@@ -143,14 +143,10 @@ export function installId(dir, { linkImpl = linkSync } = {}) {
 // ── sending ─────────────────────────────────────────────────────────────────
 
 /** What the daily report says. */
-export function dailyFacts({ dir = trashPandaDir(), execImpl = execFileSync, appDirs = ["/Applications", join(homedir(), "Applications")] } = {}) {
+export function dailyFacts({ dir = trashPandaDir(), execImpl, appDirs = platform.appDirs() } = {}) {
 	const { settings } = readSettings(settingsPath(dir));
-	let macos = null;
-	try {
-		macos = String(execImpl("/usr/bin/sw_vers", ["-productVersion"], { encoding: "utf8", timeout: TIMEOUT_MS, stdio: ["ignore", "pipe", "ignore"] })).trim();
-	} catch {
-		// not known: the field is left out
-	}
+	// not known: null, and the field is left out
+	const macos = platform.osVersion({ execImpl, timeout: TIMEOUT_MS });
 	return {
 		version: JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version,
 		macos,
