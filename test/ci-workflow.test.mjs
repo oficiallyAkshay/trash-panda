@@ -1,4 +1,5 @@
-// The `test` job of .github/workflows/ci.yml runs the suite once per event: plainly on a push, with coverage on a pull request.
+// The `coverage` job of .github/workflows/ci.yml runs the suite once per event: plainly on a push, with coverage on a pull request.
+// The `test` job runs scripts/ci-platform.mjs once on each of macOS, Linux and Windows.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -8,9 +9,9 @@ import { execFileSync } from 'node:child_process';
 
 const workflow = fs.readFileSync(new URL('../.github/workflows/ci.yml', import.meta.url), 'utf8');
 
-// The steps of the `test` job, each as its `if` condition (or null) and its whole text.
+// The steps of the `coverage` job, each as its `if` condition (or null) and its whole text.
 function testJobSteps() {
-  const job = /^ {2}test:\n([\s\S]*?)(?=^ {2}\S)/m.exec(workflow)[1];
+  const job = /^ {2}coverage:\n([\s\S]*?)(?=^ {2}\S)/m.exec(workflow)[1];
   const steps = job.slice(job.indexOf('    steps:\n')).split(/^ {6}- /m).slice(1);
   return steps.map((text) => ({ if: /^(?:\s*)if: (.+)$/m.exec(text)?.[1].trim() ?? null, run: text }));
 }
@@ -19,7 +20,7 @@ function testJobSteps() {
 function runsOn(cond, event) {
   if (cond === null) return true;
   const m = /^github\.event_name (==|!=) '([a-z_]+)'$/.exec(cond);
-  assert.ok(m, `unexpected condition in the test job: ${cond}`);
+  assert.ok(m, `unexpected condition in the coverage job: ${cond}`);
   return m[1] === '==' ? event === m[2] : event !== m[2];
 }
 
@@ -75,7 +76,7 @@ test('the package job runs the package, size and audit checks, and ci waits on i
   const job = /^ {2}package:\n([\s\S]*?)(?=^ {2}\S)/m.exec(workflow)[1];
   for (const check of ['publint', 'SIZE_LIMIT_KB', 'npm audit --audit-level=high']) assert.ok(job.includes(check), check);
   const needs = /^ {4}needs: \[(.*)\]$/m.exec(/^ {2}ci:\n([\s\S]*)/m.exec(workflow)[1])[1].split(/,\s*/);
-  assert.deepEqual(needs, ['node-matrix', 'test', 'macos', 'package']);
+  assert.deepEqual(needs, ['node-matrix', 'coverage', 'test', 'package']);
   assert.doesNotMatch(workflow, /^ {2}(lint|size|audit):$/m);
   assert.doesNotMatch(workflow, /attw|npm run lint/);
 });
@@ -83,24 +84,29 @@ test('the package job runs the package, size and audit checks, and ci waits on i
 // The job named `name` of the workflow, as text.
 const jobText = (name) => new RegExp(`^ {2}${name}:\\n([\\s\\S]*?)(?=^ {2}\\S|(?![\\s\\S]))`, 'm').exec(workflow)?.[1];
 
-// One macOS job runs the Node suite and the Mac app's Swift tests; the Swift step runs only when mac/ changed.
-test('exactly one job runs on macOS, and it runs npm ci, npm test and swift test', () => {
+// One test job, a matrix over the three systems; each entry runs the same steps and scripts/ci-platform.mjs decides
+// what the system runs, so a later port changes code, not the workflow.
+test('the test job runs scripts/ci-platform.mjs on macOS, Linux and Windows, and only it names a macOS runner', () => {
+  const job = jobText('test');
+  assert.match(job, /^ {8}os: \[macos-26, ubuntu-latest, windows-latest\]$/m);
+  assert.match(job, /^ {6}fail-fast: false$/m, 'one system failing must not cancel the others');
+  assert.match(job, /^ {4}runs-on: \$\{\{ matrix\.os == 'macos-26' && github\.event\.repository\.private && 'ubuntu-latest' \|\| matrix\.os \}\}$/m);
+  assert.match(job, /^ {8}shell: bash$/m, 'the step is bash on Windows too');
+  for (const step of ['- run: npm ci --ignore-scripts --no-audit', '\n          node scripts/ci-platform.mjs\n', 'run: swift test --package-path mac']) assert.ok(job.includes(step), step);
   const jobs = workflow.slice(workflow.indexOf('\njobs:\n')).split(/^ {2}(?=[\w-]+:\n)/m).slice(1);
-  const mac = jobs.filter((j) => /^ {4}runs-on: .*macos/m.test(j));
-  assert.equal(mac.length, 1);
-  assert.match(mac[0], /^macos:\n/);
-  for (const step of ['- run: npm ci --ignore-scripts --no-audit', '\n          npm test\n', 'run: swift test --package-path mac']) assert.ok(mac[0].includes(step), step);
+  assert.deepEqual(jobs.filter((j) => /macos/.test(/^ {4}runs-on: (.*)$/m.exec(j)?.[1] ?? '')).map((j) => j.split(':')[0]), ['test']);
+  assert.doesNotMatch(workflow, /^ {2}macos:$/m);
 });
 
-// The macOS suite runs with TMPDIR set to an empty folder, and fails when anything is left in it.
-test('the macOS suite runs in an empty temp folder and fails when the suite leaves anything there', () => {
-  assert.match(jobText('macos'), /^ {10}NODE_DISABLE_COMPILE_CACHE: '1'$/m, 'npm\'s compile cache would land in the temp folder');
-  assert.match(jobText('macos'), /^ {10}TMPDIR=\$\(mktemp -d\)\n {10}export TMPDIR\n {10}npm test\n {10}left=\$\(ls -A "\$TMPDIR"\)\n {10}if \[ -n "\$left" \]; then .*exit 1; fi$/m);
+// Each system's checks run with TMPDIR set to an empty folder, and fail when anything is left in it.
+test('each system runs its checks in an empty temp folder and fails when they leave anything there', () => {
+  assert.match(jobText('test'), /^ {10}NODE_DISABLE_COMPILE_CACHE: '1'$/m, 'npm\'s compile cache would land in the temp folder');
+  assert.match(jobText('test'), /^ {10}TMPDIR=\$\(mktemp -d\)\n {10}export TMPDIR\n {10}node scripts\/ci-platform\.mjs\n {10}left=\$\(ls -A "\$TMPDIR"\)\n {10}if \[ -n "\$left" \]; then .*exit 1; fi$/m);
 });
 
-test('the Swift step runs only when node-matrix reports that mac/ changed', () => {
-  assert.match(jobText('macos'), /^ {4}needs: node-matrix$/m);
-  assert.match(jobText('macos'), /^ {6}- if: runner\.os == 'macOS' && needs\.node-matrix\.outputs\.mac == 'true'\n {8}run: swift test --package-path mac$/m);
+test('the Swift step runs only on macOS, and only when node-matrix reports that mac/ changed', () => {
+  assert.match(jobText('test'), /^ {4}needs: node-matrix$/m);
+  assert.match(jobText('test'), /^ {6}- if: runner\.os == 'macOS' && needs\.node-matrix\.outputs\.mac == 'true'\n {8}run: swift test --package-path mac$/m);
   assert.match(jobText('node-matrix'), /^ {6}mac: \$\{\{ steps\.mac\.outputs\.mac \}\}$/m);
   assert.match(jobText('node-matrix'), /^ {10}fetch-depth: 2$/m);
 });
