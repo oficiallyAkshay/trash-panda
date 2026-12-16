@@ -200,7 +200,10 @@ test("setup-and-remove-keep-the-persons-settings", async () => {
 	assert.deepEqual(seen[0][1], ["print", "x"]);
 });
 
-test("the-job-runs-with-launchds-default-path", () => {
+// The macOS job runs through /bin/sh, which Windows does not have.
+const SH = { skip: process.platform === "win32" && "the macOS job runs through /bin/sh" };
+
+test("the-job-runs-with-launchds-default-path", SH, () => {
 	const home = tmp();
 	const env = { PATH: "/usr/bin:/bin:/usr/sbin:/sbin", HOME: home };
 	const args = plistArgs(jobPlist({ nodePath: process.execPath, scriptPath: PROBE, tickSec: 300, dir: join(home, ".trash-panda") }));
@@ -234,7 +237,7 @@ test("the-job-runs-with-launchds-default-path", () => {
 	assert.equal(o.status, 0);
 });
 
-test("the-job-ends-quietly-with-its-node-missing", () => {
+test("the-job-ends-quietly-with-its-node-missing", SH, () => {
 	const home = tmp();
 	const env = { PATH: "/usr/bin:/bin:/usr/sbin:/sbin", HOME: home };
 	const gone = join(home, "no-such-node");

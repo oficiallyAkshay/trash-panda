@@ -128,7 +128,7 @@ test("triggers-work-together-and-each-can-be-off", async () => {
 	writeJson(dir, "settings.json", {});
 	sessionStart({ dir, spawnImpl, log: () => {}, scriptPath: "/s.mjs" });
 	assert.deepEqual(spawned[0].slice(0, 2), [process.execPath, ["/s.mjs", "run", "--by", "sessionStart"]]);
-	assert.deepEqual(spawned[0][2], { detached: true, stdio: "ignore" });
+	assert.deepEqual(spawned[0][2], { detached: true, windowsHide: true, stdio: "ignore" });
 	assert.equal(spawned[1], "unref");
 });
 
@@ -300,10 +300,10 @@ test("one-lock-one-cleanup", async () => {
 	assert.equal(lockHolder(dir), null);
 	assert.equal(acquireRunLock(dir, { pid: process.pid }), true);
 	releaseRunLock(dir);
-	// A folder that cannot be written takes no lock and throws nothing.
+	// A folder that cannot be written takes no lock and throws nothing (Windows keeps no POSIX mode bits).
 	chmodSync(dir, 0o555);
 	try {
-		assert.equal(acquireRunLock(dir, { pid: 16 }), false);
+		if (process.platform !== "win32") assert.equal(acquireRunLock(dir, { pid: 16 }), false);
 	} finally {
 		chmodSync(dir, 0o755);
 	}

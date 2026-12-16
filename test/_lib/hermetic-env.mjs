@@ -7,7 +7,7 @@
  * test file imports this first), so no test reads or writes the real home.
  */
 
-import { chmodSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -21,10 +21,14 @@ delete process.env.GITHUB_TOKEN;
 // the refusal on other systems is tested with this cleared (test/platform.test.mjs).
 process.env.TRASH_PANDA_PLATFORM = "darwin";
 
-// Read by tmpdir() here and in every program a test starts.
-const root = mkdtempSync(join(tmpdir(), "trash-panda-tests-"));
+// Read by tmpdir() here and in every program a test starts. Windows reads TEMP and TMP for the temp folder and
+// USERPROFILE for the home folder, and its temp folder may be named in 8.3 short form (RUNNER~1), which git
+// never prints: the long form is taken there, so the paths a test makes and the paths git prints are the same.
+const windows = process.platform === "win32";
+const root = mkdtempSync(join(windows ? realpathSync.native(tmpdir()) : tmpdir(), "trash-panda-tests-"));
 process.env.TMPDIR = root;
 process.env.HOME = join(root, "home");
+if (windows) Object.assign(process.env, { TEMP: root, TMP: root, USERPROFILE: process.env.HOME });
 mkdirSync(process.env.HOME);
 
 /** A test may leave a folder nobody can list: open each one, so all of it can go. */

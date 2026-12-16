@@ -24,7 +24,7 @@ import { join } from "node:path";
 import { setTimeout as sleepMs } from "node:timers/promises";
 import { openFilePaths, removeDirectChild } from "./probes.mjs";
 import { isAlive } from "./rebuildables.mjs";
-import { platform } from "./platform/index.mjs";
+import { isInside, platform } from "./platform/index.mjs";
 
 const HOUR_MS = 3_600_000;
 // The memory probe and the one shape the swept folder may resolve to are the platform's.
@@ -51,7 +51,7 @@ const holdsLiveChild = (path, alive) =>
 /** The names directly inside `root` that a process has a file open in. */
 function namesInUse(openPaths, root) {
 	const names = new Set();
-	for (const p of openPaths) if (p.startsWith(`${root}/`)) names.add(p.slice(root.length + 1).split("/")[0]);
+	for (const p of openPaths) if (isInside(p, root)) names.add(p.slice(root.length + 1).split(/[\\/]/)[0]);
 	return names;
 }
 

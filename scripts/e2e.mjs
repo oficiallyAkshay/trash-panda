@@ -178,7 +178,8 @@ const differences = (what, seen, want) => [
 export async function main({ log = console.log, err = console.error, run = cli, job = process.platform === "linux" && process.env.GITHUB_ACTIONS === "true", waitMs = 300_000 } = {}) {
 	const problems = [];
 	const fail = (p) => (problems.push(p), err(`e2e: ${p}`));
-	const base = realpathSync(mkdtempSync(join(tmpdir(), "tp-e2e-")));
+	// The long form on Windows (no 8.3 RUNNER~1), as git prints it.
+	const base = realpathSync.native(mkdtempSync(join(tmpdir(), "tp-e2e-")));
 	let child = null;
 	let s = null;
 	try {

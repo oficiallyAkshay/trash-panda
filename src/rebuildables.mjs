@@ -329,7 +329,7 @@ async function removeAside(out, name, orig, realDir, itemFor, execImpl) {
 
 // ── uv cache ────────────────────────────────────────────────────────────────
 
-export async function pruneUvCache({ uvBin, apply = false, execImpl = execFileP }) {
+export async function pruneUvCache({ uvBin, apply = false, execImpl = execFileP, fileHolders = platform.fileHolders }) {
 	const out = empty();
 	if (!uvBin) {
 		out.skipped = "uv not found";
@@ -343,7 +343,7 @@ export async function pruneUvCache({ uvBin, apply = false, execImpl = execFileP 
 		out.skipped = "uv cache dir failed";
 		return out;
 	}
-	const holders = await platform.fileHolders(join(cacheDir, ".lock"), { execImpl });
+	const holders = await fileHolders(join(cacheDir, ".lock"), { execImpl });
 	// Windows has no cheap read of a file's holders (src/platform/win32.mjs).
 	if (holders === null) {
 		out.skipped = "lock check not available";
