@@ -428,37 +428,19 @@ test("win32-contract: schtasks registers the task with no admin, reads it back, 
 	assert.equal(win32.jobLoaded(), false);
 });
 
-test("win32-contract: the task's action runs the tick with no window and appends its output to tick.log", REAL, async () => {
+test("win32-contract: the registered task, started now, runs the tick with no window and appends its output to tick.log", REAL, async () => {
 	const dir = tmp();
 	const scriptPath = join(dir, "tick probe.mjs");
 	writeFileSync(scriptPath, "console.log(`ran ${process.argv[2]}`);\n");
-	const text = win32.jobPlist({ nodePath: process.execPath, scriptPath, tickSec: 60, dir });
-	const unxml = (s) => s.replaceAll("&quot;", '"').replaceAll("&lt;", "<").replaceAll("&gt;", ">").replaceAll("&amp;", "&");
-	const command = unxml(/<Command>([^<]*)<\/Command>/.exec(text)[1]);
-	const args = unxml(/<Arguments>([^<]*)<\/Arguments>/.exec(text)[1]);
+	const text = win32.jobPlist({ nodePath: process.execPath, scriptPath, tickSec: 3600, dir });
 	const log = join(dir, "tick.log");
-	const waitLog = () => {
-		for (let i = 0; i < 300 && !existsSync(log); i++) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);
-		return existsSync(log);
-	};
-	// Task Scheduler hands the arguments over as one command line, as written, with no console of its own.
-	const r = spawnSync(command, [args], { windowsVerbatimArguments: true, stdio: "ignore", timeout: 60_000 });
-	const byHand = waitLog();
-	// And the task itself, started at once.
-	let byTask = null;
-	if (!byHand) {
-		const file = join(dir, "task.xml");
-		try {
-			await win32.startJob({ file, text, old: null });
-			execFileSync("schtasks", ["/run", "/tn", win32.LABEL]);
-			byTask = waitLog();
-			byTask = [byTask, execFileSync("schtasks", ["/query", "/tn", win32.LABEL, "/v", "/fo", "list"], { encoding: "utf8" })];
-		} catch (e) {
-			byTask = String(e);
-		} finally {
-			await win32.stopJob(win32.LABEL);
-		}
+	try {
+		assert.equal(await win32.startJob({ file: join(dir, "task.xml"), text, old: null }), null);
+		execFileSync("schtasks", ["/run", "/tn", win32.LABEL]);
+		// conhost --headless runs only in a logon's session, as Task Scheduler starts it; a run by hand from a service exits at once.
+		for (let i = 0; i < 300 && !(existsSync(log) && readFileSync(log, "utf8").trim()); i++) await new Promise((r) => setTimeout(r, 100));
+		assert.equal(readFileSync(log, "utf8").trim(), "ran tick");
+	} finally {
+		await win32.stopJob(win32.LABEL);
 	}
-	assert.ok(byHand, JSON.stringify({ command, args, status: r.status, byTask }));
-	assert.equal(readFileSync(log, "utf8").trim(), "ran tick");
 });
