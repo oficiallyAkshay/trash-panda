@@ -7,9 +7,9 @@
  * test file imports this first), so no test reads or writes the real home.
  */
 
-import { chmodSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, parse } from "node:path";
 
 for (const name of Object.keys(process.env)) {
 	if (name.startsWith("GIT_") && name !== "GIT_CONFIG_NOSYSTEM") delete process.env[name];
@@ -21,10 +21,23 @@ delete process.env.GITHUB_TOKEN;
 // the refusal on other systems is tested with this cleared (test/platform.test.mjs).
 process.env.TRASH_PANDA_PLATFORM = "darwin";
 
-// Read by tmpdir() here and in every program a test starts.
-const root = mkdtempSync(join(tmpdir(), "trash-panda-tests-"));
+// Read by tmpdir() here and in every program a test starts. Windows reads TEMP and TMP for the temp folder and
+// USERPROFILE for the home folder. There the root is short and on the drive's top level when it may be: a
+// scratch folder's name holds a whole path, and git cannot work in a folder past 260 characters. Its long form
+// is taken (no 8.3 name such as RUNNER~1, which git never prints), so the paths a test makes and git prints match.
+const windows = process.platform === "win32";
+const shortRoot = () => {
+	try {
+		return mkdtempSync(join(parse(tmpdir()).root, "tp-"));
+	} catch {
+		return mkdtempSync(join(realpathSync.native(tmpdir()), "tp-"));
+	}
+};
+const root = windows ? realpathSync.native(shortRoot()) : mkdtempSync(join(tmpdir(), "trash-panda-tests-"));
 process.env.TMPDIR = root;
 process.env.HOME = join(root, "home");
+// A scratch folder's name holds a whole path, so its files pass Windows' 260-character limit: git is told to allow that.
+if (windows) Object.assign(process.env, { TEMP: root, TMP: root, USERPROFILE: process.env.HOME, GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "core.longpaths", GIT_CONFIG_VALUE_0: "true" });
 mkdirSync(process.env.HOME);
 
 /** A test may leave a folder nobody can list: open each one, so all of it can go. */

@@ -125,7 +125,7 @@ test("one-background-check-a-day", async () => {
 	const run = () => showNotice({ ...n, argv: [], root, dir, now: () => t });
 	assert.equal(run(), null, "no result yet: nothing shown, and nothing waited for");
 	assert.deepEqual(n.spawned[0].args, [join(root, SCRIPT), "_latest"]);
-	assert.deepEqual(n.spawned[0].opts, { detached: true, stdio: "ignore" });
+	assert.deepEqual(n.spawned[0].opts, { detached: true, windowsHide: true, stdio: "ignore" });
 	t += DAY_MS - 1;
 	run();
 	assert.equal(n.spawned.length, 1);

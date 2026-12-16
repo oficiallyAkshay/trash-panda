@@ -6,6 +6,7 @@
  */
 
 import { execFile } from "node:child_process";
+import { sep } from "node:path";
 import { promisify } from "node:util";
 
 const execFileP = promisify(execFile);
@@ -33,6 +34,9 @@ function pickNewestMerged(rows) {
  * @param {string} text
  * @returns {Array<{path:string, headSha:string|null, branch:string|null, detached:boolean, prunable:boolean, locked:boolean}>}
  */
+// git on Windows writes `C:/a/b`; the rest of the tool, and Node, write `C:\\a\\b`.
+const nativePath = (p, windows = sep === "\\") => (windows ? p.replaceAll("/", "\\") : p);
+
 export function parseWorktreePorcelain(text) {
 	const records = [];
 	let cur = null;
@@ -40,7 +44,7 @@ export function parseWorktreePorcelain(text) {
 		const line = rawLine.trimEnd();
 		if (line.startsWith("worktree ")) {
 			if (cur) records.push(cur);
-			cur = { path: line.slice("worktree ".length), headSha: null, branch: null, detached: false, prunable: false, locked: false };
+			cur = { path: nativePath(line.slice("worktree ".length)), headSha: null, branch: null, detached: false, prunable: false, locked: false };
 		} else if (!cur) {
 			// Preamble before the first `worktree ` line — nothing to attach it to.
 		} else if (line.startsWith("HEAD ")) {

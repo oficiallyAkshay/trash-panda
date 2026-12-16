@@ -13,6 +13,7 @@
  * a Mac, and the refusal tests clear it to see the real choice.
  */
 
+import { sep } from "node:path";
 import * as darwin from "./darwin.mjs";
 import * as linux from "./linux.mjs";
 import * as win32 from "./win32.mjs";
@@ -37,4 +38,18 @@ export const UNSUPPORTED_EXIT = 78;
 /** The line and exit code for a system trash-panda does not support yet; null when it is supported. */
 export function refusal(part = platform) {
 	return part.supported ? null : { line: `trash-panda: not supported on ${part.systemName} yet`, code: UNSUPPORTED_EXIT };
+}
+
+// On Windows a path may use either separator and names compare case-insensitively.
+const winKey = (p) => String(p).replaceAll("/", "\\").replace(/\\+$/, "").toLowerCase();
+
+/** True when `child` is strictly inside `root`, by the separator rules of the system the paths come from. */
+export function isInside(child, root, { windows = sep === "\\" } = {}) {
+	if (!windows) return child.startsWith(`${root}/`);
+	return winKey(child).startsWith(`${winKey(root)}\\`);
+}
+
+/** True when `p` is `root` or inside it. */
+export function within(p, root, { windows = sep === "\\" } = {}) {
+	return p === root || (windows && winKey(p) === winKey(root)) || isInside(p, root, { windows });
 }

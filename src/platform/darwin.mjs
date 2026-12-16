@@ -10,6 +10,7 @@
 
 import { execFile, execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statfsSync, writeFileSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { promisify } from "node:util";
@@ -64,7 +65,8 @@ export const TEMP_ROOT_RE = /^\/private\/var\/folders\/[^/]{2}\/[^/]+\/T$/;
 
 // ── user, paths, processes ──────────────────────────────────────────────────
 
-export const userId = () => process.getuid();
+// Guarded as Claude Code guards it: the suite runs this part on the Windows runner too, which has no getuid.
+export const userId = () => process.getuid?.() ?? 0;
 
 // APFS compares names case-insensitively, so two spellings are one folder.
 export const pathKey = (p) => String(p).toLowerCase();
@@ -85,6 +87,12 @@ export function findGh({ existsSyncImpl = existsSync } = {}) {
 export function findUv({ existsSyncImpl = existsSync } = {}) {
 	return UV_CANDIDATES.find((p) => existsSyncImpl(p)) ?? null;
 }
+
+/** The folder `npm install --global --prefix <prefix>` puts packages in. */
+export const globalModulesDir = (prefix) => join(prefix, "lib", "node_modules");
+
+/** Delete one folder and everything in it. */
+export const removeTree = (path) => rm(path, { recursive: true, force: false });
 
 /** npm run by the given Node when npm sits beside it, so a job with a bare PATH finds it. */
 export function npmCommand(nodePath) {

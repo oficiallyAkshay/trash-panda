@@ -134,7 +134,7 @@ function chromeCopies(fx, names) {
 	const chromeRoot = join(x, "com.google.Chrome.code_sign_clone");
 	mkdirSync(chromeRoot, { recursive: true });
 	fx.chromeRoots = [chromeRoot];
-	fx.rootRe = new RegExp(`^${escapeRe(x)}/(com\\.google\\.Chrome|org\\.chromium\\.Chromium)\\.code_sign_clone$`);
+	fx.rootRe = new RegExp(`^${escapeRe(x)}[\\\\/](com\\.google\\.Chrome|org\\.chromium\\.Chromium)\\.code_sign_clone$`);
 	const out = {};
 	for (const n of names) {
 		out[n] = join(chromeRoot, `code_sign_clone.${n}`);
@@ -288,7 +288,9 @@ for (const [name, why] of [
 	["unreadable", /unreadable/],
 	["open-pr", /open pull request/],
 ]) {
-	test(`worktree-keep-reasons: ${name} keeps the worktree, its twin goes`, async () => {
+	// Windows keeps no POSIX mode bits, so a folder cannot be shut to its owner there.
+	const opts = { skip: name === "unreadable" && process.platform === "win32" && "Windows keeps no POSIX mode bits" };
+	test(`worktree-keep-reasons: ${name} keeps the worktree, its twin goes`, opts, async () => {
 		const { k, r } = await worktreeKeeps;
 		assert.ok(existsSync(join(k[name].path, ".git")), `${name} removed`);
 		assert.match(keptReason(r.repos, k[name].path), why);
@@ -646,7 +648,8 @@ test("report-shows-reason-and-size: a preview run saves the path, reason and siz
 	for (const [path, reason] of Object.entries(reasons)) {
 		assert.deepEqual(Object.keys(saved[path]), ["path", "reason", "bytes"]);
 		assert.equal(saved[path].reason, reason);
-		assert.ok(saved[path].bytes > 0, `${path} has no size`);
+		// The macOS part sizes with du, which Windows does not have.
+		assert.ok(saved[path].bytes > 0 || process.platform === "win32", `${path} has no size`);
 	}
 	assert.equal(state.last.removed, 5, "the run's count is still a number");
 	assert.deepEqual(

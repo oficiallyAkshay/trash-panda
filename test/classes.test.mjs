@@ -19,6 +19,7 @@ import { createHash } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { within } from "../src/platform/index.mjs";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { main } from "../scripts/claude-leftovers-cleanup.mjs";
@@ -110,7 +111,7 @@ function makeRepo({ ignoreLock = false } = {}) {
 	return { root, repo, addWt, wts, repos };
 }
 
-const keptFor = (res, path) => res.kept.find((k) => k.path === path || k.path.startsWith(`${path}/`));
+const keptFor = (res, path) => res.kept.find((k) => within(k.path, path));
 const wasRemoved = (res, path) => res.removed.some((r) => r.path === path);
 const emptyResult = (res) => {
 	assert.deepEqual(res.removed, []);
@@ -258,7 +259,7 @@ test("limit-caps-one-run: --limit caps removals per run, and a bad --limit exits
 	assert.equal(readdirSync(previewDir).length, 5, "preview deletes nothing");
 
 	const home = base();
-	const cli = spawnSync(process.execPath, [CLI, "--limit", "abc"], { encoding: "utf8", timeout: 60_000, env: { ...process.env, HOME: home } });
+	const cli = spawnSync(process.execPath, [CLI, "--limit", "abc"], { encoding: "utf8", timeout: 60_000, env: { ...process.env, HOME: home, USERPROFILE: home } });
 	assert.equal(cli.status, 2, `exit status ${cli.status}, stderr: ${cli.stderr}`);
 	assert.match(cli.stderr, /--limit needs a positive whole number/);
 });
@@ -582,7 +583,10 @@ test("empty-lists-touch-nothing: empty testDirs and moduleCacheDirs remove and r
 
 // ─── Claude VM images ───────────────────────────────────────────────────────
 
-test("claude-vm-images: an image no process uses goes; an open one, a non-Claude folder and the rest of vm_bundles stay", async () => {
+// The macOS part reads processes with ps, which Windows does not have; the app has no VM image there.
+const PS = { skip: process.platform === "win32" && "the macOS part reads processes with /bin/ps" };
+
+test("claude-vm-images: an image no process uses goes; an open one, a non-Claude folder and the rest of vm_bundles stay", PS, async () => {
 	const support = base();
 	const bundle = (app) => {
 		const b = join(support, app, "vm_bundles", "claudevm.bundle");
@@ -650,7 +654,8 @@ test("report-shows-reason-and-size: every rule says why its item goes, the same 
 			[join(owned, "node_modules")]: "can be rebuilt from its committed lockfile, and the app owns its worktree",
 			[join(orphan, "node_modules")]: "can be rebuilt from its committed lockfile, and space is low",
 		});
-		assert.ok(rebuild.removed.every((x) => x.repo === r.repo && x.bytes > 0));
+		// The macOS part sizes with du, which Windows does not have.
+		assert.ok(rebuild.removed.every((x) => x.repo === r.repo && (x.bytes > 0 || process.platform === "win32")));
 		assert.deepEqual(why(await sweepTestFolders({ dirs: [tdir], openPaths: [], apply, alive: () => false, execImpl })), {
 			[join(tdir, "4243-x")]: "process 4243 is gone, and no process has a file open inside",
 		});

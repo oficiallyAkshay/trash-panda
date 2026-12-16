@@ -274,7 +274,7 @@ export async function startRun({ dir = trashPandaDir(), by = "hand", only = null
 	if (lockHolder(dir, { alive })) return 3;
 	let child;
 	try {
-		child = spawnImpl(process.execPath, [scriptPath, "_cleanup", "--by", by, ...(only === null ? [] : ["--only", only]), ...(limit === null ? [] : ["--limit", String(limit)])], { detached: true, stdio: ["ignore", "pipe", "ignore"] });
+		child = spawnImpl(process.execPath, [scriptPath, "_cleanup", "--by", by, ...(only === null ? [] : ["--only", only]), ...(limit === null ? [] : ["--limit", String(limit)])], { detached: true, windowsHide: true, stdio: ["ignore", "pipe", "ignore"] });
 	} catch {
 		return 1;
 	}
@@ -301,7 +301,7 @@ export function runCritical(cmd, { timeoutSec, freeGb, freePct, spawnImpl = spaw
 		};
 		let child;
 		try {
-			child = spawnImpl(cmd[0], cmd.slice(1), { detached: true, stdio: "ignore", env: { ...process.env, TRASH_PANDA_FREE_GB: String(freeGb), TRASH_PANDA_FREE_PCT: String(freePct) } });
+			child = spawnImpl(cmd[0], cmd.slice(1), { detached: true, windowsHide: true, stdio: "ignore", env: { ...process.env, TRASH_PANDA_FREE_GB: String(freeGb), TRASH_PANDA_FREE_PCT: String(freePct) } });
 		} catch {
 			resolve({ code: null, timedOut });
 			return;
@@ -510,7 +510,7 @@ export function sessionStart({ dir = trashPandaDir(), session = null, spawnImpl 
 		const settings = loadSettings(dir);
 		if (settings.triggers.sessionStart.on) {
 			const env = session === null ? {} : { env: { ...process.env, [SESSION_ENV]: session } };
-			spawnImpl(process.execPath, [scriptPath, "run", "--by", "sessionStart"], { detached: true, stdio: "ignore", ...env }).unref();
+			spawnImpl(process.execPath, [scriptPath, "run", "--by", "sessionStart"], { detached: true, windowsHide: true, stdio: "ignore", ...env }).unref();
 		}
 	} catch {
 		// a cleanup never blocks a session

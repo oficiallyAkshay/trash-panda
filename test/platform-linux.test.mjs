@@ -15,17 +15,19 @@ import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { test } from "node:test";
+import { test as nodeTest } from "node:test";
 import { fileURLToPath } from "node:url";
 import * as linux from "../src/platform/linux.mjs";
 
+// The made-up /proc needs POSIX links and modes, so this file's tests skip on Windows.
+const test = process.platform === "win32" ? (name, ...rest) => nodeTest(name, { skip: "the Linux part's tests need POSIX links and modes" }, rest.at(-1)) : nodeTest;
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const onLinux = process.platform === "linux";
 const REAL = { skip: !onLinux && "real calls need Linux" };
 // A folder nobody else may read stays readable to root, so the refusal cases need another user.
-const NOT_ROOT = { skip: process.getuid() === 0 && "root reads every file" };
+const NOT_ROOT = { skip: process.getuid?.() === 0 && "root reads every file" };
 const tmp = () => realpathSync(mkdtempSync(join(tmpdir(), "tp-linux-")));
-const UID = process.getuid();
+const UID = process.getuid?.();
 
 /** A made-up /proc: `procs` maps a pid to { stat, cwd, exe, fds, maps, cmdline, closed }. */
 function fakeProc(procs, { btime = "btime 1000\n" } = {}) {
