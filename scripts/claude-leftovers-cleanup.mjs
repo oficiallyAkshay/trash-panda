@@ -213,6 +213,7 @@ async function runCommand(argv, d) {
 		const setup = d[command] ?? (await import("../src/setup.mjs"))[command];
 		const result = await setup({ home: homedir(), dir: d.dir, scriptPath: d.scriptPath, tickSec: readSettings(settingsPath(d.dir)).settings.tickSec });
 		for (const problem of result.problems) d.err(problem);
+		for (const note of result.notes ?? []) d.log(note);
 		// Asked once, only in a terminal; an update's setup and a headless one stay off.
 		if (command === "setup" && result.ok && d.stdin.isTTY && d.stdout.isTTY && shouldAsk(d.dir)) {
 			const answer = await d.askMetrics();

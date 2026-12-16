@@ -88,14 +88,22 @@ command and exit code.
 
 ## Install
 
-Needs macOS and Node 22 or later. It is macOS only: it uses launchd, the macOS temporary folder
-and the Claude desktop app's records. On Linux and Windows every command says it is not supported yet
-and exits with code 78.
+Needs Node 22 or later, and one of these systems:
+
+- **macOS**: in daily use.
+- **Linux**: verified in CI. On GitHub's Ubuntu runner the full suite passes, contract tests make the
+  real calls (`/proc`, `statfs`, `systemctl --user`, `loginctl`), and an end-to-end run cleans a seeded
+  home for real. The job is a systemd user timer; setup says whether lingering is on, since without it
+  the job stops at logout. These do not exist on Linux: Chrome's temporary copies (Chrome makes them on
+  macOS only), the per-user temp folder of the temp-entries rule, and the Mac menu bar app. The Claude
+  desktop app's records are read from `~/.config/Claude`; with no app there, the worktree rules keep
+  every copy ("app not installed").
+- **Windows**: not supported yet. Every command says so and exits with code 78.
 
 1. Install the `@oficiallyakshay/trash-panda` package globally with npm. The command it adds is
    `trash-panda`.
-2. Run its setup command, which adds one launchd job and one session-start hook and starts in
-   preview.
+2. Run its setup command, which adds one background job (launchd on macOS, a systemd user timer on
+   Linux) and one session-start hook and starts in preview.
 3. See what a cleanup would remove: run trash-panda with no command. This deletes nothing, whatever
    the settings say.
 4. When the report looks right, turn preview off in the settings file. The triggers then clean on

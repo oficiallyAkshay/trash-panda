@@ -269,6 +269,8 @@ function chromeCopyKeeps(path, { openPaths, procs }) {
  */
 async function sweepChromeCopies({ roots, look: first, probe, apply = false, rootRe = CHROME_ROOT_RE, uid = platform.userId(), execImpl = execFileP }) {
 	const out = { removed: [], kept: [], errors: 0, bytes: 0, skipped: null };
+	// Chrome makes these copies on macOS only.
+	if (roots === null) return { ...out, skipped: "not on this system" };
 	if (!Array.isArray(first.openPaths) || !Array.isArray(first.procs)) {
 		out.skipped = Array.isArray(first.openPaths) ? PROCESSES_FAILED : OPEN_FILES_FAILED;
 		return out;
@@ -352,6 +354,8 @@ async function sweepVmImages({ roots, look, probe, apply = false, uid = platform
 
 /** The app's worktree registry entries, or `{ ok:false }` with why the rule is off. */
 export function readWorktreeRegistry(path = CLAUDE_WORKTREE_REGISTRY) {
+	// The platform names no registry when the app's data folder is not there.
+	if (path === null) return { ok: false, reason: "app not installed" };
 	let parsed;
 	try {
 		parsed = JSON.parse(readFileSync(path, "utf8"));

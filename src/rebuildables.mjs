@@ -36,6 +36,8 @@ const empty = () => ({ removed: [], kept: [], errors: 0, bytes: 0, skipped: null
 const inside = (p, root) => p === root || p.startsWith(`${root}/`);
 export const LOCKFILES = ["package-lock.json", "npm-shrinkwrap.json", "yarn.lock", "pnpm-lock.yaml", "bun.lock", "bun.lockb"];
 const ASIDE = ".trash-panda-aside-";
+// A process whose open files could not be read may be inside (src/platform/linux.mjs).
+const UNREADABLE_INSIDE = "a process that could not be read may be inside";
 
 export const { findUv } = platform;
 const { OPEN_FILES_FAILED } = platform;
@@ -174,7 +176,8 @@ export async function sweepRebuildables({ repos, listedPaths = [], cwds, openPat
 function testVerdict(path, pid, alive, open) {
 	if (!Array.isArray(open)) return OPEN_FILES_FAILED;
 	if (alive(pid)) return `process ${pid} is running`;
-	return open.some((o) => inside(o, path)) ? "a process has a file open inside" : true;
+	if (open.some((o) => inside(o, path))) return "a process has a file open inside";
+	return open.unreadableMayBeIn?.(path) ? UNREADABLE_INSIDE : true;
 }
 
 export async function sweepTestFolders({ dirs, openPaths, apply = false, limit = Number.POSITIVE_INFINITY, alive = isAlive, execImpl = execFileP }) {
@@ -416,7 +419,8 @@ export async function sweepPlaywright({ root, repos = [], openPaths, apply = fal
 	const verdict = (path, name, open) => {
 		if (!Array.isArray(open)) return OPEN_FILES_FAILED;
 		if (needed.has(name)) return "needed by an installed playwright";
-		return open.some((o) => inside(o, path)) ? "in use" : true;
+		if (open.some((o) => inside(o, path))) return "in use";
+		return open.unreadableMayBeIn?.(path) ? UNREADABLE_INSIDE : true;
 	};
 	for (const ent of readdirSync(realRoot, { withFileTypes: true })) {
 		const m = !ent.name.startsWith(".") && ent.isDirectory() ? /^([a-z_]+)-(\d+)$/.exec(ent.name) : null;
