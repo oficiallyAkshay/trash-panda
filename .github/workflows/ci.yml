@@ -171,6 +171,13 @@ jobs:
         with:
           node-version: 22
       - run: npm ci --ignore-scripts --no-audit
+      # On Linux the end-to-end check installs the real systemd job; lingering starts this user's systemd manager.
+      - if: runner.os == 'Linux'
+        name: A systemd user manager for the job check
+        run: |
+          sudo loginctl enable-linger "$(id -un)"
+          for _ in $(seq 1 50); do [ -S "/run/user/$(id -u)/bus" ] && break; sleep 0.2; done
+          echo "XDG_RUNTIME_DIR=/run/user/$(id -u)" >> "$GITHUB_ENV"
       - name: This system's checks, with TMPDIR set to an empty folder that must be empty again at the end
         # npm turns on Node's compile cache, which writes to the temp folder; the check is for what the suite leaves.
         env:
