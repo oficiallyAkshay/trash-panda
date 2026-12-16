@@ -329,6 +329,18 @@ ${args}
 `;
 }
 
+/** The job file's text, or null when it is missing. */
+export function readJob(file) {
+	try {
+		return readFileSync(file, "utf8");
+	} catch {
+		return null;
+	}
+}
+
+/** Delete the job file. */
+export const removeJob = (file) => rmSync(file);
+
 /** The real launchctl; `execImpl` is only swapped by a test. */
 export function defaultLaunchctl(args, execImpl = execFileSync) {
 	execImpl(LAUNCHCTL_BIN, args, { stdio: "ignore" });

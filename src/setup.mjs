@@ -269,7 +269,7 @@ export async function setup({ home, dir, nodePath = process.execPath, scriptPath
 	if (claude.problem) return refuse([claude.problem]);
 	const plist = plistPath(home);
 	const want = jobPlist({ nodePath, scriptPath, tickSec: tickSec ?? readSettings(settingsPath(dir)).settings.tickSec, dir });
-	const old = readText(plist);
+	const old = platform.readJob(plist);
 	let changed = false;
 	if (old !== want) {
 		const problem = await platform.startJob({ file: plist, text: want, old, ...job });
@@ -305,7 +305,8 @@ export async function setup({ home, dir, nodePath = process.execPath, scriptPath
 	};
 	if (writeIfDifferent(setupFile, jsonText(record))) changed = true;
 	if (changed) await refreshLiveImpl({ dir });
-	return { ok: true, changed, problems: [] };
+	// Linux says whether lingering keeps the job running after logout.
+	return { ok: true, changed, problems: [], ...(platform.jobNotes ? { notes: platform.jobNotes(job) } : {}) };
 }
 
 /** Run `setup` again with the saved command, so a new `tickSec` reaches the job; nothing when not set up. */
@@ -330,6 +331,7 @@ export function wiring({ home, ...job }) {
  */
 export async function appLogin({ on, home, appDirs = platform.appDirs(home), ...job }) {
 	const item = appPlistPath(home);
+	if (item === null) return on ? refuse([`The app is for macOS only; there is none for ${platform.systemName}`]) : { ok: true, changed: false, problems: [] };
 	if (!on) {
 		if (!existsSync(item)) return { ok: true, changed: false, problems: [] };
 		await platform.stopJob(APP_LABEL, job);
@@ -354,7 +356,7 @@ export async function remove({ home, dir, refreshLiveImpl = defaultRefreshLive, 
 	const plist = plistPath(home);
 	if (existsSync(plist)) {
 		await platform.stopJob(LABEL, job);
-		rmSync(plist);
+		platform.removeJob(plist);
 		changed = true;
 	}
 	if (claude.obj && removeHook(claude.obj, created)) {

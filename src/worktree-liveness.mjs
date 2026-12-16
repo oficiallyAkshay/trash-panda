@@ -21,11 +21,14 @@ export const { LSOF_BIN, parseLsofCwds, liveCwds } = platform;
 
 /**
  * Pure: `true` when any cwd is `dir` or inside it, `false` when none is,
- * `null` when the cwd list itself is unknown. Compares against both the path
+ * `null` when the cwd list itself is unknown or a process that could not be
+ * read may be inside. Compares against both the path
  * as given and its resolved form, since the list holds resolved paths.
  */
 export function dirHasLiveCwd(cwds, dir, { realpathImpl = realpathSync } = {}) {
 	if (!Array.isArray(cwds)) return null;
+	// A process whose working folder could not be read may be inside (src/platform/linux.mjs).
+	if (cwds.unreadableMayBeIn?.(dir)) return null;
 	const roots = new Set([dir.replace(/\/+$/, "")]);
 	try {
 		roots.add(realpathImpl(dir).replace(/\/+$/, ""));

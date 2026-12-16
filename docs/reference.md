@@ -28,7 +28,7 @@ when the bin is not on `PATH`.
 
 `--apply` is the old spelling of `run`, and `--session-start` the old spelling of `session-start`.
 
-On a system trash-panda does not support yet (Linux and Windows today), every command only prints `trash-panda: not supported on <system> yet` and exits with code 78.
+On a system trash-panda does not support yet (Windows today), every command only prints `trash-panda: not supported on <system> yet` and exits with code 78.
 
 ### Classes for `--only`
 
@@ -188,6 +188,12 @@ the missing file to `tick.log`, and the hook stays silent. `setup` refuses a com
 folder or npx's cache, since the job would stop when that folder is cleaned. `setup` and `remove` never
 replace another hook or a setting the person has, and doing either twice changes nothing more. The hook has
 the matcher `startup`, so a resume, a clear or a compaction starts nothing.
+
+On Linux, `setup` writes a systemd user service and timer, `~/.config/systemd/user/trash-panda-tick.service`
+and `trash-panda-tick.timer`, and starts the timer with `systemctl --user`: it fires `tickSec` after it starts
+and then `tickSec` after each tick. `setup` also says whether lingering is on (`loginctl`); without it the job
+stops at logout, and `loginctl enable-linger` turns it on. `remove` disables the timer and deletes both files.
+`app on` is refused on Linux: the Mac app has no Linux build.
 
 `app on` writes the Mac app's login item, `~/Library/LaunchAgents/io.github.trash-panda.app.plist`, which
 opens `Trash Panda.app` (from `/Applications` or `~/Applications`) at login. `app off` removes that file
