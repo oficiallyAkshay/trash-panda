@@ -328,7 +328,8 @@ test("the test root goes even when a test left a shut folder in it", () => {
 	const code = `import { mkdirSync, mkdtempSync, writeFileSync, chmodSync } from "node:fs"; import { tmpdir } from "node:os"; import { join } from "node:path"; await import(${JSON.stringify(pathToFileURL(join(HERE, "_lib", "hermetic-env.mjs")).href)}); const d = mkdtempSync(join(tmpdir(), "x-")); mkdirSync(join(d, "shut")); writeFileSync(join(d, "shut", "f"), "x"); chmodSync(join(d, "shut"), 0); process.stdout.write(d); process.exit(3);`;
 	const res = spawnSync(process.execPath, ["--input-type=module", "-e", code], { encoding: "utf8", env: { ...process.env, TMPDIR: temp, TEMP: temp, TMP: temp } });
 	assert.equal(res.status, 3, res.stderr);
-	assert.ok(res.stdout.startsWith(temp), res.stdout);
+	// On Windows the root sits on the drive's top level when it may (a short path for git), not under TEMP.
+	if (process.platform !== "win32") assert.ok(res.stdout.startsWith(temp), res.stdout);
 	assert.throws(() => lstatSync(res.stdout));
 	assert.deepEqual(readdirSync(temp), []);
 });

@@ -439,5 +439,9 @@ test("win32-contract: the task's action runs the tick with no window and appends
 	// Task Scheduler hands the arguments over as one command line, as written.
 	const r = spawnSync(command, [args], { windowsVerbatimArguments: true, encoding: "utf8", timeout: 60_000 });
 	assert.equal(r.status, 0, r.stderr);
-	assert.equal(readFileSync(join(dir, "tick.log"), "utf8").trim(), "ran tick");
+	// conhost may hand the command on and return before it ends: wait for the log.
+	const log = join(dir, "tick.log");
+	for (let i = 0; i < 100 && !existsSync(log); i++) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);
+	assert.ok(existsSync(log), JSON.stringify({ command, args, r: [r.status, r.stdout, r.stderr], direct: spawnSync(args.split(" ").slice(1)[0], [args.split(" ").slice(2).join(" ")], { windowsVerbatimArguments: true, encoding: "utf8" }).status, logThen: existsSync(log) }));
+	assert.equal(readFileSync(log, "utf8").trim(), "ran tick");
 });

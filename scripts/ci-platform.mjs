@@ -57,12 +57,12 @@ export function main({ log = console.log, err = console.error, part = platform, 
 		if (!problems.length) log(`refusal check: ${REFUSAL_COMMANDS.length} commands exit ${want.code} with "${want.line}"`);
 		return problems.length ? 1 : 0;
 	}
-	const suiteOk = run(...SUITE);
+	if (!run(...SUITE)) return 1;
 	if (!exists(E2E)) {
 		log("end-to-end check skipped: scripts/e2e.mjs does not exist yet");
 		return 0;
 	}
-	return run(process.execPath, [E2E]) && suiteOk ? 0 : 1;
+	return run(process.execPath, [E2E]) ? 0 : 1;
 }
 
 /** True when `argv1` (the started script) is this file, through any link; false when it is no file. */
