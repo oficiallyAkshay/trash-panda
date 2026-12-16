@@ -19,6 +19,7 @@ import { createHash } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { within } from "../src/platform/index.mjs";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { main } from "../scripts/claude-leftovers-cleanup.mjs";
@@ -110,7 +111,7 @@ function makeRepo({ ignoreLock = false } = {}) {
 	return { root, repo, addWt, wts, repos };
 }
 
-const keptFor = (res, path) => res.kept.find((k) => k.path === path || k.path.startsWith(`${path}/`));
+const keptFor = (res, path) => res.kept.find((k) => within(k.path, path));
 const wasRemoved = (res, path) => res.removed.some((r) => r.path === path);
 const emptyResult = (res) => {
 	assert.deepEqual(res.removed, []);
@@ -258,7 +259,7 @@ test("limit-caps-one-run: --limit caps removals per run, and a bad --limit exits
 	assert.equal(readdirSync(previewDir).length, 5, "preview deletes nothing");
 
 	const home = base();
-	const cli = spawnSync(process.execPath, [CLI, "--limit", "abc"], { encoding: "utf8", timeout: 60_000, env: { ...process.env, HOME: home } });
+	const cli = spawnSync(process.execPath, [CLI, "--limit", "abc"], { encoding: "utf8", timeout: 60_000, env: { ...process.env, HOME: home, USERPROFILE: home } });
 	assert.equal(cli.status, 2, `exit status ${cli.status}, stderr: ${cli.stderr}`);
 	assert.match(cli.stderr, /--limit needs a positive whole number/);
 });

@@ -28,7 +28,8 @@ const windows = process.platform === "win32";
 const root = mkdtempSync(join(windows ? realpathSync.native(tmpdir()) : tmpdir(), "trash-panda-tests-"));
 process.env.TMPDIR = root;
 process.env.HOME = join(root, "home");
-if (windows) Object.assign(process.env, { TEMP: root, TMP: root, USERPROFILE: process.env.HOME });
+// A scratch folder's name holds a whole path, so its files pass Windows' 260-character limit: git is told to allow that.
+if (windows) Object.assign(process.env, { TEMP: root, TMP: root, USERPROFILE: process.env.HOME, GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "core.longpaths", GIT_CONFIG_VALUE_0: "true" });
 mkdirSync(process.env.HOME);
 
 /** A test may leave a folder nobody can list: open each one, so all of it can go. */

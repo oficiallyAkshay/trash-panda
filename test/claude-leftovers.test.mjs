@@ -41,7 +41,7 @@ import { execFile, execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { isBuiltin } from "node:module";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { CHROME_ROOT_RE, PS_BIN, chromeCopyRoots, claudeScratchName, findGh, largestFolders, runLeftoversCleanup, summaryLine, sweepScratch } from "../src/claude-leftovers.mjs";
@@ -601,7 +601,7 @@ test("the largest-folders scan returns the top three of a code folder's top leve
 		writeFileSync(join(root, name, "f"), "x".repeat(kb * 1024));
 	}
 	const top = await largestFolders(root);
-	assert(top.map((t) => t.path.split("/").pop()).join(",") === "two,three,four", JSON.stringify(top));
+	assert(top.map((t) => basename(t.path)).join(",") === "two,three,four", JSON.stringify(top));
 });
 
 // ─── summary ──────────────────────────────────────────────────────────────

@@ -187,7 +187,7 @@ test("setup-and-remove-keep-the-persons-settings", async () => {
 	assert.doesNotMatch(xml, /KeepAlive/);
 	assert.match(xml, /<key>PATH<\/key>\s*<string>\/usr\/bin:\/bin:\/usr\/sbin:\/sbin<\/string>/);
 	assert.match(xml, new RegExp(`<key>Label</key>\\s*<string>${LABEL}</string>`));
-	assert.match(xml, /<string>\/d\/tick\.log<\/string>/);
+	assert.ok(xml.includes(`<string>${join("/d", "tick.log")}</string>`), xml);
 	const args = plistArgs(xml);
 	assert.deepEqual([args[0], args[1], args[3], args[4]], ["/bin/sh", "-c", NODE, "/a/b & c.mjs"]);
 	assert.equal(args.length, 5);
@@ -451,7 +451,7 @@ test("app-off-and-on-touch-only-the-apps-login-item", async () => {
 	assert.match(off.text, /no longer opens at login/);
 	assert.equal(existsSync(appPlistPath(e.home)), false);
 	assert.equal(readFileSync(e.plist, "utf8"), job);
-	assert.deepEqual(e.calls, [`bootout gui/${process.getuid()}/${APP_LABEL}`]);
+	assert.deepEqual(e.calls, [`bootout gui/${process.getuid?.() ?? 0}/${APP_LABEL}`]);
 	assert.ok(e.calls.every((c) => !c.includes(LABEL)));
 	// On again restores the same item; a bad word is the usage line.
 	assert.equal((await go("app", "on")).code, 0);
@@ -503,7 +503,7 @@ test("config-tickSec-reaches-the-job", async () => {
 	const xml = readFileSync(e.plist, "utf8");
 	assert.match(xml, /<key>StartInterval<\/key>\s*<integer>1200<\/integer>/);
 	assert.deepEqual(plistArgs(xml).slice(-2), [NODE, e.opts.scriptPath], "the saved command stays");
-	assert.equal(e.calls.at(-1), `bootstrap gui/${process.getuid()} ${e.plist}`);
+	assert.equal(e.calls.at(-1), `bootstrap gui/${process.getuid?.() ?? 0} ${e.plist}`);
 
 	// reading the setting runs nothing
 	const calls = e.calls.length;

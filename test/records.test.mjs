@@ -170,7 +170,7 @@ test("session-name: the hook input is never waited for", async () => {
 	const home = mkdtempSync(join(tmpdir(), "tp-rec-home-"));
 	mkdirSync(join(home, ".trash-panda"));
 	writeFileSync(join(home, ".trash-panda", "settings.json"), '{"triggers": {"sessionStart": {"on": false}}}');
-	const child = spawn(process.execPath, [fileURLToPath(new URL("../scripts/claude-leftovers-cleanup.mjs", import.meta.url)), "session-start"], { env: { ...process.env, HOME: home }, stdio: ["pipe", "ignore", "ignore"] });
+	const child = spawn(process.execPath, [fileURLToPath(new URL("../scripts/claude-leftovers-cleanup.mjs", import.meta.url)), "session-start"], { env: { ...process.env, HOME: home, USERPROFILE: home }, stdio: ["pipe", "ignore", "ignore"] });
 	const code = await new Promise((resolve) => child.on("close", resolve));
 	child.stdin.destroy();
 	assert.equal(code, 0);

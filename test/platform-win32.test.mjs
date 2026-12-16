@@ -419,7 +419,7 @@ test("win32-contract: schtasks registers the task with no admin, reads it back, 
 		assert.equal(await win32.startJob({ file, text, old: null }), null);
 		assert.equal(win32.jobLoaded(), true);
 		const query = execFileSync("schtasks", ["/query", "/tn", win32.LABEL, "/xml"], { encoding: "utf8" });
-		assert.match(query, /<Interval>PT60M<\/Interval>/);
+		assert.match(query, /<Interval>(PT60M|PT1H)<\/Interval>/, "Task Scheduler may write 60 minutes as one hour");
 		assert.match(query, /conhost\.exe/);
 		assert.equal(win32.otherJobs().some((j) => j.label.includes("trash-panda-tick")), false, "ours is not another job");
 	} finally {
