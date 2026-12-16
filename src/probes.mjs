@@ -9,7 +9,7 @@ import { lstatSync, readdirSync, realpathSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { platform } from "./platform/index.mjs";
+import { platform, within } from "./platform/index.mjs";
 
 // The system calls (free space, folder size, the open-file list) are the platform's.
 export const { DATA_VOLUME, diskSpace, duBytes, openFilePaths } = platform;
@@ -65,10 +65,10 @@ export async function git(args, execImpl) {
 /** True when a remote of the copy at `path` is a folder on this disk at or under `dir`. */
 async function remoteIsUnder(path, remote, dir, execImpl) {
 	const url = (await git(["-C", path, "remote", "get-url", remote], execImpl)).trim();
-	// A host (`scheme://` or `host:path`) is somewhere else.
-	if (!url.startsWith("file://") && /^[^/]+:/.test(url)) return false;
+	// A host (`scheme://` or `host:path`) is somewhere else; a Windows drive path (`C:\\repo`) is here.
+	if (!url.startsWith("file://") && /^[^/]+:/.test(url) && !/^[A-Za-z]:[\\/]/.test(url)) return false;
 	const real = realpathSync(url.startsWith("file://") ? fileURLToPath(url) : resolve(path, url));
-	return real === dir || real.startsWith(`${dir}/`);
+	return within(real, dir);
 }
 
 /**

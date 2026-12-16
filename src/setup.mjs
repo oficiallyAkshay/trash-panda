@@ -19,7 +19,7 @@ import { LOCKFILES } from "./rebuildables.mjs";
 import { APP_NAME } from "./metrics.mjs";
 import { readSettings, settingsPath } from "./settings.mjs";
 import { dirHasLiveCwd, liveCwds } from "./worktree-liveness.mjs";
-import { platform } from "./platform/index.mjs";
+import { platform, within } from "./platform/index.mjs";
 
 // The background job: its names, files and loader are the platform's.
 export const { APP_LABEL, LABEL, appPlistPath, defaultLaunchctl, jobPlist, plistPath } = platform;
@@ -28,11 +28,11 @@ const OUR_SCRIPT_RE = /claude-leftovers-cleanup\.mjs'$/;
 const WANTED = ["node_modules"];
 
 // Folders the system or npx empties; a job that points into one stops when it is cleaned.
-const TEMP_ROOTS = [...(platform.tempRoots?.() ?? []), tmpdir()].map((r) => r.replace(/\/+$/, ""));
+const TEMP_ROOTS = [...(platform.tempRoots?.() ?? []), tmpdir()].map((r) => r.replace(/[\\/]+$/, ""));
 
 /** Whether `path` (or the file it resolves to) is in a temporary folder or npx's cache. */
 export function isTemporary(path) {
-	const under = (p) => p.split("/").includes("_npx") || TEMP_ROOTS.some((r) => p === r || p.startsWith(`${r}/`));
+	const under = (p) => p.split(/[\\/]/).includes("_npx") || TEMP_ROOTS.some((r) => within(p, r));
 	let real = path;
 	try {
 		real = realpathSync(path);
@@ -183,7 +183,7 @@ function repoReason(repo, { cwds, jobs, execImpl }) {
 	if (!ignore.split("\n").some((l) => l.trim() === "node_modules" || l.trim() === "/node_modules")) return "the committed .gitignore has no node_modules line that ignores a link";
 	if (!Array.isArray(cwds)) return "cannot tell which sessions are open";
 	const worktrees = [join(repo, ".claude", "worktrees"), join(real, ".claude", "worktrees")];
-	const outside = cwds.filter((c) => !worktrees.some((w) => c === w || c.startsWith(`${w}/`)));
+	const outside = cwds.filter((c) => !worktrees.some((w) => within(c, w)));
 	if (dirHasLiveCwd(outside, repo) || dirHasLiveCwd(outside, real)) return "a session is open in the main checkout";
 	for (const job of jobs) {
 		if (job.text.includes(repo) || job.text.includes(real)) return `${job.label} names this repo`;

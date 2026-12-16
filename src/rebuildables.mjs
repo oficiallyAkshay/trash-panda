@@ -28,12 +28,12 @@ import { dirname, isAbsolute, join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { commitsMissingFromLiveRemote, diskSpace, duBytes, git, openFilePaths, pathKeys, removeDirectChild, stillGoes } from "./probes.mjs";
 import { dirHasLiveCwd, liveCwds } from "./worktree-liveness.mjs";
-import { platform } from "./platform/index.mjs";
+import { platform, within } from "./platform/index.mjs";
 
 const execFileP = promisify(execFile);
 
 const empty = () => ({ removed: [], kept: [], errors: 0, bytes: 0, skipped: null });
-const inside = (p, root) => p === root || p.startsWith(`${root}/`);
+const inside = within;
 export const LOCKFILES = ["package-lock.json", "npm-shrinkwrap.json", "yarn.lock", "pnpm-lock.yaml", "bun.lock", "bun.lockb"];
 const ASIDE = ".trash-panda-aside-";
 // A process whose open files could not be read may be inside (src/platform/linux.mjs).

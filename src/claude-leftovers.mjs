@@ -82,7 +82,7 @@ import { DEFAULTS, readSettings } from "./settings.mjs";
 import { sweepTempEntries, tempReport } from "./temp-entries.mjs";
 import { commitsBeyondMergedHead, mergedPrInfo, openPrCount, parseWorktreePorcelain } from "./worktree-git.mjs";
 import { dirHasLiveCwd, liveCwds } from "./worktree-liveness.mjs";
-import { platform } from "./platform/index.mjs";
+import { isInside, platform, within } from "./platform/index.mjs";
 
 export { commitsMissingFromLiveRemote, diskSpace, removeDirectChild, stillGoes };
 
@@ -157,8 +157,6 @@ const RECHECK_REASON = "changed before the delete";
 
 // ── small fs helpers ────────────────────────────────────────────────────────
 
-const isInside = (child, root) => child.startsWith(`${root}/`);
-const within = (p, root) => p === root || isInside(p, root);
 
 /**
  * Why a folder's own tree keeps it, or null: a `.git` below its top (a nested

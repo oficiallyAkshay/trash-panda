@@ -64,7 +64,8 @@ export const TEMP_ROOT_RE = /^\/private\/var\/folders\/[^/]{2}\/[^/]+\/T$/;
 
 // ── user, paths, processes ──────────────────────────────────────────────────
 
-export const userId = () => process.getuid();
+// Guarded as Claude Code guards it: the suite runs this part on the Windows runner too, which has no getuid.
+export const userId = () => process.getuid?.() ?? 0;
 
 // APFS compares names case-insensitively, so two spellings are one folder.
 export const pathKey = (p) => String(p).toLowerCase();
