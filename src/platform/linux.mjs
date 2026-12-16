@@ -7,9 +7,12 @@
  * FAIL CLOSED. /proc that cannot be read gives null ("could not verify"), and
  * every caller treats null like "in use". A process whose working folder or
  * open files this user may not read (another user's, or one that blocks
- * reading) is in use for each folder it may be in: any folder when it is ours
- * or one of our processes started it (sudo), else each folder another user can
- * reach (`unreadableMayBeIn`).
+ * reading) is in use for each folder it may be in (`unreadableMayBeIn`): each
+ * folder another user can reach; and when one of our readable processes
+ * started it (sudo, an agent that hides its files), also any folder when it
+ * has a terminal (a person there may change folder), else the folder our
+ * process was in. One with no readable process of ours above it (the
+ * `systemd --user` manager, a system service) is placed like another user's.
  */
 
 import { execFileSync } from "node:child_process";
@@ -85,15 +88,16 @@ const TICKS_PER_SEC = 100;
 const gone = (e) => e?.code === "ENOENT" || e?.code === "ESRCH";
 const denied = (e) => e?.code === "EACCES" || e?.code === "EPERM";
 
-/** `{ ppid, comm, startTicks }` from one /proc/<pid>/stat text; throws when it does not parse. */
+/** `{ ppid, comm, tty, startTicks }` from one /proc/<pid>/stat text (tty 0: no terminal); throws when it does not parse. */
 export function parseStat(text) {
 	const open = text.indexOf("(");
 	const close = text.lastIndexOf(")");
 	const fields = text.slice(close + 2).split(" ");
 	const ppid = Number(fields[1]);
+	const tty = Number(fields[4]);
 	const startTicks = Number(fields[19]);
-	if (open < 0 || close < open || !Number.isInteger(ppid) || !Number.isInteger(startTicks)) throw new Error("unreadable stat");
-	return { ppid, comm: text.slice(open + 1, close), startTicks };
+	if (open < 0 || close < open || !Number.isInteger(ppid) || !Number.isInteger(tty) || !Number.isInteger(startTicks)) throw new Error("unreadable stat");
+	return { ppid, comm: text.slice(open + 1, close), tty, startTicks };
 }
 
 /** True when another user cannot reach `dir`: a folder on its path is ours and shut to others (our own group aside). */
@@ -124,15 +128,19 @@ export function isPrivate(dir, { uid = userId(), gid = process.getgid(), statImp
  * when /proc itself could not be read.
  */
 function scanProc(read, { procRoot = PROC, uid = userId(), gid = process.getgid(), statImpl = statSync } = {}) {
-	const owners = new Map();
+	const procs = new Map();
 	const unreadable = [];
 	const out = [];
 	try {
 		for (const pid of readdirSync(procRoot).filter((n) => /^\d+$/.test(n))) {
 			const dir = join(procRoot, pid);
 			try {
-				owners.set(pid, { uid: statImpl(dir).uid, ppid: String(parseStat(readFileSync(join(dir, "stat"), "utf8")).ppid) });
+				const { ppid, tty } = parseStat(readFileSync(join(dir, "stat"), "utf8"));
+				const info = { uid: statImpl(dir).uid, ppid: String(ppid), tty, readable: false, cwd: null };
+				procs.set(pid, info);
 				out.push(...read(dir, pid));
+				info.readable = true;
+				info.cwd = link(join(dir, "cwd"));
 			} catch (e) {
 				if (gone(e)) continue;
 				if (!denied(e)) return null;
@@ -142,28 +150,50 @@ function scanProc(read, { procRoot = PROC, uid = userId(), gid = process.getgid(
 	} catch {
 		return null;
 	}
-	// Ours, or started by one of ours (sudo): it may be in any folder.
-	const startedByUs = (pid) => {
-		for (let p = pid, n = 0; owners.has(p) && n < 1000; p = owners.get(p).ppid, n++) if (owners.get(p).uid === uid) return true;
-		return false;
+	// Where each unreadable process may be beyond the folders others reach: "any",
+	// the working folder of the readable process of ours that started it, or nowhere more.
+	const places = unreadable.map((pid) => {
+		let terminal = false;
+		for (let p = pid, n = 0; procs.has(p) && n < 1000; p = procs.get(p).ppid, n++) {
+			const info = procs.get(p);
+			if (info.readable) return info.uid !== uid ? null : terminal || !info.cwd ? "any" : info.cwd;
+			terminal ||= info.tty !== 0;
+		}
+		return null;
+	});
+	const anywhere = places.includes("any");
+	const starts = places.filter((c) => c && c !== "any");
+	const inside = (c, d) => c === d || c.startsWith(d.endsWith("/") ? d : `${d}/`);
+	const mayBeIn = (d) => {
+		if (unreadable.length === 0) return false;
+		if (anywhere || !isPrivate(d, { uid, gid, statImpl })) return true;
+		const real = realOr(resolve(d));
+		return starts.some((c) => inside(c, real) || inside(c, resolve(d)));
 	};
-	const anywhere = unreadable.some(startedByUs);
-	const mayBeIn = (d) => unreadable.length > 0 && (anywhere || !isPrivate(d, { uid, gid, statImpl }));
-	Object.defineProperty(out, "unreadable", { value: unreadable.map((pid) => ({ pid, ours: startedByUs(pid), chain: chainOf(pid, owners, procRoot) })) });
+	Object.defineProperty(out, "unreadable", { value: unreadable.map((pid, i) => ({ pid, place: places[i], chain: chainOf(pid, procs, procRoot) })) });
 	return Object.defineProperty(out, "unreadableMayBeIn", { value: mayBeIn });
 }
 
-// DIAGNOSTIC (temporary): each unreadable process's ancestors as uid:comm.
-function chainOf(pid, owners, procRoot) {
+// DIAGNOSTIC (temporary): each unreadable process's ancestors as pid/uid/tty:comm.
+function chainOf(pid, procs, procRoot) {
 	const parts = [];
-	for (let p = pid, n = 0; owners.has(p) && n < 50; p = owners.get(p).ppid, n++) {
+	for (let p = pid, n = 0; procs.has(p) && n < 50; p = procs.get(p).ppid, n++) {
 		let comm = "?";
 		try {
 			comm = parseStat(readFileSync(join(procRoot, p, "stat"), "utf8")).comm;
 		} catch {}
-		parts.push(`${p}/${owners.get(p).uid}:${comm}`);
+		parts.push(`${p}/${procs.get(p).uid}/${procs.get(p).tty}:${comm}`);
 	}
 	return parts.join(" < ");
+}
+
+/** The real path of `p`, or `p` when it is gone. */
+function realOr(p) {
+	try {
+		return realpathSync(p);
+	} catch {
+		return p;
+	}
 }
 
 /** The target of the link at `p`, or null when it is gone. */

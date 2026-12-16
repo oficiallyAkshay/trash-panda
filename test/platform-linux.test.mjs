@@ -48,12 +48,12 @@ function fakeProc(procs, { btime = "btime 1000\n" } = {}) {
 }
 
 // One stat line: pid (comm) state ppid ... starttime (field 22).
-const statLine = (pid, comm, ppid, start = 500) => `${pid} (${comm}) S ${ppid} ${Array.from({ length: 17 }, () => "0").join(" ")} ${start} 0 0\n`;
+const statLine = (pid, comm, ppid, start = 500, tty = 0) => `${pid} (${comm}) S ${ppid} 0 0 ${tty} ${Array.from({ length: 14 }, () => "0").join(" ")} ${start} 0 0\n`;
 
 // ── the made-up /proc ───────────────────────────────────────────────────────
 
 test("linux-stat: the comm may hold spaces and brackets; a line that does not parse throws", () => {
-	assert.deepEqual(linux.parseStat(statLine(7, "my (odd) proc", 3, 4321)), { ppid: 3, comm: "my (odd) proc", startTicks: 4321 });
+	assert.deepEqual(linux.parseStat(statLine(7, "my (odd) proc", 3, 4321, 34817)), { ppid: 3, comm: "my (odd) proc", tty: 34817, startTicks: 4321 });
 	assert.throws(() => linux.parseStat("garbage"), /unreadable stat/);
 });
 
@@ -96,16 +96,37 @@ test("linux-unreadable: another user's process may be in each folder others can 
 	assert.deepEqual(await linux.fileHolders(join(priv, ".lock"), { procRoot: root, statImpl }), []);
 });
 
-test("linux-unreadable: a process we started (sudo) or one of ours that blocks reading may be in any folder", NOT_ROOT, async () => {
+test("linux-unreadable: one our process started (sudo) may be in any folder with a terminal, else in our process's folder", NOT_ROOT, async () => {
 	const priv = tmp();
 	chmodSync(priv, 0o700);
-	// 300 runs as root, started by our 100: sudo from our shell.
-	const sudo = fakeProc({ 100: { stat: statLine(100, "sh", 1), cwd: "/w" }, 300: { stat: statLine(300, "sudo", 100), closed: true } });
-	const asRoot = (p) => (p === join(sudo, "300") ? { uid: 0 } : statSync(p));
-	assert.equal((await linux.openFilePaths({ procRoot: sudo, statImpl: asRoot })).unreadableMayBeIn(priv), true);
-	// 400 is ours, but its files cannot be read.
-	const own = fakeProc({ 400: { stat: statLine(400, "agent", 1), closed: true } });
-	assert.equal((await linux.openFilePaths({ procRoot: own })).unreadableMayBeIn(priv), true);
+	const work = join(priv, "work");
+	mkdirSync(work);
+	const other = tmp();
+	chmodSync(other, 0o700);
+	const asRoot = (root, pids) => (p) => (pids.some((pid) => p === join(root, pid)) ? { uid: 0 } : statSync(p));
+	// 300 runs as root, started by our shell 100 at a terminal: sudo -s, which may cd anywhere.
+	const tty = fakeProc({ 100: { stat: statLine(100, "sh", 1, 500, 34817), cwd: work }, 300: { stat: statLine(300, "sudo", 100, 500, 34817), closed: true } });
+	assert.equal((await linux.openFilePaths({ procRoot: tty, statImpl: asRoot(tty, ["300"]) })).unreadableMayBeIn(other), true);
+	// No terminal (an agent's sudo, sudo -> its command): in the folder our process 100 was in, and below.
+	const bg = fakeProc({ 100: { stat: statLine(100, "agent", 1), cwd: work }, 300: { stat: statLine(300, "sudo", 100), closed: true }, 301: { stat: statLine(301, "job", 300), closed: true } });
+	const open = await linux.openFilePaths({ procRoot: bg, statImpl: asRoot(bg, ["300", "301"]) });
+	assert.equal(open.unreadableMayBeIn(priv), true, "the folder holding our process's folder");
+	assert.equal(open.unreadableMayBeIn(work), true, "our process's folder");
+	assert.equal(open.unreadableMayBeIn(other), false, "a private folder elsewhere");
+	// 400 is ours and hides its files, started by our shell 100 at a terminal.
+	const own = fakeProc({ 100: { stat: statLine(100, "sh", 1, 500, 34817), cwd: work }, 400: { stat: statLine(400, "agent", 100, 500, 34817), closed: true } });
+	assert.equal((await linux.openFilePaths({ procRoot: own })).unreadableMayBeIn(other), true);
+});
+
+test("linux-unreadable: one of ours with no readable process of ours above it (systemd --user) is placed like another user's", NOT_ROOT, async () => {
+	const priv = tmp();
+	chmodSync(priv, 0o700);
+	// 1 is root's and unreadable; 1353 (systemd --user) and 1389 ((sd-pam)) are ours and hide their files.
+	const root = fakeProc({ 1: { stat: statLine(1, "systemd", 0), closed: true }, 1353: { stat: statLine(1353, "systemd", 1), closed: true }, 1389: { stat: statLine(1389, "(sd-pam)", 1353), closed: true } });
+	const statImpl = (p) => (p === join(root, "1") ? { uid: 0 } : statSync(p));
+	const open = await linux.openFilePaths({ procRoot: root, statImpl });
+	assert.equal(open.unreadableMayBeIn(priv), false);
+	assert.equal(open.unreadableMayBeIn("/"), true);
 });
 
 test("linux-private: a folder is private when one folder on its path is ours and shut to others", () => {
