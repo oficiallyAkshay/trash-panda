@@ -149,7 +149,21 @@ function scanProc(read, { procRoot = PROC, uid = userId(), gid = process.getgid(
 	};
 	const anywhere = unreadable.some(startedByUs);
 	const mayBeIn = (d) => unreadable.length > 0 && (anywhere || !isPrivate(d, { uid, gid, statImpl }));
+	Object.defineProperty(out, "unreadable", { value: unreadable.map((pid) => ({ pid, ours: startedByUs(pid), chain: chainOf(pid, owners, procRoot) })) });
 	return Object.defineProperty(out, "unreadableMayBeIn", { value: mayBeIn });
+}
+
+// DIAGNOSTIC (temporary): each unreadable process's ancestors as uid:comm.
+function chainOf(pid, owners, procRoot) {
+	const parts = [];
+	for (let p = pid, n = 0; owners.has(p) && n < 50; p = owners.get(p).ppid, n++) {
+		let comm = "?";
+		try {
+			comm = parseStat(readFileSync(join(procRoot, p, "stat"), "utf8")).comm;
+		} catch {}
+		parts.push(`${p}/${owners.get(p).uid}:${comm}`);
+	}
+	return parts.join(" < ");
 }
 
 /** The target of the link at `p`, or null when it is gone. */

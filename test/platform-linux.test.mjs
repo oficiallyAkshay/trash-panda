@@ -363,7 +363,7 @@ test("linux-contract: /proc names the working folder and the open file of a live
 		const cwds = await linux.liveCwds();
 		assert.ok(cwds.includes(dir), "the working folder is listed");
 		assert.ok(cwds.includes(realpathSync(process.cwd())), "this test's own working folder is listed");
-		assert.equal(cwds.unreadableMayBeIn(dir), false, "no other user reaches a private folder");
+		assert.equal(cwds.unreadableMayBeIn(dir), false, `no other user reaches a private folder; unreadable: ${JSON.stringify(cwds.unreadable)}`);
 		const open = await linux.openFilePaths();
 		assert.ok(open.includes(file), "the open file is listed");
 		assert.ok(open.includes(realpathSync(process.execPath)), "the running program is listed");
