@@ -25,6 +25,7 @@ import { homedir, tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { platform, within } from "../src/platform/index.mjs";
+import { lockHolder } from "../src/triggers.mjs";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const CLI = join(ROOT, "scripts", "claude-leftovers-cleanup.mjs");
@@ -263,7 +264,8 @@ export async function main({ log = console.log, err = console.error, run = cli, 
 			const before = history(s.dir).length;
 			const started = run(["run", "--only", cls], s.env);
 			if (started.status !== 0) fail(`run --only ${cls} exited ${started.status}: ${started.stderr.trim()}`);
-			for (const until = Date.now() + waitMs; started.status === 0 && history(s.dir).length === before && Date.now() < until; ) await sleep(200);
+			// The run writes its history line, then lets go of the lock: wait for both before the next start.
+			for (const until = Date.now() + waitMs; started.status === 0 && (history(s.dir).length === before || lockHolder(s.dir)) && Date.now() < until; ) await sleep(200);
 			const last = history(s.dir).length > before ? history(s.dir).at(-1) : { removed: "no history line", errors: "no history line" };
 			if (last.removed !== Object.keys(go).length || last.errors !== 0) fail(`run --only ${cls}: removed ${last.removed} with ${last.errors} errors, want ${Object.keys(go).length} with 0`);
 			for (const p of Object.keys(go).filter((p) => existsSync(p))) fail(`run --only ${cls}: ${p} is still there`);

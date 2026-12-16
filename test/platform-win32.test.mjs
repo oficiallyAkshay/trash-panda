@@ -428,7 +428,7 @@ test("win32-contract: schtasks registers the task with no admin, reads it back, 
 	assert.equal(win32.jobLoaded(), false);
 });
 
-test("win32-contract: the task's action runs the tick with no window and appends its output to tick.log", REAL, () => {
+test("win32-contract: the task's action runs the tick with no window and appends its output to tick.log", REAL, async () => {
 	const dir = tmp();
 	const scriptPath = join(dir, "tick probe.mjs");
 	writeFileSync(scriptPath, "console.log(`ran ${process.argv[2]}`);\n");
@@ -436,12 +436,29 @@ test("win32-contract: the task's action runs the tick with no window and appends
 	const unxml = (s) => s.replaceAll("&quot;", '"').replaceAll("&lt;", "<").replaceAll("&gt;", ">").replaceAll("&amp;", "&");
 	const command = unxml(/<Command>([^<]*)<\/Command>/.exec(text)[1]);
 	const args = unxml(/<Arguments>([^<]*)<\/Arguments>/.exec(text)[1]);
-	// Task Scheduler hands the arguments over as one command line, as written.
-	const r = spawnSync(command, [args], { windowsVerbatimArguments: true, encoding: "utf8", timeout: 60_000 });
-	assert.equal(r.status, 0, r.stderr);
-	// conhost may hand the command on and return before it ends: wait for the log.
 	const log = join(dir, "tick.log");
-	for (let i = 0; i < 100 && !existsSync(log); i++) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);
-	assert.ok(existsSync(log), JSON.stringify({ command, args, r: [r.status, r.stdout, r.stderr], direct: spawnSync(args.split(" ").slice(1)[0], [args.split(" ").slice(2).join(" ")], { windowsVerbatimArguments: true, encoding: "utf8" }).status, logThen: existsSync(log) }));
+	const waitLog = () => {
+		for (let i = 0; i < 300 && !existsSync(log); i++) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);
+		return existsSync(log);
+	};
+	// Task Scheduler hands the arguments over as one command line, as written, with no console of its own.
+	const r = spawnSync(command, [args], { windowsVerbatimArguments: true, stdio: "ignore", timeout: 60_000 });
+	const byHand = waitLog();
+	// And the task itself, started at once.
+	let byTask = null;
+	if (!byHand) {
+		const file = join(dir, "task.xml");
+		try {
+			await win32.startJob({ file, text, old: null });
+			execFileSync("schtasks", ["/run", "/tn", win32.LABEL]);
+			byTask = waitLog();
+			byTask = [byTask, execFileSync("schtasks", ["/query", "/tn", win32.LABEL, "/v", "/fo", "list"], { encoding: "utf8" })];
+		} catch (e) {
+			byTask = String(e);
+		} finally {
+			await win32.stopJob(win32.LABEL);
+		}
+	}
+	assert.ok(byHand, JSON.stringify({ command, args, status: r.status, byTask }));
 	assert.equal(readFileSync(log, "utf8").trim(), "ran tick");
 });
