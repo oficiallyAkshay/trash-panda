@@ -14,7 +14,7 @@ import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync,
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { removeDirectChild, runLeftoversCleanup, summaryLine, userTempDir } from "../src/claude-leftovers.mjs";
 import { DEFAULTS, readSettings } from "../src/settings.mjs";
 import { TEMP_ROOT_RE, TOP_BIN, fseventsdMb, sweepTempEntries } from "../src/temp-entries.mjs";
@@ -205,7 +205,8 @@ test("a link is removed as a link, and its target stays", async () => {
 });
 
 test("an entry that fails to delete is kept and counted, and the pass goes on", async (t) => {
-	if (process.getuid() === 0) return t.skip("root can delete everything");
+	if (process.getuid?.() === 0) return t.skip("root can delete everything");
+	if (process.platform === "win32") return t.skip("Windows keeps no POSIX mode bits, so the folder cannot be shut");
 	const { root, at } = scene(["job-a", "job-stuck", "job-z"]);
 	mkdirSync(join(at("job-stuck"), "shut"));
 	writeFileSync(join(at("job-stuck"), "shut", "f"), "x");
@@ -233,7 +234,7 @@ test("an entry that fails to delete is kept and counted, and the pass goes on", 
 test("only the user's own temp folder is swept", async () => {
 	const { root, at } = scene(["job-a"]);
 	assert.match((await sweep(root, { rootRe: TEMP_ROOT_RE })).out.skipped, /not the user temp folder/);
-	assert.match((await sweep(root, { uid: process.getuid() + 1 })).out.skipped, /not owned by this user/);
+	assert.match((await sweep(root, { uid: (process.getuid?.() ?? 0) + 1 })).out.skipped, /not owned by this user/);
 	assert.equal((await sweep(null)).out.skipped, "no user temp folder");
 	assert.match((await sweep(join(root, "none"))).out.skipped, /unreadable/);
 	assert.ok(existsSync(at("job-a")));
@@ -324,10 +325,11 @@ test("the temp settings have defaults, and a prefix that matches everything or l
 
 test("the test root goes even when a test left a shut folder in it", () => {
 	const temp = newRoot();
-	const code = `import { mkdirSync, mkdtempSync, writeFileSync, chmodSync } from "node:fs"; import { tmpdir } from "node:os"; import { join } from "node:path"; await import(${JSON.stringify(join(HERE, "_lib", "hermetic-env.mjs"))}); const d = mkdtempSync(join(tmpdir(), "x-")); mkdirSync(join(d, "shut")); writeFileSync(join(d, "shut", "f"), "x"); chmodSync(join(d, "shut"), 0); process.stdout.write(d); process.exit(3);`;
-	const res = spawnSync(process.execPath, ["--input-type=module", "-e", code], { encoding: "utf8", env: { ...process.env, TMPDIR: temp } });
+	const code = `import { mkdirSync, mkdtempSync, writeFileSync, chmodSync } from "node:fs"; import { tmpdir } from "node:os"; import { join } from "node:path"; await import(${JSON.stringify(pathToFileURL(join(HERE, "_lib", "hermetic-env.mjs")).href)}); const d = mkdtempSync(join(tmpdir(), "x-")); mkdirSync(join(d, "shut")); writeFileSync(join(d, "shut", "f"), "x"); chmodSync(join(d, "shut"), 0); process.stdout.write(d); process.exit(3);`;
+	const res = spawnSync(process.execPath, ["--input-type=module", "-e", code], { encoding: "utf8", env: { ...process.env, TMPDIR: temp, TEMP: temp, TMP: temp } });
 	assert.equal(res.status, 3, res.stderr);
-	assert.ok(res.stdout.startsWith(temp), res.stdout);
+	// On Windows the root sits on the drive's top level when it may (a short path for git), not under TEMP.
+	if (process.platform !== "win32") assert.ok(res.stdout.startsWith(temp), res.stdout);
 	assert.throws(() => lstatSync(res.stdout));
 	assert.deepEqual(readdirSync(temp), []);
 });

@@ -98,12 +98,21 @@ Needs Node 22 or later, and one of these systems:
   macOS only), the per-user temp folder of the temp-entries rule, and the Mac menu bar app. The Claude
   desktop app's records are read from `~/.config/Claude`; with no app there, the worktree rules keep
   every copy ("app not installed").
-- **Windows**: not supported yet. Every command says so and exits with code 78.
+- **Windows**: verified in CI. On GitHub's Windows runner the full suite passes, contract tests make the
+  real calls (the rename check, PowerShell, `statfs`, `schtasks`, `taskkill`, npm run by Node), and an
+  end-to-end run cleans a seeded home for real. The job is a per-user Task Scheduler task that runs with
+  no window and needs no admin rights; it runs while you are logged on. Windows has no cheap read of
+  another program's working folder or open files, so a folder counts as in use when Windows refuses to
+  rename it. These do not exist on Windows: Chrome's temporary copies, the per-user temp folder of the
+  temp-entries rule, the uv cache prune (the lock check is not available), shared `node_modules` for new
+  worktrees (Claude Code is not confirmed to link them with a junction) and the Mac menu bar app. The Claude
+  desktop app's records are read from `%APPDATA%\Claude`; with no app there, the worktree rules keep every
+  copy ("app not installed").
 
 1. Install the `@oficiallyakshay/trash-panda` package globally with npm. The command it adds is
    `trash-panda`.
 2. Run its setup command, which adds one background job (launchd on macOS, a systemd user timer on
-   Linux) and one session-start hook and starts in preview.
+   Linux, a scheduled task on Windows) and one session-start hook and starts in preview.
 3. See what a cleanup would remove: run trash-panda with no command. This deletes nothing, whatever
    the settings say.
 4. When the report looks right, turn preview off in the settings file. The triggers then clean on

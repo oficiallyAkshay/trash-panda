@@ -98,10 +98,11 @@ test('the test job runs scripts/ci-platform.mjs on macOS, Linux and Windows, and
   assert.doesNotMatch(workflow, /^ {2}macos:$/m);
 });
 
-// Each system's checks run with TMPDIR set to an empty folder, and fail when anything is left in it.
+// Each system's checks run with the temp folder set to an empty folder (TMPDIR, and TEMP and TMP on Windows), and
+// fail when anything is left in it.
 test('each system runs its checks in an empty temp folder and fails when they leave anything there', () => {
   assert.match(jobText('test'), /^ {10}NODE_DISABLE_COMPILE_CACHE: '1'$/m, 'npm\'s compile cache would land in the temp folder');
-  assert.match(jobText('test'), /^ {10}TMPDIR=\$\(mktemp -d\)\n {10}export TMPDIR\n {10}node scripts\/ci-platform\.mjs\n {10}left=\$\(ls -A "\$TMPDIR"\)\n {10}if \[ -n "\$left" \]; then .*exit 1; fi$/m);
+  assert.match(jobText('test'), /^ {10}TMPDIR=\$\(mktemp -d\)\n {10}export TMPDIR\n {10}if \[ "\$RUNNER_OS" = Windows \]; then TEMP=\$\(cygpath -w "\$TMPDIR"\); TMP=\$TEMP; export TEMP TMP; fi\n {10}node scripts\/ci-platform\.mjs\n {10}left=\$\(ls -A "\$TMPDIR"\)\n {10}if \[ -n "\$left" \]; then .*exit 1; fi$/m);
 });
 
 test('the Swift step runs only on macOS, and only when node-matrix reports that mac/ changed', () => {
