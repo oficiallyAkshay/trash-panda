@@ -112,6 +112,7 @@ test("linux-unreadable: one our process started (sudo) may be in any folder with
 	const open = await linux.openFilePaths({ procRoot: bg, statImpl: asRoot(bg, ["300", "301"]) });
 	assert.equal(open.unreadableMayBeIn(priv), true, "the folder holding our process's folder");
 	assert.equal(open.unreadableMayBeIn(work), true, "our process's folder");
+	assert.equal(open.unreadableMayBeIn(join(work, "gone")), false, "a folder below it that is gone");
 	assert.equal(open.unreadableMayBeIn(other), false, "a private folder elsewhere");
 	// 400 is ours and hides its files, started by our shell 100 at a terminal.
 	const own = fakeProc({ 100: { stat: statLine(100, "sh", 1, 500, 34817), cwd: work }, 400: { stat: statLine(400, "agent", 100, 500, 34817), closed: true } });
@@ -384,7 +385,7 @@ test("linux-contract: /proc names the working folder and the open file of a live
 		const cwds = await linux.liveCwds();
 		assert.ok(cwds.includes(dir), "the working folder is listed");
 		assert.ok(cwds.includes(realpathSync(process.cwd())), "this test's own working folder is listed");
-		assert.equal(cwds.unreadableMayBeIn(dir), false, `no other user reaches a private folder; unreadable: ${JSON.stringify(cwds.unreadable)}`);
+		assert.equal(cwds.unreadableMayBeIn(dir), false, "no other user reaches a private folder");
 		const open = await linux.openFilePaths();
 		assert.ok(open.includes(file), "the open file is listed");
 		assert.ok(open.includes(realpathSync(process.execPath)), "the running program is listed");

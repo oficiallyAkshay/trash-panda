@@ -170,21 +170,7 @@ function scanProc(read, { procRoot = PROC, uid = userId(), gid = process.getgid(
 		const real = realOr(resolve(d));
 		return starts.some((c) => inside(c, real) || inside(c, resolve(d)));
 	};
-	Object.defineProperty(out, "unreadable", { value: unreadable.map((pid, i) => ({ pid, place: places[i], chain: chainOf(pid, procs, procRoot) })) });
 	return Object.defineProperty(out, "unreadableMayBeIn", { value: mayBeIn });
-}
-
-// DIAGNOSTIC (temporary): each unreadable process's ancestors as pid/uid/tty:comm.
-function chainOf(pid, procs, procRoot) {
-	const parts = [];
-	for (let p = pid, n = 0; procs.has(p) && n < 50; p = procs.get(p).ppid, n++) {
-		let comm = "?";
-		try {
-			comm = parseStat(readFileSync(join(procRoot, p, "stat"), "utf8")).comm;
-		} catch {}
-		parts.push(`${p}/${procs.get(p).uid}/${procs.get(p).tty}:${comm}`);
-	}
-	return parts.join(" < ");
 }
 
 /** The real path of `p`, or `p` when it is gone. */
