@@ -203,10 +203,11 @@ test("mark-events: each fall under a mark and each return is one line, with its 
 	} finally {
 		chmodSync(locked, 0o755);
 	}
-	// A record file that cannot be appended to is itself named in the errors.
-	mkdirSync(join(locked, "events.jsonl"));
-	recordCrossings(locked, { disk: disk(5), settings: DEFAULTS, now: NOW });
-	assert.equal(lines(locked, "errors.jsonl")[0].command, "events");
+	// A record file that cannot be appended to is itself named in the errors (a new folder: Windows ignores the mode above).
+	const broken = newDir();
+	mkdirSync(join(broken, "events.jsonl"));
+	recordCrossings(broken, { disk: disk(5), settings: DEFAULTS, now: NOW });
+	assert.equal(lines(broken, "errors.jsonl")[0].command, "events");
 });
 
 test("stats-command: falls, time under each mark, runs per trigger, space per kind, keep reasons and runs that freed nothing", async () => {

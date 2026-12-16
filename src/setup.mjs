@@ -199,6 +199,7 @@ export async function sharedPackages({ home, repos = [], cwds, launchAgentsDir, 
 	const reg = readWorktreeRegistry(platform.worktreeRegistryPath(home));
 	const fromRegistry = reg.ok ? reg.entries.map((e) => e.baseRepo).filter((r) => typeof r === "string") : [];
 	const all = [...new Set([...fromRegistry, ...repos])];
+	if (platform.sharedPackagesSkip) return { set: [], skipped: all.map((repo) => ({ repo, reason: platform.sharedPackagesSkip })) };
 	const live = cwds !== undefined ? cwds : all.length ? await liveCwds() : null;
 	const out = { set: [], skipped: [] };
 	const jobs = all.length ? platform.otherJobs({ home, launchAgentsDir }) : [];

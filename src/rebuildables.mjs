@@ -344,6 +344,11 @@ export async function pruneUvCache({ uvBin, apply = false, execImpl = execFileP 
 		return out;
 	}
 	const holders = await platform.fileHolders(join(cacheDir, ".lock"), { execImpl });
+	// Windows has no cheap read of a file's holders (src/platform/win32.mjs).
+	if (holders === null) {
+		out.skipped = "lock check not available";
+		return out;
+	}
 	if (holders.length) {
 		out.holders = holders;
 		out.skipped = `cache lock held by ${holders.map((h) => `${h.pid} ${h.command}`).join(", ")}; a long-running server installed with uv tool install holds no cache lock`;

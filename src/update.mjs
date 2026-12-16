@@ -22,7 +22,7 @@
 
 import { execFile, spawn } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { basename, dirname, isAbsolute, join } from "node:path";
+import { basename, delimiter, dirname, isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { styleText } from "node:util";
 import { readSettings, settingsPath, trashPandaDir } from "./settings.mjs";
@@ -65,7 +65,7 @@ export const { npmCommand } = platform;
 
 /** Run a program; never throws. `{ code, stdout, stderr }`. */
 export function execRun(cmd, args) {
-	const env = { ...process.env, NO_UPDATE_NOTIFIER: "1", PATH: `${dirname(process.execPath)}:${process.env.PATH ?? ""}` };
+	const env = { ...process.env, NO_UPDATE_NOTIFIER: "1", PATH: `${dirname(process.execPath)}${delimiter}${process.env.PATH ?? ""}` };
 	return new Promise((resolve) => {
 		execFile(cmd, args, { env, maxBuffer: 64 * 1024 * 1024 }, (e, stdout, stderr) => {
 			resolve({ code: e ? (Number.isInteger(e.code) ? e.code : 1) : 0, stdout: String(stdout), stderr: String(stderr) });
@@ -151,7 +151,7 @@ export function showNotice({ argv = [], root = packageRoot, dir = trashPandaDir(
 		if (!(now() - Date.parse(record.checkedAt) < DAY_MS)) {
 			// Stamped before the start, so a check with no answer also counts for the day.
 			writeUpdateJson(dir, { checkedAt: new Date(now()).toISOString() });
-			spawnImpl(process.execPath, [scriptOf(root), "_latest"], { detached: true, stdio: "ignore" }).unref();
+			spawnImpl(process.execPath, [scriptOf(root), "_latest"], { detached: true, windowsHide: true, stdio: "ignore" }).unref();
 		}
 		if (!VERSION_RE.test(record.latest) || !isNewer(record.latest, version)) return null;
 		const message = noticeText({ current: version, latest: record.latest, record });
@@ -236,7 +236,7 @@ async function updateLocked({ dir, root, auto, exec, alive, now, log, err }) {
 	let keepStaging = false; // staging holds the only installed copy
 	try {
 		step(await exec(npm, [...npmArgs, "install", "--global", "--prefix", staging, "--ignore-scripts", "--no-audit", "--no-fund", `${name}@${latest}`]), "install");
-		const fresh = join(staging, "lib", "node_modules", name);
+		const fresh = join(platform.globalModulesDir(staging), name);
 		const freshScript = scriptOf(fresh);
 		const check = JSON.parse(step(await exec(nodePath, [freshScript, "_check"]), "check").stdout);
 		if (check.version !== latest) throw new Error(`the new copy says it is ${check.version}`);
@@ -299,6 +299,6 @@ export function maybeAutoUpdate({ dir = trashPandaDir(), root = packageRoot, now
 	const last = Date.parse(readUpdateJson(dir).autoAt);
 	if (now() - last < DAY_MS) return false;
 	writeUpdateJson(dir, { autoAt: new Date(now()).toISOString() });
-	spawnImpl(nodePath, [scriptPath, "update", "--auto"], { detached: true, stdio: "ignore" }).unref();
+	spawnImpl(nodePath, [scriptPath, "update", "--auto"], { detached: true, windowsHide: true, stdio: "ignore" }).unref();
 	return true;
 }

@@ -6,7 +6,6 @@
  */
 
 import { lstatSync, readdirSync, realpathSync } from "node:fs";
-import { rm } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { platform, within } from "./platform/index.mjs";
@@ -31,7 +30,7 @@ export async function removeDirectChild(path, realRoot, { lstat = lstatSync } = 
 	const real = realpathSync(path);
 	if (dirname(real) !== realRoot) throw new Error("escapes its root");
 	if (holdsOtherVolume(real, lstat(realRoot).dev, lstat)) throw new Error("holds another volume");
-	await rm(real, { recursive: true, force: false });
+	await platform.removeTree(real);
 }
 
 /**

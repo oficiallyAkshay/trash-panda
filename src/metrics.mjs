@@ -184,7 +184,7 @@ const scriptPath = join(dirname(dirname(fileURLToPath(import.meta.url))), "scrip
 /** Start the sender in its own process; false when it could not start. Never throws. */
 function startSender(args, spawnImpl) {
 	try {
-		const child = spawnImpl(process.execPath, [scriptPath, "_metrics", ...args], { detached: true, stdio: "ignore" });
+		const child = spawnImpl(process.execPath, [scriptPath, "_metrics", ...args], { detached: true, windowsHide: true, stdio: "ignore" });
 		child.on("error", () => {});
 		child.unref();
 		return true;
