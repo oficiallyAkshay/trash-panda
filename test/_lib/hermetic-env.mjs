@@ -9,7 +9,7 @@
 
 import { chmodSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, parse } from "node:path";
 
 for (const name of Object.keys(process.env)) {
 	if (name.startsWith("GIT_") && name !== "GIT_CONFIG_NOSYSTEM") delete process.env[name];
@@ -22,10 +22,18 @@ delete process.env.GITHUB_TOKEN;
 process.env.TRASH_PANDA_PLATFORM = "darwin";
 
 // Read by tmpdir() here and in every program a test starts. Windows reads TEMP and TMP for the temp folder and
-// USERPROFILE for the home folder, and its temp folder may be named in 8.3 short form (RUNNER~1), which git
-// never prints: the long form is taken there, so the paths a test makes and the paths git prints are the same.
+// USERPROFILE for the home folder. There the root is short and on the drive's top level when it may be: a
+// scratch folder's name holds a whole path, and git cannot work in a folder past 260 characters. Its long form
+// is taken (no 8.3 name such as RUNNER~1, which git never prints), so the paths a test makes and git prints match.
 const windows = process.platform === "win32";
-const root = mkdtempSync(join(windows ? realpathSync.native(tmpdir()) : tmpdir(), "trash-panda-tests-"));
+const shortRoot = () => {
+	try {
+		return mkdtempSync(join(parse(tmpdir()).root, "tp-"));
+	} catch {
+		return mkdtempSync(join(realpathSync.native(tmpdir()), "tp-"));
+	}
+};
+const root = windows ? realpathSync.native(shortRoot()) : mkdtempSync(join(tmpdir(), "trash-panda-tests-"));
 process.env.TMPDIR = root;
 process.env.HOME = join(root, "home");
 // A scratch folder's name holds a whole path, so its files pass Windows' 260-character limit: git is told to allow that.

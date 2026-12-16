@@ -427,3 +427,17 @@ test("win32-contract: schtasks registers the task with no admin, reads it back, 
 	}
 	assert.equal(win32.jobLoaded(), false);
 });
+
+test("win32-contract: the task's action runs the tick with no window and appends its output to tick.log", REAL, () => {
+	const dir = tmp();
+	const scriptPath = join(dir, "tick probe.mjs");
+	writeFileSync(scriptPath, "console.log(`ran ${process.argv[2]}`);\n");
+	const text = win32.jobPlist({ nodePath: process.execPath, scriptPath, tickSec: 60, dir });
+	const unxml = (s) => s.replaceAll("&quot;", '"').replaceAll("&lt;", "<").replaceAll("&gt;", ">").replaceAll("&amp;", "&");
+	const command = unxml(/<Command>([^<]*)<\/Command>/.exec(text)[1]);
+	const args = unxml(/<Arguments>([^<]*)<\/Arguments>/.exec(text)[1]);
+	// Task Scheduler hands the arguments over as one command line, as written.
+	const r = spawnSync(command, [args], { windowsVerbatimArguments: true, encoding: "utf8", timeout: 60_000 });
+	assert.equal(r.status, 0, r.stderr);
+	assert.equal(readFileSync(join(dir, "tick.log"), "utf8").trim(), "ran tick");
+});

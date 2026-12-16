@@ -98,7 +98,8 @@ test("e2e-update: update runs from a global install made by npm through Node; a 
 	const run = (cmd, args) => (calls.push([cmd, ...args]), { status: 0, stdout: args.includes("pack") ? "notice\ntp-1.0.0.tgz\n" : "trash-panda 1.0.0 is the newest version.\n", stderr: "" });
 	checkUpdate({ fail: ok.err, log: ok.log, base, env: {}, run });
 	assert.equal(calls.length, 3);
-	assert.deepEqual(calls[0].slice(0, 2), platform.npmCommand(process.execPath).slice(0, 2), "npm runs as the platform runs it");
+	const npm = platform.npmCommand(process.execPath);
+	assert.deepEqual(calls[0].slice(0, npm.length), npm, "npm runs as the platform runs it");
 	assert.ok(calls[1].includes(join(base, "tp-1.0.0.tgz")));
 	assert.match(calls[2].at(-2), /@oficiallyakshay[\\/]trash-panda[\\/]scripts[\\/]claude-leftovers-cleanup\.mjs$/);
 	assert.match(ok.lines[0], /^update: trash-panda 1\.0\.0 is the newest version\. \(npm ran as /);
