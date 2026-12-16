@@ -14,7 +14,7 @@ test("the command works when it runs through a symlink, as from the npm bin fold
 	try {
 		const link = join(dir, "trash-panda");
 		symlinkSync(script, link);
-		const out = execFileSync(process.execPath, [link, "--version"], { encoding: "utf8", env: { ...process.env, HOME: dir } });
+		const out = execFileSync(process.execPath, [link, "--version"], { encoding: "utf8", env: { ...process.env, HOME: dir, USERPROFILE: dir } });
 		assert.match(out, new RegExp(version.replaceAll(".", "\\.")));
 	} finally {
 		rmSync(dir, { recursive: true, force: true });

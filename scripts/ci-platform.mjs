@@ -3,7 +3,7 @@
  * scripts/ci-platform.mjs — the CI entry for one operating system.
  *
  * On a system the platform module (src/platform/) supports, it runs the full
- * suite (`npm test`) and then the end-to-end check `scripts/e2e.mjs` once that
+ * suite (`node --test`, as `npm test` does, with no shell) and then the end-to-end check `scripts/e2e.mjs` once that
  * file exists; until then it says the step is skipped. On any other system it
  * runs the command line and checks the clean refusal: exit code 78 and the line
  * `trash-panda: not supported on <system> yet`, for each command below.
@@ -22,8 +22,9 @@ const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const CLI = join(ROOT, "scripts", "claude-leftovers-cleanup.mjs");
 const E2E = join(ROOT, "scripts", "e2e.mjs");
 // The report, a run by hand, the scheduled tick, the hook, setup and the version: each must refuse.
-// The full suite, the first step on a supported system.
-export const SUITE = ["npm", ["test"]];
+// The full suite, the first step on a supported system: `npm test` run by Node itself, since npm runs the
+// script with cmd.exe on Windows. Its environment is the script's (package.json).
+export const SUITE = [process.execPath, ["--test", "test/*.test.mjs"], { TRASH_PANDA_PLATFORM: "darwin" }];
 export const REFUSAL_COMMANDS = [[], ["run"], ["tick"], ["session-start"], ["setup"], ["--version"]];
 
 const runCli = (args) => spawnSync(process.execPath, [...process.execArgv, CLI, ...args], { cwd: ROOT, encoding: "utf8", timeout: 60_000 });
@@ -43,9 +44,8 @@ export function refusalProblems(part = platform, { run = runCli, commands = REFU
 }
 
 /** Run one step with its output shown; true when it exited 0. */
-export function step(cmd, args) {
-	// npm is npm.cmd on Windows, which Node starts only through a shell.
-	const r = spawnSync(cmd, args, { cwd: ROOT, stdio: "inherit", shell: process.platform === "win32" });
+export function step(cmd, args, env = {}) {
+	const r = spawnSync(cmd, args, { cwd: ROOT, stdio: "inherit", env: { ...process.env, ...env } });
 	return r.status === 0;
 }
 

@@ -128,7 +128,7 @@ test("triggers-work-together-and-each-can-be-off", async () => {
 	writeJson(dir, "settings.json", {});
 	sessionStart({ dir, spawnImpl, log: () => {}, scriptPath: "/s.mjs" });
 	assert.deepEqual(spawned[0].slice(0, 2), [process.execPath, ["/s.mjs", "run", "--by", "sessionStart"]]);
-	assert.deepEqual(spawned[0][2], { detached: true, stdio: "ignore" });
+	assert.deepEqual(spawned[0][2], { detached: true, windowsHide: true, stdio: "ignore" });
 	assert.equal(spawned[1], "unref");
 });
 
@@ -249,7 +249,7 @@ test("run-exit-codes", async () => {
 test("a-killed-starter-does-not-stop-the-cleanup", async () => {
 	const home = tmp();
 	const dir = join(home, ".trash-panda");
-	const starter = spawn(process.execPath, [fixture("starter.mjs"), fixture("slow-cleanup.mjs")], { env: { ...process.env, HOME: home, FIXTURE_RUN: "1" }, stdio: ["ignore", "pipe", "ignore"] });
+	const starter = spawn(process.execPath, [fixture("starter.mjs"), fixture("slow-cleanup.mjs")], { env: { ...process.env, HOME: home, USERPROFILE: home, FIXTURE_RUN: "1" }, stdio: ["ignore", "pipe", "ignore"] });
 	let out = "";
 	starter.stdout.on("data", (d) => (out += d));
 	assert.equal(await until(() => out.includes("code ")), true, "starter never reported");
@@ -257,6 +257,10 @@ test("a-killed-starter-does-not-stop-the-cleanup", async () => {
 	starter.kill("SIGKILL");
 	assert.equal(await until(() => existsSync(join(dir, "marker")) && !existsSync(join(dir, "lock"))), true, "the cleanup did not finish after its starter died");
 });
+
+// What the macOS part does that Windows has no form of: pid 1 that refuses a signal, /bin/sh scripts and process
+// groups. The Windows part ends a script's tree with taskkill instead (test/platform-win32.test.mjs).
+const POSIX = { skip: process.platform === "win32" && "pid 1, /bin/sh and process groups are POSIX only" };
 
 test("one-lock-one-cleanup", async () => {
 	const { acquireRunLock, releaseRunLock, lockHolder, startRun, runOnce } = await T();
@@ -300,10 +304,10 @@ test("one-lock-one-cleanup", async () => {
 	assert.equal(lockHolder(dir), null);
 	assert.equal(acquireRunLock(dir, { pid: process.pid }), true);
 	releaseRunLock(dir);
-	// A folder that cannot be written takes no lock and throws nothing.
+	// A folder that cannot be written takes no lock and throws nothing (Windows keeps no POSIX mode bits).
 	chmodSync(dir, 0o555);
 	try {
-		assert.equal(acquireRunLock(dir, { pid: 16 }), false);
+		if (process.platform !== "win32") assert.equal(acquireRunLock(dir, { pid: 16 }), false);
 	} finally {
 		chmodSync(dir, 0o755);
 	}
@@ -343,7 +347,7 @@ test("two-takers-of-a-dead-lock-never-both-win", async () => {
 	assert.equal(lockHolder(dir, { alive }).pid, 22);
 });
 
-test("eperm-process-is-alive-for-the-lock", async () => {
+test("eperm-process-is-alive-for-the-lock", POSIX, async () => {
 	const { acquireRunLock, lockHolder, releaseRunLock } = await T();
 	const dir = newDir();
 	// pid 1 belongs to the system: a signal to it fails with EPERM, yet it runs.
@@ -472,7 +476,7 @@ test("wake-from-sleep-is-not-a-stop", async () => {
 	}
 });
 
-test("critical-script-once-per-fall-with-a-time-limit", async () => {
+test("critical-script-once-per-fall-with-a-time-limit", POSIX, async () => {
 	const { runOnce, runCritical, readState } = await T();
 	const dir = newDir();
 	const work = tmp();
@@ -551,7 +555,7 @@ test("critical-script-once-per-fall-with-a-time-limit", async () => {
 	assert.deepEqual(await runCritical(["/x"], { timeoutSec: 5, freeGb: "1", freePct: "1", spawnImpl: () => { throw new Error("no"); } }), { code: null, timedOut: false });
 });
 
-test("a-failed-critical-script-shows-in-diagnose", async () => {
+test("a-failed-critical-script-shows-in-diagnose", POSIX, async () => {
 	const { runOnce } = await T();
 	const { buildDiagnosis } = await import("../src/records.mjs");
 	const work = tmp();
@@ -869,7 +873,7 @@ test("report-shows-reason-and-size: the printed report gives both, and an unmeas
 });
 
 test("the-script-run-as-a-program-refuses-an-unknown-command", () => {
-	const res = spawnSync(process.execPath, [fileURLToPath(new URL("../scripts/claude-leftovers-cleanup.mjs", import.meta.url)), "bogus"], { encoding: "utf8", env: { ...process.env, HOME: tmp() } });
+	const res = spawnSync(process.execPath, [fileURLToPath(new URL("../scripts/claude-leftovers-cleanup.mjs", import.meta.url)), "bogus"], { encoding: "utf8", env: (() => { const h = tmp(); return { ...process.env, HOME: h, USERPROFILE: h }; })() });
 	assert.equal(res.status, 1);
 	assert.match(res.stderr, /^Usage:/);
 	assert.equal(res.stdout, "");

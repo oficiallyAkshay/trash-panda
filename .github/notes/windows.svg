@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="260" viewBox="0 0 720 260" font-family="ui-sans-serif, system-ui, -apple-system, Segoe UI, sans-serif">
+  <rect width="720" height="260" fill="#ffffff"/>
+  <text x="360" y="40" text-anchor="middle" font-size="20" font-weight="600" fill="#1f2328">trash-panda: every system verified in CI</text>
+  <g font-size="15" fill="#1f2328">
+    <rect x="40" y="70" width="200" height="150" rx="10" fill="#f6f8fa" stroke="#d0d7de"/>
+    <text x="140" y="104" text-anchor="middle" font-weight="600">macOS</text>
+    <text x="140" y="140" text-anchor="middle">launchd job</text>
+    <text x="140" y="164" text-anchor="middle">lsof, ps, du</text>
+    <text x="140" y="200" text-anchor="middle" fill="#1a7f37">verified in CI</text>
+
+    <rect x="260" y="70" width="200" height="150" rx="10" fill="#f6f8fa" stroke="#d0d7de"/>
+    <text x="360" y="104" text-anchor="middle" font-weight="600">Linux</text>
+    <text x="360" y="140" text-anchor="middle">systemd user timer</text>
+    <text x="360" y="164" text-anchor="middle">/proc, statfs</text>
+    <text x="360" y="200" text-anchor="middle" fill="#1a7f37">verified in CI</text>
+
+    <rect x="480" y="70" width="200" height="150" rx="10" fill="#ddf4ff" stroke="#0969da" stroke-width="2"/>
+    <text x="580" y="104" text-anchor="middle" font-weight="600">Windows (new)</text>
+    <text x="580" y="140" text-anchor="middle">scheduled task, no window</text>
+    <text x="580" y="164" text-anchor="middle">rename probe, PowerShell</text>
+    <text x="580" y="200" text-anchor="middle" fill="#1a7f37">verified in CI</text>
+  </g>
+</svg>

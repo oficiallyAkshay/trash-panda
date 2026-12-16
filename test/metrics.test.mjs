@@ -101,7 +101,7 @@ test("metrics-on-sends-only-the-listed-fields", async () => {
 	const dir = newDir({ metrics: true, preview: false });
 	const spawned = await run(dir, { by: "secret-repo" });
 	assert.equal(spawned[0][0], process.execPath);
-	assert.deepEqual(spawned[0][2], { detached: true, stdio: "ignore" });
+	assert.deepEqual(spawned[0][2], { detached: true, windowsHide: true, stdio: "ignore" });
 	assert.equal(spawned[1], "unref");
 	const posts = await deliver(dir, spawned);
 	const common = { product: "trash-panda", schema_version: 1, $process_person_profile: false, $geoip_disable: true };
@@ -235,7 +235,8 @@ test("config-metrics-sets-shows-and-keeps-the-rest", async () => {
 	assert.match((await go(dir, "metrics")).text, /^Metrics are off/);
 	assert.equal((await go(dir, "metrics", "on")).code, 0);
 	assert.deepEqual(JSON.parse(readFileSync(settingsPath(dir), "utf8")), { preview: false, lowMarkPct: 30, metrics: true });
-	assert.equal(statSync(settingsPath(dir)).mode & 0o777, 0o600);
+	// Windows keeps no POSIX mode bits.
+	if (process.platform !== "win32") assert.equal(statSync(settingsPath(dir)).mode & 0o777, 0o600);
 	assert.match((await go(dir, "metrics")).text, /made at the first send/);
 	await M.send({ dir, name: "run_finished", props: {}, fetchImpl: async () => ({ ok: true }) });
 	const id = readFileSync(join(dir, "metrics-id"), "utf8");

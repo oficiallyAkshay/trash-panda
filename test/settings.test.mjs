@@ -94,7 +94,7 @@ test("every-setting-has-a-default-and-bad-values-are-refused", () => {
 	}
 	assert.ok(readSettings(write({ triggers: [] })).problems.some((p) => p.includes("triggers")));
 	assert.ok(readSettings(write({ onCritical: [] })).problems.some((p) => p.includes("onCritical")));
-	assert.equal(settingsPath("/x"), "/x/settings.json");
+	assert.equal(settingsPath("/x"), join("/x", "settings.json"));
 });
 
 test("object-prototype-names-are-unknown-keys: constructor, toString and __proto__ are refused by name, never thrown", () => {

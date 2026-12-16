@@ -28,12 +28,12 @@ import { dirname, isAbsolute, join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { commitsMissingFromLiveRemote, diskSpace, duBytes, git, openFilePaths, pathKeys, removeDirectChild, stillGoes } from "./probes.mjs";
 import { dirHasLiveCwd, liveCwds } from "./worktree-liveness.mjs";
-import { platform } from "./platform/index.mjs";
+import { platform, within } from "./platform/index.mjs";
 
 const execFileP = promisify(execFile);
 
 const empty = () => ({ removed: [], kept: [], errors: 0, bytes: 0, skipped: null });
-const inside = (p, root) => p === root || p.startsWith(`${root}/`);
+const inside = within;
 export const LOCKFILES = ["package-lock.json", "npm-shrinkwrap.json", "yarn.lock", "pnpm-lock.yaml", "bun.lock", "bun.lockb"];
 const ASIDE = ".trash-panda-aside-";
 // A process whose open files could not be read may be inside (src/platform/linux.mjs).
@@ -329,7 +329,7 @@ async function removeAside(out, name, orig, realDir, itemFor, execImpl) {
 
 // ── uv cache ────────────────────────────────────────────────────────────────
 
-export async function pruneUvCache({ uvBin, apply = false, execImpl = execFileP }) {
+export async function pruneUvCache({ uvBin, apply = false, execImpl = execFileP, fileHolders = platform.fileHolders }) {
 	const out = empty();
 	if (!uvBin) {
 		out.skipped = "uv not found";
@@ -343,7 +343,12 @@ export async function pruneUvCache({ uvBin, apply = false, execImpl = execFileP 
 		out.skipped = "uv cache dir failed";
 		return out;
 	}
-	const holders = await platform.fileHolders(join(cacheDir, ".lock"), { execImpl });
+	const holders = await fileHolders(join(cacheDir, ".lock"), { execImpl });
+	// Windows has no cheap read of a file's holders (src/platform/win32.mjs).
+	if (holders === null) {
+		out.skipped = "lock check not available";
+		return out;
+	}
 	if (holders.length) {
 		out.holders = holders;
 		out.skipped = `cache lock held by ${holders.map((h) => `${h.pid} ${h.command}`).join(", ")}; a long-running server installed with uv tool install holds no cache lock`;

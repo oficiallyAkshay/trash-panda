@@ -29,7 +29,7 @@ test("platform-choice: each system gets its own part, chosen from process.platfo
 	assert.equal(choosePlatform("darwin").supported, true);
 	assert.equal(choosePlatform("darwin").systemName, "macOS");
 	assert.deepEqual([choosePlatform("linux").supported, choosePlatform("linux").systemName], [true, "Linux"]);
-	assert.deepEqual([choosePlatform("win32").supported, choosePlatform("win32").systemName], [false, "Windows"]);
+	assert.deepEqual([choosePlatform("win32").supported, choosePlatform("win32").systemName], [true, "Windows"]);
 	assert.deepEqual(choosePlatform("freebsd"), { supported: false, systemName: "freebsd" });
 	assert.equal(platform, choosePlatform(systemKey()));
 });
@@ -38,28 +38,29 @@ test("platform-override: TRASH_PANDA_PLATFORM picks the part, process.platform w
 	assert.equal(systemKey({ [PLATFORM_ENV]: "darwin" }), "darwin");
 	assert.equal(systemKey({ [PLATFORM_ENV]: "" }), process.platform);
 	assert.equal(systemKey({}), process.platform);
-	const r = spawnSync(process.execPath, [CLI, "run"], { encoding: "utf8", timeout: 60_000, env: { ...realEnv(), [PLATFORM_ENV]: "win32" } });
+	const r = spawnSync(process.execPath, [CLI, "run"], { encoding: "utf8", timeout: 60_000, env: { ...realEnv(), [PLATFORM_ENV]: "freebsd" } });
 	assert.equal(r.status, 78, r.stderr);
-	assert.equal(r.stderr, "trash-panda: not supported on Windows yet\n");
+	assert.equal(r.stderr, "trash-panda: not supported on freebsd yet\n");
 });
 
 test("platform-refusal: the line and exit code 78 on a system not supported, none on a supported one", () => {
 	assert.equal(refusal(choosePlatform("darwin")), null);
 	assert.equal(refusal(choosePlatform("linux")), null);
-	assert.deepEqual(refusal(choosePlatform("win32")), { line: "trash-panda: not supported on Windows yet", code: 78 });
+	assert.equal(refusal(choosePlatform("win32")), null);
+	assert.deepEqual(refusal(choosePlatform("freebsd")), { line: "trash-panda: not supported on freebsd yet", code: 78 });
 });
 
 test("platform-refusal: main refuses every command on an unsupported system and runs nothing", async () => {
 	const said = [];
 	const never = () => assert.fail("a command ran on an unsupported system");
 	for (const args of REFUSAL_COMMANDS) {
-		const code = await main(args, { platform: choosePlatform("win32"), err: (l) => said.push(l), log: never, startRun: never, tick: never, sessionStart: never, reportOnly: never, notice: never });
+		const code = await main(args, { platform: choosePlatform("freebsd"), err: (l) => said.push(l), log: never, startRun: never, tick: never, sessionStart: never, reportOnly: never, notice: never });
 		assert.equal(code, 78, args.join(" "));
 	}
-	assert.deepEqual(new Set(said), new Set(["trash-panda: not supported on Windows yet"]));
+	assert.deepEqual(new Set(said), new Set(["trash-panda: not supported on freebsd yet"]));
 });
 
-for (const [name, system] of [["win32", "Windows"]]) {
+for (const [name, system] of [["freebsd", "freebsd"]]) {
 	test(`platform-refusal: the real command line on ${system} prints the line and exits 78`, () => {
 		for (const args of [["run"], ["setup"]]) {
 			const r = runAs(name, CLI, args);
@@ -71,16 +72,16 @@ for (const [name, system] of [["win32", "Windows"]]) {
 }
 
 test("ci-platform: on an unsupported system it checks the refusal of every command and passes", () => {
-	const r = runAs("win32", CI);
+	const r = runAs("freebsd", CI);
 	assert.equal(r.status, 0, r.stdout + r.stderr);
-	assert.match(r.stdout, /refusal check: 6 commands exit 78 with "trash-panda: not supported on Windows yet"/);
+	assert.match(r.stdout, /refusal check: 6 commands exit 78 with "trash-panda: not supported on freebsd yet"/);
 });
 
 test("ci-platform: a crash or a wrong line fails the refusal check", () => {
-	const win32 = choosePlatform("win32");
-	const crash = refusalProblems(win32, { commands: [["run"]], run: () => ({ status: 1, stdout: "", stderr: "TypeError: process.getuid is not a function\n" }) });
+	const freebsd = choosePlatform("freebsd");
+	const crash = refusalProblems(freebsd, { commands: [["run"]], run: () => ({ status: 1, stdout: "", stderr: "TypeError: process.getuid is not a function\n" }) });
 	assert.equal(crash.length, 2, crash.join("\n"));
-	const ok = refusalProblems(win32, { commands: [["run"]], run: () => ({ status: 78, stdout: "", stderr: "trash-panda: not supported on Windows yet\n" }) });
+	const ok = refusalProblems(freebsd, { commands: [["run"]], run: () => ({ status: 78, stdout: "", stderr: "trash-panda: not supported on freebsd yet\n" }) });
 	assert.deepEqual(ok, []);
 });
 

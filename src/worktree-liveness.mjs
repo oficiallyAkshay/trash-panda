@@ -15,7 +15,7 @@
  */
 
 import { realpathSync } from "node:fs";
-import { platform } from "./platform/index.mjs";
+import { platform, within } from "./platform/index.mjs";
 
 export const { LSOF_BIN, parseLsofCwds, liveCwds } = platform;
 
@@ -29,15 +29,15 @@ export function dirHasLiveCwd(cwds, dir, { realpathImpl = realpathSync } = {}) {
 	if (!Array.isArray(cwds)) return null;
 	// A process whose working folder could not be read may be inside (src/platform/linux.mjs).
 	if (cwds.unreadableMayBeIn?.(dir)) return null;
-	const roots = new Set([dir.replace(/\/+$/, "")]);
+	const roots = new Set([dir.replace(/[\\/]+$/, "")]);
 	try {
-		roots.add(realpathImpl(dir).replace(/\/+$/, ""));
+		roots.add(realpathImpl(dir).replace(/[\\/]+$/, ""));
 	} catch {
 		// the folder is gone or unreadable — the literal path is still checked
 	}
 	for (const cwd of cwds) {
 		for (const root of roots) {
-			if (cwd === root || cwd.startsWith(`${root}/`)) return true;
+			if (within(cwd, root)) return true;
 		}
 	}
 	return false;

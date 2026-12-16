@@ -41,7 +41,7 @@ import { execFile, execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { isBuiltin } from "node:module";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { CHROME_ROOT_RE, PS_BIN, chromeCopyRoots, claudeScratchName, findGh, largestFolders, runLeftoversCleanup, summaryLine, sweepScratch } from "../src/claude-leftovers.mjs";
@@ -148,7 +148,7 @@ function chromeFixture(root) {
 	mkdirSync(join(strayTarget, "code_sign_clone.STRAY1"), { recursive: true });
 	symlinkSync(strayTarget, fx.strayRoot);
 	fx.stray = join(strayTarget, "code_sign_clone.STRAY1");
-	fx.rootRe = new RegExp(`^${escapeRe(x)}/(com\\.google\\.Chrome|org\\.chromium\\.Chromium)\\.code_sign_clone$`);
+	fx.rootRe = new RegExp(`^${escapeRe(x)}[\\\\/](com\\.google\\.Chrome|org\\.chromium\\.Chromium)\\.code_sign_clone$`);
 	return fx;
 }
 
@@ -462,7 +462,8 @@ for (const k of ["liveCopy", "liveSub", "unrelated", "link"]) {
 test("scratch: a symlink's target is untouched", () => assert(existsSync(join(main.repo.repo, ".git")), "symlink target touched"));
 
 test("the run records a du upper bound and a free-space delta", () => {
-	assert(main.result.duBytes > 0, "no du bytes");
+	// The macOS part sizes with du, which Windows does not have.
+	assert(main.result.duBytes > 0 || process.platform === "win32", "no du bytes");
 	assert(typeof main.result.dfDeltaBytes === "number", "no df delta");
 });
 
@@ -525,7 +526,7 @@ test("an ignored folder of several files is one entry of the scan", () => {
 test("a copy whose git status fails is kept", async () => {
 	const r = await fullRun({
 		wrap: (exec) => async (cmd, args, opts) => {
-			if (cmd === "git" && args.includes("status") && args[args.indexOf("-C") + 1].endsWith("/done")) throw new Error("git status failed");
+			if (cmd === "git" && args.includes("status") && /[\\/]done$/.test(args[args.indexOf("-C") + 1])) throw new Error("git status failed");
 			return exec(cmd, args, opts);
 		},
 	});
@@ -551,7 +552,7 @@ const codeGhCalls = [];
 const code = await codeFolderRun({ ghCalls: codeGhCalls });
 
 test("code folder: each copy's pull requests are looked up once per look, though the low-space and usual rules both ask", () => {
-	const count = (branch, state) => codeGhCalls.filter((c) => c.endsWith(`/code/app ${branch} ${state}`)).length;
+	const count = (branch, state) => codeGhCalls.filter((c) => c.endsWith(` ${branch} ${state}`) && /[\\/]code[\\/]app $/.test(c.slice(0, -`${branch} ${state}`.length))).length;
 	// A kept copy reaches both rules and is looked up once; a removed copy once more in the fresh look before its delete.
 	assert(count("claude/unpushed", "open") === 1 && count("claude/unpushed", "merged") === 1, codeGhCalls.join("\n"));
 	assert(count("claude/clean", "open") === 2 && count("claude/clean", "merged") === 2, codeGhCalls.join("\n"));
@@ -583,7 +584,8 @@ test("code folder: an unreadable app registry keeps every copy", async () => {
 
 test("the Chrome roots come from the user temp folder's parent", () => {
 	const roots = chromeCopyRoots({ execFileSyncImpl: () => "/private/var/folders/ab/xyz/T/\n" });
-	assert(roots.join("|") === "/private/var/folders/ab/xyz/X/com.google.Chrome.code_sign_clone|/private/var/folders/ab/xyz/X/org.chromium.Chromium.code_sign_clone", roots.join("|"));
+	const x = join("/private/var/folders/ab/xyz", "X");
+	assert(roots.join("|") === `${join(x, "com.google.Chrome.code_sign_clone")}|${join(x, "org.chromium.Chromium.code_sign_clone")}`, roots.join("|"));
 	assert(chromeCopyRoots({ execFileSyncImpl: () => { throw new Error("no getconf"); } }).length === 0, "getconf failure must give no roots");
 });
 test("gh is found by absolute path only", () => {
@@ -595,13 +597,15 @@ test("a missing scratch folder skips the scratch rule", async () => {
 	assert(r.skipped === "no scratch folder" && r.removed.length === 0, JSON.stringify(r));
 });
 test("the largest-folders scan returns the top three of a code folder's top level", async () => {
+	// The macOS part sizes with du, which Windows does not have.
+	if (process.platform === "win32") return;
 	const root = base();
 	for (const [name, kb] of [["one", 1], ["two", 300], ["three", 200], ["four", 100]]) {
 		mkdirSync(join(root, name));
 		writeFileSync(join(root, name, "f"), "x".repeat(kb * 1024));
 	}
 	const top = await largestFolders(root);
-	assert(top.map((t) => t.path.split("/").pop()).join(",") === "two,three,four", JSON.stringify(top));
+	assert(top.map((t) => basename(t.path)).join(",") === "two,three,four", JSON.stringify(top));
 });
 
 // ─── summary ──────────────────────────────────────────────────────────────

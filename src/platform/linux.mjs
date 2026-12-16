@@ -22,7 +22,7 @@ import { homedir, tmpdir } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
 
 // The POSIX calls are the same as on macOS.
-export { diskSpace, killGroup, npmCommand, userId } from "./darwin.mjs";
+export { diskSpace, globalModulesDir, killGroup, npmCommand, removeTree, userId } from "./darwin.mjs";
 import { userId } from "./darwin.mjs";
 
 export const supported = true;
@@ -250,54 +250,61 @@ export async function processList({ procRoot = PROC } = {}) {
 // The free-space figure is the home folder's file system.
 export const DATA_VOLUME = homedir();
 
-/** Bytes in blocks under `path`, each hard link counted once (by device and inode) in `seen`; a part that cannot be read counts 0. */
-async function walkBytes(path, seen) {
-	let st;
-	try {
-		st = await lstat(path, { bigint: true });
-	} catch {
-		return 0;
-	}
-	const key = `${st.dev}:${st.ino}`;
-	if (seen.has(key)) return 0;
-	seen.add(key);
-	let bytes = Number(st.blocks) * 512;
-	if (st.isDirectory()) {
-		let names = [];
+/**
+ * The folder walk both Linux and Windows size with: `bytesOf(stat)` is a
+ * file's bytes (its blocks on Linux, its size on Windows, which gives no
+ * blocks). Each hard link counts once (by device and inode); a part that
+ * cannot be read counts 0.
+ */
+export function sizeWalk(bytesOf) {
+	async function walkBytes(path, seen) {
+		let st;
 		try {
-			names = await readdir(path);
+			st = await lstat(path, { bigint: true });
 		} catch {
-			// unreadable: its own blocks only
+			return 0;
 		}
-		for (const n of names) bytes += await walkBytes(join(path, n), seen);
+		const key = `${st.dev}:${st.ino}`;
+		if (seen.has(key)) return 0;
+		seen.add(key);
+		let bytes = bytesOf(st);
+		if (st.isDirectory()) {
+			let names = [];
+			try {
+				names = await readdir(path);
+			} catch {
+				// unreadable: its own bytes only
+			}
+			for (const n of names) bytes += await walkBytes(join(path, n), seen);
+		}
+		return bytes;
 	}
-	return bytes;
+	return {
+		/** The listed size of `path` in bytes; 0 when it cannot be read. */
+		duBytes: async (path) => walkBytes(path, new Set()),
+		/** `{ path, bytes }` for `dir` and each folder directly under it, from one walk; [] when `dir` cannot be read. */
+		async childSizes(dir) {
+			let ents;
+			let total;
+			try {
+				total = bytesOf(await lstat(dir, { bigint: true }));
+				ents = await readdir(dir, { withFileTypes: true });
+			} catch {
+				return [];
+			}
+			const seen = new Set();
+			const out = [];
+			for (const e of ents) {
+				const bytes = await walkBytes(join(dir, e.name), seen);
+				total += bytes;
+				if (e.isDirectory()) out.push({ path: join(dir, e.name), bytes });
+			}
+			return [...out, { path: dir, bytes: total }];
+		},
+	};
 }
 
-/** The listed size of `path` in bytes; 0 when it cannot be read. */
-export async function duBytes(path) {
-	return walkBytes(path, new Set());
-}
-
-/** `{ path, bytes }` for `dir` and each folder directly under it, from one walk; [] when `dir` cannot be read. */
-export async function childSizes(dir) {
-	let ents;
-	let total;
-	try {
-		total = Number((await lstat(dir)).blocks) * 512;
-		ents = await readdir(dir, { withFileTypes: true });
-	} catch {
-		return [];
-	}
-	const seen = new Set();
-	const out = [];
-	for (const e of ents) {
-		const bytes = await walkBytes(join(dir, e.name), seen);
-		total += bytes;
-		if (e.isDirectory()) out.push({ path: join(dir, e.name), bytes });
-	}
-	return [...out, { path: dir, bytes: total }];
-}
+export const { duBytes, childSizes } = sizeWalk((st) => Number(st.blocks) * 512);
 
 // ── the background job: a systemd user service and timer ────────────────────
 

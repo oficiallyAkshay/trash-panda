@@ -1,0 +1,7 @@
+# One line ending everywhere: the Windows runner checks out LF, as the tests and scripts expect.
+* text=auto eol=lf
+*.png binary
+*.jpg binary
+*.ico binary
+*.webp binary
+*.woff2 binary

@@ -28,7 +28,7 @@ when the bin is not on `PATH`.
 
 `--apply` is the old spelling of `run`, and `--session-start` the old spelling of `session-start`.
 
-On a system trash-panda does not support yet (Windows today), every command only prints `trash-panda: not supported on <system> yet` and exits with code 78.
+On a system trash-panda does not support (any but macOS, Linux and Windows), every command only prints `trash-panda: not supported on <system> yet` and exits with code 78.
 
 ### Classes for `--only`
 
@@ -194,6 +194,12 @@ and `trash-panda-tick.timer`, and starts the timer with `systemctl --user`: it f
 and then `tickSec` after each tick. `setup` also says whether lingering is on (`loginctl`); without it the job
 stops at logout, and `loginctl enable-linger` turns it on. `remove` disables the timer and deletes both files.
 `app on` is refused on Linux: the Mac app has no Linux build.
+
+On Windows, `setup` writes the task file `~/.trash-panda/trash-panda-tick.xml` and registers it with
+`schtasks` as the per-user task `trash-panda-tick`, with no admin rights: it runs every `tickSec` rounded up
+to whole minutes (one at least) while you are logged on, through `conhost --headless` so no window opens,
+appends its output to `tick.log`, and skips a run while the last one still runs. `remove` deletes the task
+and the file. `setup` shares no `node_modules` on Windows, and `app on` is refused there.
 
 `app on` writes the Mac app's login item, `~/Library/LaunchAgents/io.github.trash-panda.app.plist`, which
 opens `Trash Panda.app` (from `/Applications` or `~/Applications`) at login. `app off` removes that file
