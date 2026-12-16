@@ -1,4 +1,5 @@
-# CI template (each job installs from the lockfile with npm ci, as the release build does): test, package (with the size and audit checks), and one aggregate job `ci` (the required status check). Read-only token, no secrets, no publish.
+# CI template (each job installs from the lockfile with npm ci, as the release build does): coverage, test on macOS,
+# Linux and Windows, package (with the size and audit checks), and one aggregate job `ci` (the required status check). Read-only token, no secrets, no publish.
 name: ci
 
 on:
@@ -60,7 +61,8 @@ jobs:
           fs.appendFileSync(process.env.GITHUB_OUTPUT, "versions=" + JSON.stringify(versions) + "\n");
           EOF
 
-  test:
+  # The suite with the changed-line coverage rule, on Linux: a code check like package, not a platform port.
+  coverage:
     needs: node-matrix
     runs-on: ubuntu-latest
     strategy:
@@ -146,13 +148,21 @@ jobs:
           [ "$size" -le "$SIZE_LIMIT_KB" ]
       - run: npm audit --audit-level=high
 
-  # The whole suite on macOS, where the tool runs, and the Mac app's tests when mac/ changed. macOS minutes are
-  # free only in a public repository, so a private one runs this job on Linux and skips the Swift step: the job
-  # always runs, as the ci job fails on a skipped one.
-  macos:
+  # One job for each system. scripts/ci-platform.mjs decides what each runs (the suite where the platform module
+  # supports the system, the clean-refusal check elsewhere), so a later port changes code, not this workflow. The
+  # Mac app's tests run on macOS when mac/ changed. macOS minutes are free only in a public repository, so a private
+  # one runs the macOS entry on Linux and skips the Swift step: the job always runs, as the ci job fails on a skipped one.
+  test:
     needs: node-matrix
-    runs-on: ${{ github.event.repository.private && 'ubuntu-latest' || 'macos-26' }}
+    runs-on: ${{ matrix.os == 'macos-26' && github.event.repository.private && 'ubuntu-latest' || matrix.os }}
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-26, ubuntu-latest, windows-latest]
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -161,14 +171,14 @@ jobs:
         with:
           node-version: 22
       - run: npm ci --ignore-scripts --no-audit
-      - name: The suite, with TMPDIR set to an empty folder that must be empty again at the end
+      - name: This system's checks, with TMPDIR set to an empty folder that must be empty again at the end
         # npm turns on Node's compile cache, which writes to the temp folder; the check is for what the suite leaves.
         env:
           NODE_DISABLE_COMPILE_CACHE: '1'
         run: |
           TMPDIR=$(mktemp -d)
           export TMPDIR
-          npm test
+          node scripts/ci-platform.mjs
           left=$(ls -A "$TMPDIR")
           if [ -n "$left" ]; then echo "the suite left these in the temp folder:"; echo "$left"; exit 1; fi
       - if: runner.os == 'macOS' && needs.node-matrix.outputs.mac == 'true'
@@ -176,7 +186,7 @@ jobs:
 
   ci:
     if: always()
-    needs: [node-matrix, test, macos, package]
+    needs: [node-matrix, coverage, test, package]
     runs-on: ubuntu-latest
     steps:
       - name: Every job passed
