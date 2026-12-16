@@ -178,13 +178,15 @@ jobs:
           sudo loginctl enable-linger "$(id -un)"
           for _ in $(seq 1 50); do [ -S "/run/user/$(id -u)/bus" ] && break; sleep 0.2; done
           echo "XDG_RUNTIME_DIR=/run/user/$(id -u)" >> "$GITHUB_ENV"
-      - name: This system's checks, with TMPDIR set to an empty folder that must be empty again at the end
+      - name: This system's checks, with the temp folder set to an empty folder that must be empty again at the end
+        # Windows reads TEMP and TMP, not TMPDIR, in its own path form.
         # npm turns on Node's compile cache, which writes to the temp folder; the check is for what the suite leaves.
         env:
           NODE_DISABLE_COMPILE_CACHE: '1'
         run: |
           TMPDIR=$(mktemp -d)
           export TMPDIR
+          if [ "$RUNNER_OS" = Windows ]; then TEMP=$(cygpath -w "$TMPDIR"); TMP=$TEMP; export TEMP TMP; fi
           node scripts/ci-platform.mjs
           left=$(ls -A "$TMPDIR")
           if [ -n "$left" ]; then echo "the suite left these in the temp folder:"; echo "$left"; exit 1; fi

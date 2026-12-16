@@ -191,7 +191,7 @@ test("setup-and-remove-keep-the-persons-settings", async () => {
 	const args = plistArgs(xml);
 	assert.deepEqual([args[0], args[1], args[3], args[4]], ["/bin/sh", "-c", NODE, "/a/b & c.mjs"]);
 	assert.equal(args.length, 5);
-	assert.equal(plistPath("/h"), `/h/Library/LaunchAgents/${LABEL}.plist`);
+	assert.equal(plistPath("/h"), join("/h", "Library", "LaunchAgents", `${LABEL}.plist`));
 
 	// the real launchctl wrapper goes through /bin/launchctl
 	const seen = [];

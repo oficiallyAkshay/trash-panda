@@ -583,7 +583,10 @@ test("empty-lists-touch-nothing: empty testDirs and moduleCacheDirs remove and r
 
 // ─── Claude VM images ───────────────────────────────────────────────────────
 
-test("claude-vm-images: an image no process uses goes; an open one, a non-Claude folder and the rest of vm_bundles stay", async () => {
+// The macOS part reads processes with ps, which Windows does not have; the app has no VM image there.
+const PS = { skip: process.platform === "win32" && "the macOS part reads processes with /bin/ps" };
+
+test("claude-vm-images: an image no process uses goes; an open one, a non-Claude folder and the rest of vm_bundles stay", PS, async () => {
 	const support = base();
 	const bundle = (app) => {
 		const b = join(support, app, "vm_bundles", "claudevm.bundle");
@@ -651,7 +654,8 @@ test("report-shows-reason-and-size: every rule says why its item goes, the same 
 			[join(owned, "node_modules")]: "can be rebuilt from its committed lockfile, and the app owns its worktree",
 			[join(orphan, "node_modules")]: "can be rebuilt from its committed lockfile, and space is low",
 		});
-		assert.ok(rebuild.removed.every((x) => x.repo === r.repo && x.bytes > 0));
+		// The macOS part sizes with du, which Windows does not have.
+		assert.ok(rebuild.removed.every((x) => x.repo === r.repo && (x.bytes > 0 || process.platform === "win32")));
 		assert.deepEqual(why(await sweepTestFolders({ dirs: [tdir], openPaths: [], apply, alive: () => false, execImpl })), {
 			[join(tdir, "4243-x")]: "process 4243 is gone, and no process has a file open inside",
 		});

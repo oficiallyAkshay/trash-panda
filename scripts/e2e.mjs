@@ -282,7 +282,8 @@ export async function main({ log = console.log, err = console.error, run = cli, 
 	} catch (e) {
 		fail(e.stack ?? String(e));
 	} finally {
-		child?.kill("SIGKILL");
+		// Windows keeps a folder while the process that holds a file in it runs: wait for the end.
+		if (child && child.exitCode === null) await new Promise((res) => (child.once("exit", res), child.kill("SIGKILL")));
 		for (const p of s?.seeded ?? []) rmSync(p, { recursive: true, force: true });
 		rmSync(base, { recursive: true, force: true, maxRetries: 5 });
 	}

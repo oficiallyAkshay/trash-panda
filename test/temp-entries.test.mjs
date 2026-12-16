@@ -206,6 +206,7 @@ test("a link is removed as a link, and its target stays", async () => {
 
 test("an entry that fails to delete is kept and counted, and the pass goes on", async (t) => {
 	if (process.getuid?.() === 0) return t.skip("root can delete everything");
+	if (process.platform === "win32") return t.skip("Windows keeps no POSIX mode bits, so the folder cannot be shut");
 	const { root, at } = scene(["job-a", "job-stuck", "job-z"]);
 	mkdirSync(join(at("job-stuck"), "shut"));
 	writeFileSync(join(at("job-stuck"), "shut", "f"), "x");
