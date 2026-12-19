@@ -22,6 +22,8 @@ delete process.env.GITHUB_TOKEN;
 process.env.TRASH_PANDA_PLATFORM = "darwin";
 // getconf ignores TMPDIR and HOME: without this a test run could sweep the person's real temp folder.
 process.env.TRASH_PANDA_NO_USER_TEMP = "1";
+// No test, and no program a test starts, shows a real notification.
+process.env.TRASH_PANDA_NOTIFY = "off";
 
 // Read by tmpdir() here and in every program a test starts. Windows reads TEMP and TMP for the temp folder and
 // USERPROFILE for the home folder. There the root is short and on the drive's top level when it may be: a

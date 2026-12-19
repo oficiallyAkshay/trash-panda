@@ -57,6 +57,8 @@ export const DEFAULTS = Object.freeze({
 	autoUpdate: false,
 	// Share anonymous metrics (src/metrics.mjs). Only the person turns it on.
 	metrics: false,
+	// Show a notification when a cleanup leaves space low.
+	notify: true,
 });
 
 /** The trash-panda folder, read at call time so a changed HOME is honoured. */
@@ -98,6 +100,7 @@ const LEAVES = {
 	tempStopFseventsdMb: [isInt(1, 100000), "whole MB from 1 to 100000"],
 	autoUpdate: [isBool, "true or false"],
 	metrics: [isBool, "true or false"],
+	notify: [isBool, "true or false"],
 };
 
 const isObject = (v) => v !== null && typeof v === "object" && !Array.isArray(v);

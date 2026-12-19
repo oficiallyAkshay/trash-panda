@@ -73,6 +73,8 @@ preview back on and is named in the summary.
   script of yours runs once for each fall, with a time limit.
 - **Safe Claude settings.** Setup lets new Claude worktrees share a repository's `node_modules`,
   only where every safety check passes, and never changes a value you set.
+- **It tells you when it is stuck.** When a run leaves free space under the low mark, you get one
+  notification with the biggest folders left, then at most one a day. `notify` turns it off.
 - **A screen.** `trash-panda watch` shows free space against both marks, the cleanup in progress,
   the space freed, the next run, each trigger's switch and the history. It only reads.
 - **Records.** `trash-panda stats` says how often space fell under each mark and what each run

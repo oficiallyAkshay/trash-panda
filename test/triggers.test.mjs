@@ -723,24 +723,26 @@ test("largest-folders-measured-once-per-low-space-stretch", async () => {
 	const big = [{ path: "/code/big", bytes: 81 * GB }];
 	const asked = [];
 	// The fake cleanup measures only when asked, as runLeftoversCleanup does.
+	let at = NOW;
 	const run = async (pct) => {
-		const r = await runWith(dir, { pct, result: fakeResult({ disk: disk(pct), largest: null }) });
+		const r = await runWith(dir, { pct, now: () => at, result: fakeResult({ disk: disk(pct), largest: null }) });
 		const opts = r.calls[0];
 		asked.push(opts.measureLargest);
 		return opts;
 	};
 	const measuring = async (pct) => {
-		const r = await runWith(dir, { pct, result: fakeResult({ disk: disk(pct), largest: big }) });
+		const r = await runWith(dir, { pct, now: () => at, result: fakeResult({ disk: disk(pct), largest: big }) });
 		asked.push(r.calls[0].measureLargest);
 	};
 	await measuring(15);
 	await run(14);
 	await run(13);
 	assert.deepEqual(asked, [true, false, false]);
-	// Every run of the stretch still names the folders the first run measured.
+	// Every run of the day still names the folders the first run measured.
 	assert.match(readState(dir).lines[1], /Largest folders: \/code\/big 81\.0 GB\.$/);
 	await run(50);
 	assert.deepEqual(readState(dir).largest, []);
+	at += 86_400_000;
 	await measuring(15);
 	assert.deepEqual(asked, [true, false, false, false, true]);
 	// A state from before this field measures again.
@@ -752,11 +754,11 @@ test("largest-folders-measured-once-per-low-space-stretch", async () => {
 	const root = tmp();
 	const duDepth = [];
 	const execImpl = async (cmd, args) => {
-		if (cmd === "/usr/bin/du" && args.includes("-d")) duDepth.push(args.at(-1));
+		if (cmd === "/usr/bin/nice" && args.includes("-d")) duDepth.push(args.at(-1));
 		return { stdout: "" };
 	};
 	const lowFs = () => ({ bavail: 1n, bsize: 4096n, blocks: 100n });
-	const base = { apply: false, now: NOW, volume: root, deps: { execImpl, statfsImpl: lowFs, settings: { repoRoots: [root] }, chromeRoots: [], vmRoots: [], registryPath: join(root, "none.json"), gh: null, home: root, scratchRoot: join(root, "no-scratch"), sessionsDir: join(root, "no-sessions"), historyDir: join(root, "no-history"), playwrightRoot: null, uvBin: null } };
+	const base = { apply: false, now: NOW, volume: root, deps: { execImpl, statfsImpl: lowFs, settings: { repoRoots: [root] }, tempRoot: join(root, "no-temp"), chromeRoots: [], vmRoots: [], registryPath: join(root, "none.json"), gh: null, home: root, scratchRoot: join(root, "no-scratch"), sessionsDir: join(root, "no-sessions"), historyDir: join(root, "no-history"), playwrightRoot: null, uvBin: null } };
 	assert.deepEqual((await L.runLeftoversCleanup(base)).largest, []);
 	assert.deepEqual(duDepth, [root]);
 	assert.equal((await L.runLeftoversCleanup({ ...base, measureLargest: false })).largest, null);

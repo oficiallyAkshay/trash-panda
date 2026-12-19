@@ -122,6 +122,7 @@ and preview turns on. Nothing is deleted because of a bad file.
 | `tempStopFseventsdMb` | `300` | Before each batch, a pass stops when fseventsd, the macOS file-event service, uses more MB than this, or when that cannot be read (1 to 100000). |
 | `autoUpdate` | `false` | Update by itself, at most once a day. Only the person turns it on. |
 | `metrics` | `false` | Share anonymous metrics, as [telemetry.md](telemetry.md) lists. Only the person turns it on. |
+| `notify` | `true` | Show a notification when a cleanup leaves space low, as [below](#when-space-stays-low). |
 
 Temp entries run last in a cleanup. An entry stays while a process has a file open in it or it holds a
 `<pid>-*` child of a running process; open files are read once just before each batch, and a failed read stops
@@ -153,6 +154,20 @@ Critical: after a cleanup that leaves space under the critical mark, the summary
 `onCritical` runs once for each fall below the mark, as the user, also in preview, with
 `TRASH_PANDA_FREE_GB` and `TRASH_PANDA_FREE_PCT` set. A new fall counts only after space rose above the mark.
 
+### When space stays low
+
+A run without `--only` that ends under the low mark shows one notification: the free space, what the run
+freed (or that preview deleted nothing) and the biggest folders left. It shows once when a low stretch
+starts, then at most once a day while space stays low. macOS uses `osascript`, Linux `notify-send` when
+it is installed, and Windows shows none. `trash-panda config notify off` turns it off.
+
+While space is low, what is left is sized at most once a day: the three largest folders directly under
+the `repoRoots`, and the whole of Claude's history folder, Claude's scratch folder and, on macOS, the
+user temp folder. Sizing only reads, one folder at a time, for at most two minutes each; a folder that
+hit the limit has `partial: true` and the bytes counted by then. On macOS it runs under `nice`. The list
+(`largest`, each `path` and `bytes`) is in `state.json`, `live.json` and the run's `history.jsonl` line,
+is named in the lines the session-start hook prints, and the report prints it.
+
 ### `history.jsonl` and `events.jsonl`
 
 Every record stays on this machine. `history.jsonl`, `events.jsonl` and `errors.jsonl` are each capped:
@@ -168,6 +183,7 @@ A `history.jsonl` line has the keys of `last` in `live.json`, then:
 | `kinds` | per kind (`worktrees`, `records`, `rebuildables`, `caches`, `scratch`, `tests`, `chrome`, `uv`, `playwright`, `temp`, `vm`, `devcaches`): `items` removed (in preview, what would go) and `freedBytes` (0 in preview, and always 0 for `temp`, whose sizes are not read), listed by size |
 | `kept` | the ten most common reasons items were kept, each `reason` and `count`, without paths or numbers |
 | `errors` | how many removals failed |
+| `largest` | only when the run ended low: [the largest folders left](#when-space-stays-low) |
 
 An `events.jsonl` line has `at`, `mark` (`low` or `critical`), `to` (`under` or `back`), `markPct`, `freeBytes`,
 `freePct` and, on `back`, `underSec`. Each tick and each run looks, so a fall counts even when no run starts.
@@ -204,6 +220,7 @@ See `examples/live.json` in the package. Keys:
 | `metrics` | whether anonymous metrics are shared |
 | `run` | the running cleanup (`by`, `only`, `startedAt`, `item`, `freedBytes`), or null |
 | `last` | the last finished run (`by`, `only`, `startedAt`, `finishedAt`, `preview`, `removed`, `freedBytes`, `critical`), or null |
+| `largest` | only while space is low: [the largest folders left](#when-space-stays-low) |
 | `lastFullStartAt` | the start of the last run without `--only` |
 | `nextRunAt` | the next scheduled start, or null when the schedule is off |
 | `inCharge` | the tool in charge, or null |

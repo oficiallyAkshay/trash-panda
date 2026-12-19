@@ -78,6 +78,8 @@ export const chromeCopyRoots = () => null;
 export const userTempDir = () => null;
 export const fseventsdMb = async () => null;
 export const osVersion = () => null;
+/** Windows shows no notification. */
+export const notify = async () => false;
 
 /** Claude Code is not confirmed to make a junction for a linked folder on Windows, and a plain link needs Developer Mode or admin. */
 export const sharedPackagesSkip = "not on Windows: Claude Code is not confirmed to link folders with a junction, and a symbolic link needs Developer Mode or admin";

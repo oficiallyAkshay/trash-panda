@@ -15,11 +15,12 @@
  * `systemd --user` manager, a system service) is placed like another user's.
  */
 
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, readdirSync, readlinkSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { lstat, readdir } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
+import { promisify } from "node:util";
 
 // The POSIX calls are the same as on macOS.
 export { diskSpace, globalModulesDir, killGroup, npmCommand, removeTree, userId } from "./darwin.mjs";
@@ -82,6 +83,21 @@ function findBin(name, extra, { existsSyncImpl = existsSync, env = process.env }
 
 export const findGh = (opts) => findBin("gh", [join(homedir(), ".local/bin"), "/usr/local/bin", "/usr/bin"], opts);
 export const findUv = (opts) => findBin("uv", [join(homedir(), ".local/bin"), join(homedir(), ".cargo/bin"), "/usr/local/bin", "/usr/bin"], opts);
+
+// The body may be read as markup by the notification server.
+const markup = (s) => String(s).replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+
+/** Show one notification with notify-send; false when there is none or it failed. */
+export async function notify({ title, body }, { execImpl = promisify(execFile), ...find } = {}) {
+	const bin = findBin("notify-send", ["/usr/local/bin", "/usr/bin"], find);
+	if (!bin) return false;
+	try {
+		await execImpl(bin, ["--", title, markup(body)], { timeout: 10_000 });
+		return true;
+	} catch {
+		return false;
+	}
+}
 
 // ── /proc ───────────────────────────────────────────────────────────────────
 
@@ -260,7 +276,8 @@ export const DATA_VOLUME = homedir();
  * cannot be read counts 0.
  */
 export function sizeWalk(bytesOf) {
-	async function walkBytes(path, seen) {
+	async function walkBytes(path, seen, deadline = Number.POSITIVE_INFINITY) {
+		if (Date.now() >= deadline) return 0;
 		let st;
 		try {
 			st = await lstat(path, { bigint: true });
@@ -278,7 +295,7 @@ export function sizeWalk(bytesOf) {
 			} catch {
 				// unreadable: its own bytes only
 			}
-			for (const n of names) bytes += await walkBytes(join(path, n), seen);
+			for (const n of names) bytes += await walkBytes(join(path, n), seen, deadline);
 		}
 		return bytes;
 	}
@@ -286,7 +303,8 @@ export function sizeWalk(bytesOf) {
 		/** The listed size of `path` in bytes; 0 when it cannot be read. */
 		duBytes: async (path) => walkBytes(path, new Set()),
 		/** `{ path, bytes }` for `dir` and each folder directly under it, from one walk; [] when `dir` cannot be read. */
-		async childSizes(dir) {
+		async childSizes(dir, { timeoutMs = Number.POSITIVE_INFINITY } = {}) {
+			const deadline = Date.now() + timeoutMs;
 			let ents;
 			let total;
 			try {
@@ -298,11 +316,12 @@ export function sizeWalk(bytesOf) {
 			const seen = new Set();
 			const out = [];
 			for (const e of ents) {
-				const bytes = await walkBytes(join(dir, e.name), seen);
+				const bytes = await walkBytes(join(dir, e.name), seen, deadline);
 				total += bytes;
 				if (e.isDirectory()) out.push({ path: join(dir, e.name), bytes });
 			}
-			return [...out, { path: dir, bytes: total }];
+			// Past the time limit there is no total, as with a du that was stopped.
+			return Date.now() >= deadline ? out : [...out, { path: dir, bytes: total }];
 		},
 	};
 }
