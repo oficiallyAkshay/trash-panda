@@ -20,6 +20,8 @@ delete process.env.GITHUB_TOKEN;
 // The suite tests the macOS part on every runner (the Linux CI one too), as it did before the platform module;
 // the refusal on other systems is tested with this cleared (test/platform.test.mjs).
 process.env.TRASH_PANDA_PLATFORM = "darwin";
+// getconf ignores TMPDIR and HOME: without this a test run could sweep the person's real temp folder.
+process.env.TRASH_PANDA_NO_USER_TEMP = "1";
 
 // Read by tmpdir() here and in every program a test starts. Windows reads TEMP and TMP for the temp folder and
 // USERPROFILE for the home folder. There the root is short and on the drive's top level when it may be: a

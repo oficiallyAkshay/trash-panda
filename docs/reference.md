@@ -42,7 +42,7 @@ On a system trash-panda does not support (any but macOS, Linux and Windows), eve
 | `caches` | Unused shared package caches in the folders `moduleCacheDirs` lists |
 | `uv` | The uv cache, pruned |
 | `playwright` | Playwright browser builds that no installed Playwright needs |
-| `temp` | Old entries of the macOS user temp folder whose names start with one of `tempPrefixes` |
+| `temp` | Old entries of the macOS user temp folder: those whose names start with one of `tempPrefixes` and, with `tempUnlisted`, [other leftovers](#temp-entries) |
 | `vm` | The Claude desktop app's VM image (`vm_bundles/claudevm.bundle` in each `~/Library/Application Support/Claude` or `Claude-*` folder) when no process is inside, has a file open inside or names it; the app downloads it again |
 
 A folder that holds a mounted disk or share is not removed. Repo copies are not checked for this:
@@ -101,6 +101,8 @@ and preview turns on. Nothing is deleted because of a bad file.
 | `moduleCacheDirs` | `[]` | Folders whose hash-named children are shared package caches. |
 | `tempPrefixes` | `[]` | Starts of the names in the macOS user temp folder that may go when old. Never empty, never with a slash. |
 | `tempMinAgeHours` | `6` | An entry goes only when the birth and last change of it, and of everything inside it, are older (1 to 87600). |
+| `tempUnlisted` | `true` | Also remove [unlisted temp entries](#temp-entries) that nothing uses and no app owns by name. |
+| `tempUnlistedAgeHours` | `720` | How long an unlisted entry and everything inside it must be unchanged, 30 days by default (1 to 87600). |
 | `tempBatchSize` | `2000` | Entries in one batch (1 to 100000). |
 | `tempBatchPauseSec` | `30` | Seconds between two batches (1 to 3600). |
 | `tempMaxBatches` | `20` | Batches in one run; the next run goes on (1 to 1000). |
@@ -110,9 +112,27 @@ and preview turns on. Nothing is deleted because of a bad file.
 
 Temp entries run last in a cleanup. An entry stays while a process has a file open in it or it holds a
 `<pid>-*` child of a running process; open files are read once just before each batch, and a failed read stops
-the pass. A link is removed as a link. The summary gives, for each prefix, how many went of how many match by
+the pass. A listed link is removed as a link. The summary gives, for each prefix, how many went of how many match by
 name, with the entries in the folder at the start and the end and fseventsd's memory before each batch; no size
 and no line for each entry. A preview shows what one run would take. A pass holds the run lock, pauses included.
+
+#### Temp entries
+
+With `tempUnlisted` on, an entry that matches no prefix goes only when all of these hold; a check that fails keeps it:
+
+- this user owns it, and it is a file or a folder (no link, socket or pipe);
+- its name does not start with `.`, `com.`, `org.`, `net.`, `io.`, `notion.`, `group.` or `claude`, and is not `homed` or `TemporaryItems`;
+- the birth and last change of it, and of everything inside it, are older than `tempUnlistedAgeHours`, and no other volume is mounted inside;
+- no process has a file open in it or works inside it, no live process names its path in its arguments, and it holds no `<pid>-*` child of a running process;
+- every git checkout anywhere inside it has a clean `git status --porcelain --untracked-files=all`, has a remote, and has
+  no commit its live remotes lack (for a clone every local branch and stash counts; a remote inside the temp folder
+  counts for nothing), no worktree outside the entry, and no repository setting that runs a command or points git elsewhere
+  (`filter.*`, `include*`, `url.*`, `core.worktree`, `core.sshCommand` and the like). Git runs there with hooks and the
+  file monitor off. A linked worktree is removed with `git worktree remove`, never forced, and its branch stays.
+
+Files git ignores do not keep a checkout: they go with it. A bare repository is not a checkout and is treated as any folder.
+Open files and processes are read once just before each batch. The summary counts the unlisted entries removed and
+kept, with a count for each reason and no path.
 
 Low disk: every tick under the low mark starts a cleanup, whatever the last run freed.
 

@@ -9,28 +9,36 @@
 
 import "./_lib/hermetic-env.mjs";
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { execFile, execFileSync, spawnSync } from "node:child_process";
 import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { removeDirectChild, runLeftoversCleanup, summaryLine, userTempDir } from "../src/claude-leftovers.mjs";
+import { promisify } from "node:util";
+import { PS_BIN, removeDirectChild, runLeftoversCleanup, summaryLine, userTempDir } from "../src/claude-leftovers.mjs";
 import { DEFAULTS, readSettings } from "../src/settings.mjs";
-import { TEMP_ROOT_RE, TOP_BIN, fseventsdMb, sweepTempEntries } from "../src/temp-entries.mjs";
+import { TEMP_ROOT_RE, TOP_BIN, fseventsdMb, sweepTempEntries, tempReport } from "../src/temp-entries.mjs";
 import { reportOnly, runOnce } from "../src/triggers.mjs";
 import { LSOF_BIN } from "../src/worktree-liveness.mjs";
 
+const execFileP = promisify(execFile);
 const HERE = dirname(fileURLToPath(import.meta.url));
 const DAY = 86_400_000;
 const HOUR = 3_600_000;
 const LATER = Date.now() + 8 * DAY;
 const newRoot = () => realpathSync(mkdtempSync(join(tmpdir(), "temp-entries-")));
 
-/** lsof answers `open` and top answers `mb`; each may be a function of its call number, and null means the probe fails. */
-function fakeExec({ open = [], mb = 10 } = {}) {
+/** lsof answers `open`, top answers `mb`, ps answers `ps` (command lines) and git runs for real; each may be a function of its call number, and null means the probe fails. */
+function fakeExec({ open = [], mb = 10, ps = [] } = {}) {
 	const calls = { lsof: 0, top: 0 };
-	const exec = async (cmd) => {
+	const exec = async (cmd, args, opts) => {
+		if (cmd === "git") return execFileP(cmd, args, opts);
+		if (cmd === PS_BIN) {
+			calls.ps = (calls.ps ?? 0) + 1;
+			if (ps === null) throw new Error("ps failed");
+			return { stdout: ps.map((a) => `01:00 ${a}`).join("\n") };
+		}
 		const key = cmd === LSOF_BIN ? "lsof" : cmd === TOP_BIN ? "top" : null;
 		assert.ok(key, `unexpected command ${cmd}`);
 		calls[key] += 1;
@@ -60,7 +68,7 @@ async function sweep(root, over = {}) {
 	const out = await sweepTempEntries({
 		root,
 		rootRe: /./,
-		settings: { ...DEFAULTS, tempPrefixes: ["job-"], ...settings },
+		settings: { ...DEFAULTS, tempPrefixes: ["job-"], tempUnlisted: false, ...settings },
 		apply: true,
 		now: LATER,
 		alive: () => false,
@@ -267,7 +275,7 @@ test("preview deletes nothing, and both runs report counts, entries and memory w
 			volume: home,
 			deps: {
 				execImpl: async (cmd, args, opts) => (cmd === LSOF_BIN || cmd === TOP_BIN ? execImpl(cmd, args, opts) : { stdout: "" }),
-				settings: { preview, tempPrefixes: ["job-", "log-"], tempBatchSize: 2 },
+				settings: { preview, tempPrefixes: ["job-", "log-"], tempUnlisted: false, tempBatchSize: 2 },
 				registryPath: none, gh: null, home, scratchRoot: none, sessionsDir: none, historyDir: none, chromeRoots: [], vmRoots: [], playwrightRoot: null, uvBin: null,
 				tempRoot: root, tempRootRe: /./, alive: () => false, sleep: async () => {},
 			},
@@ -318,6 +326,164 @@ test("the temp settings have defaults, and a prefix that matches everything or l
 		assert.ok(r.problems[0].startsWith(Object.keys(bad)[0]));
 		assert.equal(r.settings.preview, true);
 		assert.deepEqual(r.settings.tempPrefixes, []);
+	}
+});
+
+// ─── unlisted entries ──────────────────────────────────────────────────────
+
+// Past the 30 days an unlisted entry must be idle by default.
+const unlisted = (root, over = {}) => sweep(root, { now: Date.now() + 31 * DAY, ...over, settings: { tempPrefixes: [], tempUnlisted: true, ...over.settings } });
+const sh = (cwd, ...args) => execFileSync("git", ["-c", "user.email=t@example.invalid", "-c", "user.name=t", "-c", "commit.gpgsign=false", "-c", "init.defaultBranch=main", "-C", cwd, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+
+/** A bare remote outside the temp folder, holding one commit. */
+function remote() {
+	const outside = newRoot();
+	const bare = join(outside, "remote.git");
+	const seed = join(outside, "seed");
+	sh(outside, "init", "--bare", bare);
+	sh(outside, "clone", bare, seed);
+	writeFileSync(join(seed, "a"), "a");
+	sh(seed, "add", "a");
+	sh(seed, "commit", "-m", "a");
+	sh(seed, "push", "origin", "HEAD:main");
+	return { bare, seed };
+}
+const clone = (bare, at) => (sh(dirname(at), "clone", bare, at), at);
+const commit = (dir, name) => {
+	writeFileSync(join(dir, name), name);
+	sh(dir, "add", name);
+	sh(dir, "commit", "-m", name);
+};
+
+test("an old unlisted file or folder goes; a young one stays, and the age is its own setting", async () => {
+	const { root, at } = scene(["build-x", "job-a"]);
+	writeFileSync(at("loose.log"), "x");
+	const young = await unlisted(root, { now: Date.now() + 29 * DAY });
+	assert.deepEqual(young.out.unlisted, { removed: 0, kept: { "changed too recently": 3 } });
+	assert.equal(readdirSync(root).length, 3);
+	// Listed prefixes keep their own age.
+	const listed = await unlisted(root, { now: Date.now() + 7 * HOUR, settings: { tempPrefixes: ["job-"] } });
+	assert.deepEqual([listed.out.byPrefix["job-"].removed, listed.out.unlisted.removed], [1, 0]);
+	const old = await unlisted(root);
+	assert.deepEqual(old.out.unlisted, { removed: 2, kept: {} });
+	assert.equal(old.out.removedCount, 2);
+	assert.deepEqual(readdirSync(root), []);
+	// Off: nothing unlisted is looked at.
+	const off = scene(["build-x"]);
+	await unlisted(off.root, { settings: { tempUnlisted: false } });
+	assert.ok(existsSync(off.at("build-x")));
+});
+
+test("an unlisted entry with an app's own name, or of another user, stays", async () => {
+	const names = [".hidden", "com.apple.x", "org.x", "net.x", "io.x", "notion.x", "group.x", "claude-501", "homed", "TemporaryItems"];
+	const { root } = scene(names);
+	const { out } = await unlisted(root);
+	assert.deepEqual(out.unlisted, { removed: 0, kept: { "an app's own name": names.length } });
+	assert.equal(readdirSync(root).length, names.length);
+	const other = scene(["build-x"]);
+	const realUid = lstatSync(other.root).uid;
+	// Another user's entry: no test can chown, so the sweep is told it is another user, who must own the root.
+	const r = await unlisted(other.root, { uid: realUid + 1 });
+	assert.match(r.out.skipped, /not owned by this user/);
+	assert.ok(existsSync(other.at("build-x")));
+});
+
+test("an unlisted link or pipe stays", { skip: process.platform === "win32" }, async () => {
+	const root = newRoot();
+	const outside = newRoot();
+	symlinkSync(outside, join(root, "link"));
+	execFileSync("mkfifo", [join(root, "pipe")]);
+	const { out } = await unlisted(root);
+	assert.deepEqual(out.unlisted, { removed: 0, kept: { "a link, socket or pipe": 2 } });
+	assert.equal(readdirSync(root).length, 2);
+});
+
+test("an unlisted entry that is open, named by a process or holds a running process's folder stays", async () => {
+	const { root, at } = scene(["open", "named", "live", "gone"]);
+	mkdirSync(join(at("live"), "4242-x"));
+	const { out, calls } = await unlisted(root, { alive: (pid) => pid === 4242, exec: { open: [join(at("open"), "f")], ps: [`node server.js --data=${at("named")}/f`] } });
+	assert.deepEqual(readdirSync(root).sort(), ["live", "named", "open"]);
+	assert.deepEqual(out.unlisted, { removed: 1, kept: { "a process has it open or works inside": 1, "a live process names it": 1, "holds the folder of a running process": 1 } });
+	assert.deepEqual([calls.lsof, calls.ps], [1, 1], "one look for the batch");
+	// A process list that cannot be read keeps everything unlisted.
+	const failed = await unlisted(root, { exec: { ps: null } });
+	assert.deepEqual(failed.out.unlisted, { removed: 0, kept: { "processes could not be checked": 3 } });
+});
+
+test("an unlisted entry goes with a clean, pushed git checkout inside, and stays when work could be lost", async () => {
+	const { bare } = remote();
+	const root = newRoot();
+	const make = (n) => (mkdirSync(join(root, n)), clone(bare, join(root, n, "repo")));
+	make("clean");
+	writeFileSync(join(make("untracked"), "new"), "x");
+	commit(make("unpushed"), "u");
+	const branch = make("branch");
+	sh(branch, "checkout", "-b", "side");
+	commit(branch, "s");
+	sh(branch, "checkout", "main");
+	const stash = make("stash");
+	writeFileSync(join(stash, "a"), "changed");
+	sh(stash, "stash");
+	sh(make("noremote"), "remote", "remove", "origin");
+	sh(make("unread"), "remote", "set-url", "origin", join(root, "missing"));
+	sh(make("filter"), "config", "filter.x.clean", "false");
+	mkdirSync(join(root, "broken", ".git"), { recursive: true });
+	const { out } = await unlisted(root);
+	assert.deepEqual(out.unlisted.kept, {
+		"a git checkout with local changes": 1,
+		"a git checkout with commits its live remote lacks, or an unread remote": 4,
+		"a git checkout with no remote": 1,
+		"git settings that run a command or point elsewhere": 1,
+		"a check or the removal failed": 1,
+	});
+	assert.equal(out.unlisted.removed, 1);
+	assert.equal(existsSync(join(root, "clean")), false);
+	assert.equal(readdirSync(root).length, 8);
+});
+
+test("a remote inside the temp folder holds nothing", async () => {
+	const { bare } = remote();
+	const root = newRoot();
+	sh(root, "clone", "--bare", bare, join(root, "mirror"));
+	clone(join(root, "mirror"), join(root, "copy"));
+	const { out } = await unlisted(root);
+	assert.ok(existsSync(join(root, "copy")));
+	assert.equal(out.unlisted.removed, 1, "the bare mirror holds no checkout");
+});
+
+test("a linked worktree is removed by git and its branch stays; a dirty one, or a clone with a worktree outside, stays", async () => {
+	const { bare, seed } = remote();
+	const root = newRoot();
+	sh(seed, "worktree", "add", "-b", "done", join(root, "tree"));
+	sh(seed, "worktree", "add", "-b", "dirty", join(root, "dirty"));
+	writeFileSync(join(root, "dirty", "new"), "x");
+	const main = clone(bare, join(root, "main"));
+	sh(main, "worktree", "add", "-b", "out", join(newRoot(), "out"));
+	// A preview removes nothing.
+	await unlisted(root, { apply: false });
+	assert.ok(existsSync(join(root, "tree")));
+	const { out } = await unlisted(root);
+	assert.deepEqual(readdirSync(root).sort(), ["dirty", "main"]);
+	assert.equal(out.unlisted.removed, 1);
+	assert.deepEqual(out.unlisted.kept, { "a git checkout with local changes": 1, "a git checkout with a worktree outside it": 1 });
+	assert.doesNotMatch(sh(seed, "worktree", "list"), /tree /);
+	assert.equal(sh(seed, "branch", "--list", "done").trim(), "done");
+});
+
+test("the report counts unlisted entries with their reasons and names no path", async () => {
+	const { root } = scene(["build-x", "com.apple.x"]);
+	const { out } = await unlisted(root);
+	const text = tempReport({ ...out }, "removed");
+	assert.match(text, /removed 1, unlisted: 1 removed, 1 kept \(an app's own name: 1\), 0 in use/);
+	assert.ok(!text.includes(root) && !text.includes("build-x"));
+});
+
+test("the unlisted settings have defaults and refuse bad values", () => {
+	assert.deepEqual([DEFAULTS.tempUnlisted, DEFAULTS.tempUnlistedAgeHours], [true, 720]);
+	const path = join(newRoot(), "settings.json");
+	for (const bad of [{ tempUnlisted: "no" }, { tempUnlistedAgeHours: 0 }]) {
+		writeFileSync(path, JSON.stringify(bad));
+		assert.ok(readSettings(path).problems[0].startsWith(Object.keys(bad)[0]));
 	}
 });
 

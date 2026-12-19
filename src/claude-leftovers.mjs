@@ -808,8 +808,8 @@ export async function runLeftoversCleanup({ apply = false, only = null, limit = 
 	const caches = want("caches") ? await sweepModuleCaches({ dirs: settings.moduleCacheDirs, repos: visited, cwds, openPaths, apply: deletes, execImpl }) : notInOnly();
 	const uv = want("uv") ? await pruneUvCache({ uvBin: deps.uvBin === undefined ? findUv() : deps.uvBin, apply: deletes, execImpl }) : notInOnly();
 	const vm = want("vm") ? await sweepVmImages({ roots: deps.vmRoots ?? vmBundleRoots(), look, probe, apply: deletes, execImpl }) : notInOnly();
-	// Last: its pauses must not delay another rule. Nothing listed asks for no folder.
-	const temp = want("temp") ? await sweepTempEntries({ root: settings.tempPrefixes.length ? (deps.tempRoot ?? userTempDir()) : null, rootRe: deps.tempRootRe, settings, apply: deletes, now, alive: deps.alive, sleep: deps.sleep, execImpl }) : notInOnly();
+	// Last: its pauses must not delay another rule. The tests set TRASH_PANDA_NO_USER_TEMP, so none sweeps the real folder.
+	const temp = want("temp") ? await sweepTempEntries({ root: settings.tempPrefixes.length || settings.tempUnlisted ? (deps.tempRoot ?? (process.env.TRASH_PANDA_NO_USER_TEMP ? null : userTempDir())) : null, rootRe: deps.tempRootRe, settings, apply: deletes, now, alive: deps.alive, sleep: deps.sleep, execImpl }) : notInOnly();
 	const diskAfter = diskSpace(volume, { statfsImpl });
 	// The size scan runs here, in the detached apply run, only when space is low, and once per low-space
 	// stretch: a caller that already holds this stretch's scan passes `measureLargest: false` and gets null.

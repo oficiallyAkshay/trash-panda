@@ -121,7 +121,7 @@ function seed(base) {
 	const settings = { preview: true, repoRoots: [join(home, "code")], moduleCacheDirs: [caches], lowMarkPct: 0.2, criticalMarkPct: 0.1 };
 	writeFileSync(join(dir, "settings.json"), JSON.stringify(settings));
 
-	const env = { ...GIT_ENV, HOME: home, PATH: `${bin}${delimiter}${process.env.PATH}`, CLAUDE_CODE_TMPDIR: tmpBase };
+	const env = { ...GIT_ENV, HOME: home, PATH: `${bin}${delimiter}${process.env.PATH}`, CLAUDE_CODE_TMPDIR: tmpBase, TRASH_PANDA_NO_USER_TEMP: "1" };
 	for (const name of ["TRASH_PANDA_PLATFORM", "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "PLAYWRIGHT_BROWSERS_PATH", "NODE_OPTIONS"]) delete env[name];
 	// Windows reads the home folder from USERPROFILE and the app's folders from APPDATA and LOCALAPPDATA.
 	if (WINDOWS) Object.assign(env, { USERPROFILE: home, APPDATA: appData, LOCALAPPDATA: join(home, "AppData", "Local"), NODE_OPTIONS: nodeOptions });

@@ -37,10 +37,12 @@ export const DEFAULTS = Object.freeze({
 	// Folders whose hash-named children are shared package caches. Full paths only.
 	moduleCacheDirs: [],
 	// Starts of the names in the macOS user temp folder that old entries may have.
-	// Nothing else there is ever touched.
 	tempPrefixes: [],
 	// An entry's birth and last change must both be older than this many hours.
 	tempMinAgeHours: 6,
+	// Also remove other old entries there that nothing uses and no app owns by name.
+	tempUnlisted: true,
+	tempUnlistedAgeHours: 720,
 	// Entries in one batch, the seconds between batches and the batches in one run.
 	tempBatchSize: 2000,
 	tempBatchPauseSec: 30,
@@ -82,6 +84,8 @@ const LEAVES = {
 	// An empty prefix would match everything, and one with a slash could leave the folder.
 	tempPrefixes: [(v) => isStringArray(v) && v.every((p) => p !== "" && !p.includes("/")), "a list of name starts, none empty and none with a slash"],
 	tempMinAgeHours: [isInt(1, 87600), "whole hours from 1 to 87600"],
+	tempUnlisted: [isBool, "true or false"],
+	tempUnlistedAgeHours: [isInt(1, 87600), "whole hours from 1 to 87600"],
 	tempBatchSize: [isInt(1, 100000), "a whole number from 1 to 100000"],
 	tempBatchPauseSec: [isInt(1, 3600), "whole seconds from 1 to 3600"],
 	tempMaxBatches: [isInt(1, 1000), "a whole number from 1 to 1000"],

@@ -26,8 +26,9 @@ first and deletes nothing until you tell it to.
 - **Chrome's temporary copies**, which Chrome leaves in the macOS temporary folder.
 - **Unused `uv` downloads**, with uv's own cache prune, never forced.
 - **Old Playwright browser builds** that no installed Playwright needs.
-- **Old entries of the macOS user temp folder**, only those whose names start with a prefix you list
-  (`tempPrefixes`), a small batch at a time with a pause between. Nothing is listed by default.
+- **Old entries of the macOS user temp folder**, a small batch at a time with a pause between: those whose
+  names start with a prefix you list (`tempPrefixes`, none by default), and other leftovers unchanged for 30 days that
+  nothing uses, no app owns by name and no unpushed git work sits in (`tempUnlisted`, on by default).
 - **The Claude desktop app's VM image** (`vm_bundles/claudevm.bundle`), when no process uses it.
   The app downloads it again when it needs it.
 
@@ -35,8 +36,8 @@ first and deletes nothing until you tell it to.
 
 - **Proof, not age.** No rule waits for something to get old. An item goes only when a check
   proves it is finished, and something made a minute ago can go once it is proven. The one
-  exception is the temp entries you list: there, age (6 hours by default) is one more guard, because
-  a name cannot prove that an entry is finished.
+  exception is the temp folder: there, age (6 hours for listed entries, 30 days for others) is one more
+  guard, because a name cannot prove that an entry is finished.
 - **When in doubt, it keeps.** It keeps anything in use, unfinished, locked or unclear: a folder a
   process works in or has a file open in, uncommitted or unpushed work, an open pull request, a
   locked worktree. A check that fails, or a record it cannot read, keeps every item it could name.
