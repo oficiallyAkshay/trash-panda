@@ -147,3 +147,19 @@ test("owners: a helper that ran in a folder does not end its parent's", () => {
 	if (process.platform !== "win32") assert.equal(ask({ path: wt }), "yes", "exactly its working directory, and no other transcript names it");
 	assert.equal(ask({ path: "/x/helper", id: "helper" }), "yes", "its own folder");
 });
+
+test("owners: an over headless session's own transcript does not name its folder; another session's does", { skip: process.platform === "win32" && "paths in transcripts are slashes" }, () => {
+	const root = mkdtempSync(join(tmpdir(), "tp-own-"));
+	const wt = join(root, "w", "job");
+	const history = join(root, "projects", "-w");
+	mkdirSync(wt, { recursive: true });
+	mkdirSync(history, { recursive: true });
+	writeFileSync(join(root, "7.json"), JSON.stringify({ pid: 7, sessionId: "over", cwd: wt, entrypoint: "sdk-cli" }));
+	writeFileSync(join(history, "over.jsonl"), `${JSON.stringify({ cwd: wt })}\n`);
+	const ask = () => headlessOwner({ headlessDir: root, historyDir: join(root, "projects"), cache: openCache(join(root, `cache-${Math.random()}`)), alive: () => false });
+	const mine = ask();
+	assert.equal(mine({ path: wt }), "yes", "only its own transcript names it");
+	assert.equal(mine({ path: wt }), "yes", "asked again");
+	writeFileSync(join(history, "other.jsonl"), `${JSON.stringify({ cwd: wt })}\n`);
+	assert.equal(ask()({ path: wt }), "not mine");
+});

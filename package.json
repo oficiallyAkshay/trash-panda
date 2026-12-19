@@ -17,6 +17,7 @@
   },
   "files": [
     "scripts",
+    "!scripts/ci-platform.mjs",
     "src",
     "docs/reference.md",
     "examples",

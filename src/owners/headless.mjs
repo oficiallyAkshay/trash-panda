@@ -62,9 +62,15 @@ export function headlessOwner({ headlessDir, historyDir, cache, alive }) {
 	const overRaw = [...over.values()].flatMap((s) => (s.cwd ? [s.cwd] : []));
 	let named = null;
 	// Any transcript but the over sessions' own that changed after the item was made names it.
+	// Whether a transcript is an over session's own, worked out once for each file: thousands of items ask about the same files.
+	const own = new Map();
+	const isOwn = (file) => {
+		let v = own.get(file);
+		if (v === undefined) own.set(file, (v = overIds.has(basename(file, ".jsonl")) || [...overIds].some((id) => file.includes(`/${id}/`))));
+		return v;
+	};
 	const namedByOther = (item) => {
-		const parents = [...new Set(overRaw.filter((p) => existsSync(p)).map(dirname))];
-		named ??= mentionIndex({ historyDir, cache }, parents.map((dir) => ({ dir, depth: 1 })), (file) => overIds.has(basename(file, ".jsonl")) || [...overIds].some((id) => file.includes(`/${id}/`)));
+		named ??= mentionIndex({ historyDir, cache }, [...new Set(overRaw.filter((p) => existsSync(p)).map(dirname))].map((dir) => ({ dir, depth: 1 })), isOwn);
 		try {
 			return named(item.path, lstatSync(item.path).birthtimeMs);
 		} catch {
