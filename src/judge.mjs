@@ -162,15 +162,15 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 /** What an item nothing proves or attributes must have been unchanged since: the later of the last restart and `idleDays` days ago. */
 const backstopOf = (it) => Math.max(it.bootMs ?? 0, it.now - (it.idleDays ?? DEFAULT_IDLE_DAYS) * DAY_MS);
 
-/** True when `path` or anything inside it changed after `since` (ms), or could not be read. No link is followed. */
-function changedSince(path, since) {
+/** True when `path` or anything inside it but `skip` changed after `since` (ms), or could not be read. No link is followed. */
+function changedSince(path, since, skip) {
 	try {
 		const stack = [path];
 		while (stack.length) {
 			const cur = stack.pop();
 			const st = lstatSync(cur);
 			if (Math.max(st.mtimeMs, st.ctimeMs) > since) return true;
-			if (st.isDirectory()) for (const name of readdirSync(cur)) stack.push(join(cur, name));
+			if (st.isDirectory()) for (const name of readdirSync(cur)) if (join(cur, name) !== skip) stack.push(join(cur, name));
 		}
 		return false;
 	} catch {
@@ -183,8 +183,8 @@ function changedSince(path, since) {
  * files, and no checkout or commit in its git folder. The index is left out,
  * since a `git status`, ours included, rewrites it.
  */
-export async function idleLongEnough(path, since, execImpl) {
-	if (changedSince(path, since)) return false;
+export async function idleLongEnough(path, since, execImpl, skip) {
+	if (changedSince(path, since, skip)) return false;
 	try {
 		const admin = await git(["-C", path, "rev-parse", "--absolute-git-dir"], execImpl);
 		return ["HEAD", "logs/HEAD"].map((f) => join(admin, f)).every((f) => !existsSync(f) || !changedSince(f, since));
@@ -371,7 +371,8 @@ const worktreeGoes = (it) => ({ remove: `${it.memo.over ? "its session is over" 
 
 // ── rebuildable folders ─────────────────────────────────────────────────────
 
-async function rebuildable({ wt, name, rec, owned, lowSpace, cwds, open, execImpl }) {
+async function rebuildable(it) {
+	const { wt, name, rec, owned, lowSpace, cwds, open, execImpl } = it;
 	if (!Array.isArray(cwds) || !Array.isArray(open)) return OPEN_FILES_FAILED;
 	const st = lstatSync(join(wt, name));
 	if (st.isSymbolicLink()) return "a link";
@@ -379,13 +380,20 @@ async function rebuildable({ wt, name, rec, owned, lowSpace, cwds, open, execImp
 	if (rec.locked) return "locked";
 	if (rec.prunable) return "registration only";
 	if (dirHasLiveCwd(cwds, wt) !== false || holdsAny(open, wt)) return "in use";
-	// Before any git run: an unowned worktree on a disk with room never goes.
-	if (!lowSpace && !owned) return "no owner and space is not low";
-	try {
-		if (await git(["--no-optional-locks", "-C", wt, "status", "--porcelain", "--untracked-files=all"], execImpl)) return "unfinished: local changes";
-	} catch {
-		return "unfinished: local changes";
+	const files = name === "node_modules" ? ["package.json", LOCKFILES.find((f) => existsSync(join(wt, f))) ?? "no-lockfile"] : ["Package.swift", "Package.resolved"];
+	// An idle checkout's folder goes even with unsaved work, which stays untouched: only the folder is removed.
+	if (it.now !== undefined && (await idleLongEnough(wt, backstopOf(it), execImpl, join(wt, name)))) {
+		if (!files.every((f) => existsSync(join(wt, f)))) return "package file or lockfile missing";
+		it.found.idle = true;
 	}
+	// Before any git run: an unowned worktree on a disk with room never goes.
+	else if (!lowSpace && !owned) return "no owner and space is not low";
+	else
+		try {
+			if (await git(["--no-optional-locks", "-C", wt, "status", "--porcelain", "--untracked-files=all"], execImpl)) return "unfinished: local changes";
+		} catch {
+			return "unfinished: local changes";
+		}
 	try {
 		await git(["-C", wt, "check-ignore", "-q", name], execImpl);
 	} catch {
@@ -396,7 +404,7 @@ async function rebuildable({ wt, name, rec, owned, lowSpace, cwds, open, execImp
 	} catch {
 		return "git tracks files in it";
 	}
-	const files = name === "node_modules" ? ["package.json", LOCKFILES.find((f) => existsSync(join(wt, f))) ?? "no-lockfile"] : ["Package.swift", "Package.resolved"];
+	if (it.found.idle) return null;
 	for (const f of files) {
 		try {
 			await git(["-C", wt, "ls-files", "--error-unmatch", "--", f], execImpl);
