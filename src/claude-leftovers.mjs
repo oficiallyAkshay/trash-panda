@@ -453,13 +453,10 @@ export function defaultRepoRoots(repos, home = homedir()) {
 async function remoteTopNames(repo, execImpl) {
 	if (repo.topNames !== undefined) return repo.topNames;
 	const run = guardedGit(execImpl);
-	repo.topNames = null;
-	try {
-		const ref = (await git(["-C", repo.realRepo, "symbolic-ref", "-q", "refs/remotes/origin/HEAD"], run).catch(() => "")) || (await git(["-C", repo.realRepo, "for-each-ref", "--count=1", "--sort=-committerdate", "--format=%(refname)", "refs/remotes"], run));
-		if (ref) repo.topNames = (await git(["-C", repo.realRepo, "ls-tree", "--name-only", ref], run)).split("\n").filter(Boolean);
-	} catch {
-		// no remote branch: nothing is a copy of it
-	}
+	// No remote branch, or a git that fails: nothing is a copy of it.
+	const ask = (args) => git(["-C", repo.realRepo, ...args], run).catch(() => "");
+	const ref = (await ask(["symbolic-ref", "-q", "refs/remotes/origin/HEAD"])) || (await ask(["for-each-ref", "--count=1", "--sort=-committerdate", "--format=%(refname)", "refs/remotes"]));
+	repo.topNames = ref ? (await ask(["ls-tree", "--name-only", ref])).split("\n").filter(Boolean) : null;
 	return repo.topNames;
 }
 

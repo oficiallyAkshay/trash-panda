@@ -5,6 +5,7 @@
 
 import "./_lib/hermetic-env.mjs";
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -170,4 +171,7 @@ test("folderTreeId: a folder's tree id is the one git stores for the same files;
 	assert.equal(folderTreeId(dir), want);
 	writeFileSync(join(dir, "a.txt"), "changed\n");
 	assert.notEqual(folderTreeId(dir), want);
+	// A file git cannot store (a pipe) has no tree id: the judge keeps the folder.
+	execFileSync("mkfifo", [join(dir, "pipe")]);
+	assert.throws(() => folderTreeId(dir), /a file git cannot store/);
 });

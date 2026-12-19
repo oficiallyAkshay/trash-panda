@@ -9,12 +9,12 @@ import "./_lib/hermetic-env.mjs";
 import { git } from "./_lib/git.mjs";
 import assert from "node:assert/strict";
 import { execFile, execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, realpathSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { promisify } from "node:util";
-import { runLeftoversCleanup } from "../src/claude-leftovers.mjs";
+import { defaultRepoRoots, runLeftoversCleanup } from "../src/claude-leftovers.mjs";
 import { LSOF_BIN } from "../src/worktree-liveness.mjs";
 
 const execFileP = promisify(execFile);
@@ -248,6 +248,11 @@ test("worktrees-anywhere: a plain copy that matches a pushed commit and is idle 
 	const unrelated = join(fx.code, "notes");
 	mkdirSync(unrelated);
 	writeFileSync(join(unrelated, "a.txt"), "a\n");
+	// A folder that cannot be read is no copy: it is never judged.
+	const locked = join(fx.code, "locked");
+	mkdirSync(locked);
+	const canLock = process.platform !== "win32" && process.getuid?.() !== 0;
+	if (canLock) chmodSync(locked, 0);
 	// Not idle yet: both stay.
 	const young = await run(fx, fakeExec(), { now: Date.now() });
 	assert.ok(existsSync(same));
@@ -263,4 +268,17 @@ test("worktrees-anywhere: a plain copy that matches a pushed commit and is idle 
 	assert.ok(existsSync(unrelated), "a folder that is no copy went");
 	assert.equal(keptReason(r.codeFolder, unrelated), "(not kept)", "a folder that is no copy was judged");
 	assert.ok(existsSync(join(fx.repo, "a.txt")), "the known repository stays");
+	assert.ok(existsSync(locked), "a folder that cannot be read went");
+	assert.equal(keptReason(r.codeFolder, locked), "(not kept)", "a folder that cannot be read was judged");
+	if (canLock) chmodSync(locked, 0o755);
+});
+
+test("worktrees-anywhere: the default roots are the known repositories' parent folders inside the home folder, never the home folder itself", () => {
+	const home = mkdtempSync(join(tmpdir(), "tp-home-"));
+	const real = realpathSync(home);
+	const repos = [join(real, "code", "a"), join(real, "code", "b"), join(real, "top"), join(tmpdir(), "outside", "c")].map((realRepo) => ({ realRepo }));
+	assert.deepEqual(defaultRepoRoots(repos, home), [join(real, "code")]);
+	// A home folder that cannot be resolved is still compared by its literal path.
+	const missing = join(real, "gone");
+	assert.deepEqual(defaultRepoRoots([{ realRepo: join(missing, "code", "a") }, { realRepo: join(missing, "b") }], missing), [join(missing, "code")]);
 });
