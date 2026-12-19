@@ -115,6 +115,7 @@ export function shortScratchesOf(ctx, id, cwds) {
 		}
 		let hit = cache.data.short[file];
 		if (!hit || hit.at > size) hit = { at: 0, all: [], own: null };
+		if (hit.at === size) cache.hit?.("transcripts");
 		if (hit.at < size) {
 			const found = new Set(hit.all);
 			let last = hit.own;
@@ -176,6 +177,7 @@ export function mentionIndex({ historyDir, cache }, roots, skip = () => false) {
 		if (byFile.has(t.file)) return byFile.get(t.file);
 		let hit = cache.data.mentions[t.file];
 		if (!hit || hit.key !== key || hit.at > t.size) hit = { key, at: 0, names: [] };
+		if (hit.at === t.size) cache.hit?.("mentions");
 		if (hit.at < t.size) {
 			const found = new Set(hit.names);
 			const at = readLines(t.file, hit.at, (text) => {
