@@ -18,6 +18,7 @@
  * remove.
  */
 
+import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, lstatSync, readFileSync, readdirSync, readlinkSync, realpathSync, statSync } from "node:fs";
 import { basename, dirname, join, resolve, sep } from "node:path";
@@ -363,10 +364,11 @@ function fingerprint(path) {
  * fingerprint holds, for a day at most; the check before a delete passes no
  * cache, so it always looks again.
  */
-async function cleanCopy({ path, execImpl, cache, now }) {
+export async function cleanCopy({ path, execImpl, cache, now }) {
 	const before = cache && fingerprint(path);
 	const hit = before ? cache.data.verdicts[path] : undefined;
-	if (hit?.print === before && now - hit.at < VERDICT_MAX_AGE_MS) return hit.keep;
+	// No cache (the check before a delete) means no hit: undefined === undefined must not pass.
+	if (hit && hit.print === before && now - hit.at < VERDICT_MAX_AGE_MS) return hit.keep;
 	const lines = await statusLines(path, execImpl);
 	const why = filesThatKeep(lines) ?? nestedRepoOrLinkOut(path);
 	if (cache) {
@@ -460,6 +462,19 @@ const notAnAppName = ({ name, listed }) => (!listed && isAppName(name) ? "an app
 // A bare repository holds these three; its folder is not named `.git`.
 const BARE_PARTS = ["head", "objects", "refs"];
 
+// macOS file flags the system sets on its own daemons' folders (uchg, schg, uappnd, sappnd, nounlink, sunlnk): rm fails on them.
+const NO_REMOVE_FLAGS = 0x2 | 0x4 | 0x10 | 0x20000 | 0x40000 | 0x100000;
+
+/** True when the file flags forbid removing `path` (macOS only; any failure to read them counts as not protected). */
+export function systemProtected(path) {
+	if (process.platform !== "darwin") return false;
+	try {
+		return (Number.parseInt(execFileSync("/usr/bin/stat", ["-f", "%f", path], { encoding: "utf8" }), 10) & NO_REMOVE_FLAGS) !== 0;
+	} catch {
+		return false;
+	}
+}
+
 /**
  * One walk of an unlisted entry: `{ keep }` with the reason it stays, or
  * `{ isDir, checkouts, bares, bytes }`, the folders inside it that hold a `.git`,
@@ -470,6 +485,7 @@ export function inspect(path, cutoff, uid) {
 	const top = lstatSync(path);
 	if (!top.isDirectory() && !top.isFile()) return { keep: "a link, socket or pipe" };
 	if (top.uid !== uid) return { keep: "owned by another user" };
+	if (systemProtected(path)) return { keep: "the system protects it from removal" };
 	const checkouts = [];
 	const bares = [];
 	const stack = [[path, top, false]];
