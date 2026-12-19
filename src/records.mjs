@@ -240,6 +240,8 @@ export function buildStats(dir, { sinceMs, now }) {
 		kinds,
 		kept: countReasons(runs.flatMap((r) => (Array.isArray(r.kept) ? r.kept.map((k) => [k.reason, k.count]) : []))).slice(0, TOP),
 		recoveries: freed.map((r) => ({ at: r.finishedAt, by: r.by, session: r.session ?? null, freedBytes: r.freedBytes, freeBefore: r.freeBefore ?? null, freeAfter: r.freeAfter ?? null })),
+		// Each warning a run gave (src/run-log.mjs), with the run's end.
+		warnings: runs.flatMap((r) => (Array.isArray(r.warnings) ? r.warnings.filter((w) => typeof w?.text === "string").map((w) => ({ at: r.finishedAt, code: w.code, text: w.text })) : [])),
 	};
 }
 
@@ -262,6 +264,8 @@ export function statsLines(s) {
 		const free = r.freeBefore === null || r.freeAfter === null ? "" : `, free ${formatSize(r.freeBefore)} to ${formatSize(r.freeAfter)}`;
 		lines.push(`  ${r.at} ${r.by}${r.session ? ` (${r.session})` : ""}: ${formatSize(r.freedBytes)}${free}`);
 	}
+	if (s.warnings?.length) lines.push(`Warnings: ${s.warnings.length}`);
+	for (const w of s.warnings ?? []) lines.push(`  ${w.at} ${w.text}`);
 	if (s.kept.length) lines.push("Why items were kept (counted on each run):");
 	for (const k of s.kept) lines.push(`  ${k.count} ${k.reason}`);
 	return lines;

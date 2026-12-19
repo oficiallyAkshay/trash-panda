@@ -74,8 +74,10 @@ preview back on and is named in the summary.
   notification with the biggest folders left, then at most one a day. `notify` turns it off.
 - **A screen.** `trash-panda watch` shows free space against both marks, the cleanup in progress,
   the space freed, the next run, each trigger's switch and the history. It only reads.
-- **Records.** `trash-panda stats` says how often space fell under each mark and what each run
-  recovered; `trash-panda diagnose` names what went wrong. The records stay on your machine.
+- **Records.** `trash-panda stats` says how often space fell under each mark, what each run
+  recovered and which runs looked odd (an error, a slow run, an unusual count of removals; each also
+  sends an alert); `trash-panda stats --removed` lists the last 30 days of removals with why;
+  `trash-panda diagnose` names what went wrong. The records stay on your machine.
 - **Updates.** A notice names a newer version; `trash-panda update` installs it and puts the old
   one back if any step fails. Automatic updates are off until you turn them on.
 - **Anonymous metrics, off by default.** `trash-panda config metrics on` shares run sizes and free
