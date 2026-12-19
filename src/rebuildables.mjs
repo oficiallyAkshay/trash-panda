@@ -6,6 +6,9 @@
  *     `.build`, with no process or open file inside, no unfinished work, git
  *     tracking nothing in it, and the package file plus lockfile committed and
  *     unchanged. A worktree no app session owns goes only when space is low.
+ *     A checkout unchanged since the last restart or for `idleDays` days loses
+ *     the folder even with unsaved work, while its package file and lockfile
+ *     exist; its own files are never touched.
  *   - test folders: `<pid>-<name>` folders directly inside a listed directory,
  *     once that pid is gone and no file is open inside.
  *   - module caches: hash-named folders inside a listed directory that no
@@ -92,10 +95,10 @@ const isOwned = (wt, owned) => pathKeys(wt).some((k) => owned.has(k));
 
 async function rebuildVerdict(item) {
 	const v = await judge("rebuildable", item);
-	return v.keep ?? true;
+	return v.keep ?? (v.idle ? "idle" : true);
 }
 
-export async function sweepRebuildables({ repos, listedPaths = [], cwds, openPaths, lowSpace = false, apply = false, execImpl = execFileP }) {
+export async function sweepRebuildables({ repos, listedPaths = [], cwds, openPaths, lowSpace = false, apply = false, now, idleDays, bootMs, execImpl = execFileP }) {
 	const out = empty();
 	if (!Array.isArray(cwds) || !Array.isArray(openPaths)) {
 		out.skipped = OPEN_FILES_FAILED;
@@ -118,14 +121,17 @@ export async function sweepRebuildables({ repos, listedPaths = [], cwds, openPat
 				} catch {
 					continue;
 				}
-				const verdict = (c, o) => rebuildVerdict({ path, wt, name, rec, owned: isOwned(wt, owned), lowSpace, cwds: c, open: o, execImpl });
+				const verdict = (c, o) => rebuildVerdict({ path, wt, name, rec, owned: isOwned(wt, owned), lowSpace, cwds: c, open: o, now, idleDays, bootMs, execImpl });
 				const first = await verdict(cwds, openPaths);
-				if (first !== true) {
+				if (first !== true && first !== "idle") {
 					out.kept.push({ path, reason: first, repo: repo.realRepo });
 					continue;
 				}
-				const check = async () => verdict(await liveCwds({ execImpl }), await openFilePaths({ execImpl }));
-				const reason = `can be rebuilt from its committed lockfile, and ${isOwned(wt, owned) ? "the app owns its worktree" : "space is low"}`;
+				const check = async () => [true, "idle"].includes(await verdict(await liveCwds({ execImpl }), await openFilePaths({ execImpl })));
+				const reason =
+					first === "idle"
+						? "can be rebuilt from its package file and lockfile, and its checkout was unchanged since the last restart or for the idle days"
+						: `can be rebuilt from its committed lockfile, and ${isOwned(wt, owned) ? "the app owns its worktree" : "space is low"}`;
 				await take(out, { path, check, reason }, { realRoot: wt, apply, execImpl, repo: repo.realRepo });
 			}
 		}

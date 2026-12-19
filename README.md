@@ -21,7 +21,9 @@ first and deletes nothing until you tell it to.
 - **Developer caches**, only under the low mark: npm's, Go's build cache, SwiftPM's and Xcode's
   DerivedData, when nothing uses them. They download or build again.
 - **Rebuildable folders.** `node_modules` and Swift `.build` inside a linked worktree, when git
-  ignores them and the package file and lockfile are committed and unchanged.
+  ignores them and the package file and lockfile are committed and unchanged. In a checkout
+  unchanged since the last restart or for 7 days, the folder goes even when the checkout holds
+  unsaved work, as long as the package file and lockfile exist; the checkout's own files stay.
 - **Ended sessions' scratch.** A session's scratch folder once the session is over,
   or nothing in it changed since the last restart or for 7 days, when nothing uses it and no git checkout inside holds unsaved work.
 - **Test folders and package caches**, only inside the folders you list (`testDirs` and
