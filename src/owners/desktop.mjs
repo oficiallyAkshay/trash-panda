@@ -6,7 +6,8 @@
  *   no        an unarchived record names the item (a session with no process is
  *             paused, not over), or only the app's registry names it
  *   yes       the item is exactly what an archived record names, and no
- *             unarchived one names it
+ *             unarchived one names it (an archived side chat names nothing:
+ *             it is archived while it runs, in its parent's folder)
  *   not mine  nothing names it, or a record that named it has vanished
  *
  * A record that vanished is never taken for archived: the item is no one's. If
@@ -83,6 +84,8 @@ function cutRecord(file) {
 		cli: text(r?.cliSessionId),
 		cwds: [r?.cwd, r?.originCwd].map(text).filter(Boolean),
 		archived: r?.isArchived === true,
+		// A side chat ("btw") is archived when it starts and shares its parent's folder: its flag proves nothing.
+		side: r?.spawnedFrom?.sideSession === true || r?.spawnedFrom?.btw === true || r?.btwLoweredFrom !== undefined,
 	};
 }
 
@@ -137,6 +140,7 @@ export function desktopOwner({ sessionsDir, registryPath, historyDir, cache }) {
 	const above = new Set();
 	const note = (map, key, open) => map.set(key, open || map.get(key) === true);
 	for (const r of all) {
+		if (r.archived && r.side) continue;
 		for (const id of r.ids) note(byId, id, !r.archived);
 		for (const path of r.paths) {
 			for (const key of pathKeys(path)) {
@@ -150,7 +154,7 @@ export function desktopOwner({ sessionsDir, registryPath, historyDir, cache }) {
 		if (!short) {
 			short = new Map();
 			for (const r of all) {
-				if (!r.cli) continue;
+				if (!r.cli || (r.archived && r.side)) continue;
 				const { own, all: every } = shortScratchesOf({ historyDir, cache }, r.cli, r.cwds);
 				// Every number a session names keeps; only its own, last one can say it is over.
 				if (!r.archived) for (const number of every) note(short, number, true);

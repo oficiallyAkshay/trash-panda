@@ -8,7 +8,7 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-const FORMAT = 2;
+const FORMAT = 3;
 // Sessions that are gone are remembered up to this many, newest last.
 const REMEMBERED = 5000;
 export const VERDICT_MAX_AGE_MS = 24 * 60 * 60 * 1000;

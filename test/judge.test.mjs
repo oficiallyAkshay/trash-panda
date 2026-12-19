@@ -103,6 +103,21 @@ test("owners: a short scratch number is over only for the last number a session'
 	assert.deepEqual(["11", "22", "33", "44", "55"].map(about), ["yes", "not mine", "yes", "no", "no"]);
 });
 
+test("owners: an archived side chat proves nothing, in its own folder or its parent's", () => {
+	const root = mkdtempSync(join(tmpdir(), "tp-side-"));
+	const sessionsDir = join(root, "records");
+	mkdirSync(sessionsDir);
+	const rec = (id, extra) => writeFileSync(join(sessionsDir, `local_${id}.json`), JSON.stringify({ sessionId: `local_${id}`, cliSessionId: id, cwd: "/w/parent", isArchived: true, ...extra }));
+	rec("side1", { spawnedFrom: { sessionId: "local_p", sideSession: true, btw: true } });
+	rec("side2", { btwLoweredFrom: "medium" });
+	rec("done", { cwd: "/w/done" });
+	const ask = desktopOwner({ sessionsDir, registryPath: null, historyDir: root, cache: openCache(join(root, "cache")) });
+	assert.equal(ask({ path: "/t/p/side1", id: "side1" }), "not mine");
+	assert.equal(ask({ path: "/t/p/side2", id: "side2" }), "not mine");
+	assert.equal(ask({ path: "/w/parent" }), "not mine", "the parent's folder is not over because a side chat there is archived");
+	assert.equal(ask({ path: "/t/p/done", id: "done" }), "yes");
+});
+
 test("owners: a vanished record is not an archived one, and several at once keep everything", () => {
 	const root = mkdtempSync(join(tmpdir(), "tp-vanish-"));
 	const sessionsDir = join(root, "records", "account");
