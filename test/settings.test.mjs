@@ -28,6 +28,8 @@ test("every-setting-has-a-default-and-bad-values-are-refused", () => {
 		onCritical: null,
 		onCriticalTimeoutSec: 60,
 		repoRoots: [],
+		worktreesAnywhere: true,
+		devCaches: true,
 		testDirs: [],
 		moduleCacheDirs: [],
 		tempPrefixes: [],

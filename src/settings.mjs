@@ -32,6 +32,10 @@ export const DEFAULTS = Object.freeze({
 	// Folders whose repositories are searched for worktrees, beside the ones the
 	// app's registry names. Full paths only.
 	repoRoots: [],
+	// Judge linked worktrees outside .claude/worktrees too, once idle for 30 days.
+	worktreesAnywhere: true,
+	// Under the low mark, remove caches that download or build again.
+	devCaches: true,
 	// Folders whose `<pid>-*` children are test folders. Full paths only.
 	testDirs: [],
 	// Folders whose hash-named children are shared package caches. Full paths only.
@@ -76,6 +80,8 @@ const LEAVES = {
 	onCritical: [isCommand, "null or a list of strings that starts with a full path"],
 	onCriticalTimeoutSec: [isInt(1, 3600), "whole seconds from 1 to 3600"],
 	repoRoots: [(v) => isStringArray(v) && v.every((p) => isAbsolute(p)), "a list of full paths"],
+	worktreesAnywhere: [isBool, "true or false"],
+	devCaches: [isBool, "true or false"],
 	// Each path is checked by name when a run reads it, so one bad entry is refused alone.
 	testDirs: [isStringArray, "a list of paths"],
 	moduleCacheDirs: [isStringArray, "a list of paths"],

@@ -705,7 +705,7 @@ test("preview-lists-every-kind-and-deletes-nothing: a preview run reports every 
 
 	assert.deepEqual(
 		CLEANUP_RULES.map((r) => r.key),
-		["chrome", "repos", "codeFolder", "scratch", "rebuild", "tests", "caches", "uv", "playwright", "records", "temp", "vm"],
+		["chrome", "repos", "codeFolder", "scratch", "rebuild", "tests", "caches", "uv", "playwright", "records", "devCaches", "temp", "vm"],
 	);
 
 	const result = await runLeftoversCleanup({

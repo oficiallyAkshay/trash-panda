@@ -179,7 +179,7 @@ test("only-worktrees-does-not-move-the-schedule", async () => {
 	assert.deepEqual(skipped(scratchOnly), ["chrome", "repos", "codeFolder"]);
 	assert.deepEqual(scratchOnly.repos.removed, []);
 	assert.deepEqual(skipped(await L.runLeftoversCleanup(base)), []);
-	assert.deepEqual(Object.keys(L.CLASSES), ["chrome", "worktrees", "scratch", "rebuildables", "tests", "caches", "uv", "playwright", "temp", "vm"]);
+	assert.deepEqual(Object.keys(L.CLASSES), ["chrome", "worktrees", "scratch", "rebuildables", "tests", "caches", "uv", "playwright", "devcaches", "temp", "vm"]);
 	// Every rule of a run belongs to exactly one class.
 	assert.deepEqual(Object.values(L.CLASSES).flat().sort(), L.CLEANUP_RULES.map((r) => r.key).sort());
 	const uvOnly = await L.runLeftoversCleanup({ ...base, only: "uv" });
