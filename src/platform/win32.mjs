@@ -56,6 +56,8 @@ export const appSessionsDir = join(appDir(), "claude-code-sessions");
 export const historyDir = join(homedir(), ".claude", "projects");
 const browsersPath = process.env.PLAYWRIGHT_BROWSERS_PATH;
 export const playwrightRoot = browsersPath && browsersPath !== "0" ? browsersPath : join(local(), "ms-playwright");
+/** Caches that download or build again (the developer-cache rule): npm's and Go's. */
+export const devCacheDirs = [join(local(), "npm-cache", "_cacache"), join(local(), "go-build")];
 /** The Mac menu bar app has no Windows build. */
 export const appDirs = () => [];
 /**

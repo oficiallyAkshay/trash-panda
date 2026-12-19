@@ -49,6 +49,9 @@ export const appSessionsDir = join(appDir(), "claude-code-sessions");
 export const historyDir = join(homedir(), ".claude/projects");
 const browsersPath = process.env.PLAYWRIGHT_BROWSERS_PATH;
 export const playwrightRoot = browsersPath && browsersPath !== "0" ? browsersPath : join(process.env.XDG_CACHE_HOME || join(homedir(), ".cache"), "ms-playwright");
+const cacheHome = process.env.XDG_CACHE_HOME || join(homedir(), ".cache");
+/** Caches that download or build again (the developer-cache rule); Linux has no Xcode. */
+export const devCacheDirs = [join(homedir(), ".npm/_cacache"), join(cacheHome, "go-build"), join(cacheHome, "org.swift.swiftpm")];
 /** The Mac menu bar app has no Linux build. */
 export const appDirs = () => [];
 /** Claude's scratch root for this user: `claude-<uid>` in CLAUDE_CODE_TMPDIR, else in the temp folder. */

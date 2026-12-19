@@ -35,7 +35,7 @@ On a system trash-panda does not support (any but macOS, Linux and Windows), eve
 | Class | What it cleans |
 |---|---|
 | `chrome` | Copies of Chrome left in the macOS temporary folder |
-| `worktrees` | Finished Claude repo copies, and git records of those copies whose folder is gone |
+| `worktrees` | Finished Claude repo copies, git records of those copies whose folder is gone, and [other idle worktrees](#worktrees-outside-claudeworktrees) |
 | `scratch` | Claude scratch folders of copies that are gone |
 | `rebuildables` | `node_modules` and Swift `.build` folders in linked worktrees that can be rebuilt |
 | `tests` | Test folders in the folders `testDirs` lists |
@@ -43,6 +43,7 @@ On a system trash-panda does not support (any but macOS, Linux and Windows), eve
 | `uv` | The uv cache, pruned |
 | `playwright` | Playwright browser builds that no installed Playwright needs |
 | `temp` | Old entries of the macOS user temp folder: those whose names start with one of `tempPrefixes` and, with `tempUnlisted`, [other leftovers](#temp-entries) |
+| `devcaches` | Under the low mark only, caches that download or build again: `~/.npm/_cacache`, `~/Library/Caches/go-build`, `~/Library/Caches/org.swift.swiftpm` and `~/Library/Developer/Xcode/DerivedData` (Linux: `~/.npm/_cacache`, and `go-build` and `org.swift.swiftpm` in `~/.cache` or `XDG_CACHE_HOME`; Windows: `npm-cache\_cacache` and `go-build` in `%LOCALAPPDATA%`), when no process is inside, has a file open inside or names it |
 | `vm` | The Claude desktop app's VM image (`vm_bundles/claudevm.bundle` in each `~/Library/Application Support/Claude` or `Claude-*` folder) when no process is inside, has a file open inside or names it; the app downloads it again |
 
 A folder that holds a mounted disk or share is not removed. Repo copies are not checked for this:
@@ -52,6 +53,16 @@ A scratch folder stays when a git copy inside it has a local change, an ignored 
 caches, or a commit on any ref (stash included) that no remote outside the scratch folders holds.
 
 A run with `--only` never moves the schedule.
+
+### Worktrees outside `.claude/worktrees`
+
+In the repositories the worktree rules visit (those the app's registry names and those under `repoRoots`,
+each with a `.claude/worktrees` folder), every other linked worktree that `git worktree list` names is judged
+too, wherever it is; the main checkout never is. It goes only when nothing inside it changed for 30 days, the
+app's registry and no unarchived session names it, git does not lock it, nothing uses it, it has no changed,
+untracked or unknown ignored file, no nested repository and no link out, a live remote has every commit (a
+detached HEAD is fine then) and, when `gh` is there, its branch has no open pull request. It goes with `git
+worktree remove`, never forced, and its branch stays. `worktreesAnywhere: false` turns this off.
 
 ### `--by`
 
@@ -97,6 +108,8 @@ and preview turns on. Nothing is deleted because of a bad file.
 | `onCritical` | `null` | A command list, first a full path, to run when space is still critical after a cleanup. |
 | `onCriticalTimeoutSec` | `60` | The script is stopped after this many seconds (1 to 3600). |
 | `repoRoots` | `[]` | Full paths of folders whose repositories are searched for worktrees. |
+| `worktreesAnywhere` | `true` | Also judge [worktrees outside `.claude/worktrees`](#worktrees-outside-claudeworktrees). |
+| `devCaches` | `true` | Under the low mark, remove the developer caches of the `devcaches` class. |
 | `testDirs` | `[]` | Folders whose `<pid>-*` children are test folders. |
 | `moduleCacheDirs` | `[]` | Folders whose hash-named children are shared package caches. |
 | `tempPrefixes` | `[]` | Starts of the names in the macOS user temp folder that may go when old. Never empty, never with a slash. |
@@ -152,7 +165,7 @@ A `history.jsonl` line has the keys of `last` in `live.json`, then:
 |---|---|
 | `session` | only on a `sessionStart` line: the session's title when the person set one, else its folder's name, or null. It is in no other file. |
 | `freeBefore`, `freeAfter` | free bytes before and after the run, or null |
-| `kinds` | per kind (`worktrees`, `records`, `rebuildables`, `caches`, `scratch`, `tests`, `chrome`, `uv`, `playwright`, `temp`, `vm`): `items` removed (in preview, what would go) and `freedBytes` (0 in preview, and always 0 for `temp`, whose sizes are not read), listed by size |
+| `kinds` | per kind (`worktrees`, `records`, `rebuildables`, `caches`, `scratch`, `tests`, `chrome`, `uv`, `playwright`, `temp`, `vm`, `devcaches`): `items` removed (in preview, what would go) and `freedBytes` (0 in preview, and always 0 for `temp`, whose sizes are not read), listed by size |
 | `kept` | the ten most common reasons items were kept, each `reason` and `count`, without paths or numbers |
 | `errors` | how many removals failed |
 

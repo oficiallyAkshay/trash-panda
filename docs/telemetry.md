@@ -51,6 +51,7 @@ After each run. In preview the items and sizes are what would go.
 | `bytes_caches` | bytes of package caches |
 | `bytes_uv` | bytes of the uv cache |
 | `bytes_playwright` | bytes of Playwright browser builds |
+| `bytes_devcaches` | bytes of developer caches |
 | `bytes_temp` | bytes of old temp entries |
 | `bytes_vm` | bytes of Claude VM images |
 | `free_pct_before` | free space before the run, in percent |

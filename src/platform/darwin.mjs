@@ -49,6 +49,8 @@ export const worktreeRegistryPath = (home = homedir()) => join(home, APP_SUPPORT
 export const appSessionsDir = join(homedir(), APP_SUPPORT, "Claude/claude-code-sessions");
 export const historyDir = join(homedir(), ".claude/projects");
 export const playwrightRoot = join(homedir(), "Library/Caches/ms-playwright");
+/** Caches that download or build again (the developer-cache rule). */
+export const devCacheDirs = [".npm/_cacache", "Library/Caches/go-build", "Library/Caches/org.swift.swiftpm", "Library/Developer/Xcode/DerivedData"].map((p) => join(homedir(), p));
 /** Where the Mac app may be installed. */
 export const appDirs = (home = homedir()) => ["/Applications", join(home, "Applications")];
 /** Claude's scratch root for this user. */

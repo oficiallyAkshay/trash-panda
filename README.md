@@ -17,6 +17,10 @@ first and deletes nothing until you tell it to.
 - **Finished worktrees.** Claude's repo copies under a repository's `.claude/worktrees/`, once
   their work is safe elsewhere, and git's records of those copies once their folder is gone (a repository with any
   other dead record is left alone).
+- **Other idle worktrees.** A linked worktree of those repositories anywhere else, once nothing in it
+  changed for 30 days, it is clean, unused and unlocked, and the live remote has every commit.
+- **Developer caches**, only under the low mark: npm's, Go's build cache, SwiftPM's and Xcode's
+  DerivedData, when nothing uses them. They download or build again.
 - **Rebuildable folders.** `node_modules` and Swift `.build` inside a linked worktree, when git
   ignores them and the package file and lockfile are committed and unchanged.
 - **Ended sessions' scratch.** A session's scratch folder once its repo copy is gone and nothing
@@ -35,9 +39,10 @@ first and deletes nothing until you tell it to.
 ## How it stays safe
 
 - **Proof, not age.** No rule waits for something to get old. An item goes only when a check
-  proves it is finished, and something made a minute ago can go once it is proven. The one
-  exception is the temp folder: there, age (6 hours for listed entries, 30 days for others) is one more
-  guard, because a name cannot prove that an entry is finished.
+  proves it is finished, and something made a minute ago can go once it is proven. There are two
+  exceptions, where time is one more guard: the temp folder (6 hours old for the entries you list,
+  30 days idle for others), because a name cannot prove that an entry is finished, and worktrees
+  outside `.claude/worktrees/` (30 days idle), because you may have made one by hand.
 - **When in doubt, it keeps.** It keeps anything in use, unfinished, locked or unclear: a folder a
   process works in or has a file open in, uncommitted or unpushed work, an open pull request, a
   locked worktree. A check that fails, or a record it cannot read, keeps every item it could name.
