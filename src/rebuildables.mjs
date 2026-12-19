@@ -15,6 +15,9 @@
  *     repository links to, no lockfile hash names and no process uses. The
  *     folder is renamed aside and checked again before it is deleted.
  *   - uv cache: `uv cache prune` (never forced) when nothing holds the cache lock.
+ *     While a uv process holds it, and only under the low mark, each archive
+ *     entry no process is inside, has a file open in or names (itself or through
+ *     an environment link) and that is a day old goes; uv downloads it again.
  *   - old Playwright builds: builds no installed playwright's browsers.json names.
  *   - stale worktree records: `git worktree prune` of records whose folder is gone,
  *     only when every such record is a session copy under `.claude/worktrees/`.
@@ -28,7 +31,7 @@ import { execFile } from "node:child_process";
 import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync, renameSync } from "node:fs";
 import { dirname, isAbsolute, join } from "node:path";
 import { promisify } from "node:util";
-import { LOCKFILES, judge, stillRemovable } from "./judge.mjs";
+import { LOCKFILES, judge, mustGo, stillRemovable } from "./judge.mjs";
 import { diskSpace, duBytes, openFilePaths, pathKeys, removeDirectChild, stillGoes } from "./probes.mjs";
 import { liveCwds } from "./worktree-liveness.mjs";
 import { platform } from "./platform/index.mjs";
@@ -279,7 +282,11 @@ async function removeAside(out, name, orig, realDir, itemFor, execImpl) {
 
 // ── uv cache ────────────────────────────────────────────────────────────────
 
-export async function pruneUvCache({ uvBin, apply = false, execImpl = execFileP, fileHolders = platform.fileHolders }) {
+/**
+ * `look` and `probe` (one fresh look) are given by the cleanup run; without them a
+ * held lock only skips.
+ */
+export async function pruneUvCache({ uvBin, apply = false, execImpl = execFileP, fileHolders = platform.fileHolders, look = null, probe = null, now = Date.now() }) {
 	const out = empty();
 	if (!uvBin) {
 		out.skipped = "uv not found";
@@ -301,6 +308,7 @@ export async function pruneUvCache({ uvBin, apply = false, execImpl = execFileP,
 	}
 	if (holders.length) {
 		out.holders = holders;
+		if (look?.lowSpace) return sweepUvEntries({ out, cacheDir, look, probe, apply, now, execImpl });
 		out.skipped = `cache lock held by ${holders.map((h) => `${h.pid} ${h.command}`).join(", ")}; a long-running server installed with uv tool install holds no cache lock`;
 		return out;
 	}
@@ -323,6 +331,60 @@ export async function pruneUvCache({ uvBin, apply = false, execImpl = execFileP,
 	const gain = before === null || after === null ? 0 : Math.max(after - before, 0);
 	out.removed.push({ path: cacheDir, bytes: gain, reason, measured: true });
 	out.bytes += gain;
+	return out;
+}
+
+const UV_ARCHIVE = "archive-v0";
+
+/** The links in the cache's `environments-v*` folders, by the archive entry each points to. */
+function uvEnvLinks(cacheDir) {
+	const links = new Map();
+	for (const bucket of readdirSync(cacheDir).filter((n) => /^environments-v\d+$/.test(n))) {
+		for (const name of readdirSync(join(cacheDir, bucket))) {
+			const link = join(cacheDir, bucket, name);
+			try {
+				const target = realpathSync(link);
+				links.set(target, [...(links.get(target) ?? []), link]);
+			} catch {
+				// a dangling link names no entry
+			}
+		}
+	}
+	return links;
+}
+
+/**
+ * While a uv process holds the cache lock: each archive entry that no process
+ * uses goes, checked again with a fresh look just before the delete. No prune runs.
+ */
+async function sweepUvEntries({ out, cacheDir, look, probe, apply, now, execImpl }) {
+	let archive, names, links;
+	try {
+		archive = realpathSync(join(cacheDir, UV_ARCHIVE));
+		names = readdirSync(archive);
+		links = uvEnvLinks(cacheDir);
+	} catch {
+		out.skipped = "uv cache could not be read";
+		return out;
+	}
+	const reason = "space is low, and no process is inside, has a file open inside or names it; uv downloads it again";
+	for (const name of names) {
+		const path = join(archive, name);
+		const item = (l) => ({ path, look: l, now, links: links.get(path) ?? [] });
+		try {
+			await mustGo("uvEntry", item(look));
+			const bytes = await duBytes(path, { execImpl });
+			if (apply) {
+				if (!(await stillGoes({ check: async () => stillRemovable("uvEntry", item(await probe())) }))) throw new Error("changed before the delete");
+				await removeDirectChild(path, archive);
+			}
+			out.removed.push({ path, bytes, reason });
+			out.bytes += bytes;
+		} catch (e) {
+			out.kept.push({ path, reason: e.message });
+			if (e.code) out.errors += 1;
+		}
+	}
 	return out;
 }
 

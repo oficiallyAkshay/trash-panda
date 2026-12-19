@@ -42,10 +42,10 @@ On a system trash-panda does not support (any but macOS, Linux and Windows), eve
 | `rebuildables` | `node_modules` and Swift `.build` folders in linked worktrees that can be rebuilt |
 | `tests` | Test folders in the folders `testDirs` lists |
 | `caches` | Unused shared package caches in the folders `moduleCacheDirs` lists |
-| `uv` | The uv cache, pruned |
+| `uv` | The uv cache, pruned; while a uv process holds its lock, under the low mark only, each `archive-v0` entry a day old that no process is inside, has a file open in or names (itself or through a cache environment link) |
 | `playwright` | Playwright browser builds that no installed Playwright needs |
 | `temp` | Old entries of the macOS user temp folder and of `/tmp` (this user's only): those whose names start with one of `tempPrefixes` and, with `tempUnlisted`, [other leftovers](#temp-entries) |
-| `devcaches` | Under the low mark only, caches that download or build again: `~/.npm/_cacache`, `~/Library/Caches/go-build`, `~/Library/Caches/org.swift.swiftpm` and `~/Library/Developer/Xcode/DerivedData` (Linux: `~/.npm/_cacache`, and `go-build` and `org.swift.swiftpm` in `~/.cache` or `XDG_CACHE_HOME`; Windows: `npm-cache\_cacache` and `go-build` in `%LOCALAPPDATA%`), when no process is inside, has a file open inside or names it |
+| `devcaches` | Under the low mark only, caches that download or build again: `~/.npm/_cacache`, `~/.npm/_npx`, `~/.cache/pre-commit`, `~/.cache/gh`, `~/Library/Caches/go-build`, the Go module cache (`GOMODCACHE`, else `~/go/pkg/mod`, cleared with `go clean -modcache`), `~/Library/Caches/org.swift.swiftpm` and `~/Library/Developer/Xcode/DerivedData` (Linux: `~/.npm/_cacache`, `~/.npm/_npx`, the Go module cache, and `pre-commit`, `gh`, `go-build` and `org.swift.swiftpm` in `~/.cache` or `XDG_CACHE_HOME`; Windows: `npm-cache\_cacache` and `go-build` in `%LOCALAPPDATA%`), when no process is inside, has a file open inside or names it |
 | `vm` | The Claude desktop app's VM image (`vm_bundles/claudevm.bundle` in each `~/Library/Application Support/Claude` or `Claude-*` folder) when no process is inside, has a file open inside or names it; the app downloads it again |
 
 A folder that holds a mounted disk or share is not removed. Repo copies are not checked for this:

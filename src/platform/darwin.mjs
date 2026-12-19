@@ -52,8 +52,14 @@ export const appSessionsDir = join(homedir(), APP_SUPPORT, "Claude/claude-code-s
 export const historyDir = join(homedir(), ".claude/projects");
 export const headlessSessionsDir = join(homedir(), ".claude/sessions");
 export const playwrightRoot = join(homedir(), "Library/Caches/ms-playwright");
+/** Go's module cache: GOMODCACHE, else `pkg/mod` in the first GOPATH folder, else in ~/go. */
+export const goModCacheDir = (env = process.env) => env.GOMODCACHE || join(String(env.GOPATH ?? "").split(":")[0] || join(homedir(), "go"), "pkg", "mod");
 /** Caches that download or build again (the developer-cache rule). */
-export const devCacheDirs = [".npm/_cacache", "Library/Caches/go-build", "Library/Caches/org.swift.swiftpm", "Library/Developer/Xcode/DerivedData"].map((p) => join(homedir(), p));
+export const devCacheDirs = [
+	...[".npm/_cacache", ".npm/_npx", ".cache/pre-commit", ".cache/gh", "Library/Caches/go-build"].map((p) => join(homedir(), p)),
+	goModCacheDir(),
+	...["Library/Caches/org.swift.swiftpm", "Library/Developer/Xcode/DerivedData"].map((p) => join(homedir(), p)),
+];
 /** Where the Mac app may be installed. */
 export const appDirs = (home = homedir()) => ["/Applications", join(home, "Applications")];
 /** Claude's scratch root for this user: `claude-<uid>` in CLAUDE_CODE_TMPDIR, else in /private/tmp. */
@@ -91,6 +97,12 @@ const UV_CANDIDATES = [join(homedir(), ".local/bin/uv"), join(homedir(), ".cargo
 
 export function findUv({ existsSyncImpl = existsSync } = {}) {
 	return UV_CANDIDATES.find((p) => existsSyncImpl(p)) ?? null;
+}
+
+const GO_CANDIDATES = ["/opt/homebrew/bin/go", "/usr/local/go/bin/go", "/usr/local/bin/go"];
+
+export function findGo({ existsSyncImpl = existsSync } = {}) {
+	return GO_CANDIDATES.find((p) => existsSyncImpl(p)) ?? null;
 }
 
 /** The folder `npm install --global --prefix <prefix>` puts packages in. */

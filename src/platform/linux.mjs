@@ -52,8 +52,18 @@ export const headlessSessionsDir = join(homedir(), ".claude/sessions");
 const browsersPath = process.env.PLAYWRIGHT_BROWSERS_PATH;
 export const playwrightRoot = browsersPath && browsersPath !== "0" ? browsersPath : join(process.env.XDG_CACHE_HOME || join(homedir(), ".cache"), "ms-playwright");
 const cacheHome = process.env.XDG_CACHE_HOME || join(homedir(), ".cache");
+/** Go's module cache: GOMODCACHE, else `pkg/mod` in the first GOPATH folder, else in ~/go. */
+export const goModCacheDir = (env = process.env) => env.GOMODCACHE || join(String(env.GOPATH ?? "").split(delimiter)[0] || join(homedir(), "go"), "pkg", "mod");
 /** Caches that download or build again (the developer-cache rule); Linux has no Xcode. */
-export const devCacheDirs = [join(homedir(), ".npm/_cacache"), join(cacheHome, "go-build"), join(cacheHome, "org.swift.swiftpm")];
+export const devCacheDirs = [
+	join(homedir(), ".npm/_cacache"),
+	join(homedir(), ".npm/_npx"),
+	process.env.PRE_COMMIT_HOME || join(cacheHome, "pre-commit"),
+	join(cacheHome, "gh"),
+	join(cacheHome, "go-build"),
+	goModCacheDir(),
+	join(cacheHome, "org.swift.swiftpm"),
+];
 /** The Mac menu bar app has no Linux build. */
 export const appDirs = () => [];
 /** Claude's scratch root for this user: `claude-<uid>` in CLAUDE_CODE_TMPDIR, else in the temp folder. */
@@ -87,6 +97,7 @@ function findBin(name, extra, { existsSyncImpl = existsSync, env = process.env }
 }
 
 export const findUv = (opts) => findBin("uv", [join(homedir(), ".local/bin"), join(homedir(), ".cargo/bin"), "/usr/local/bin", "/usr/bin"], opts);
+export const findGo = (opts) => findBin("go", ["/usr/local/go/bin", "/usr/local/bin", "/usr/bin"], opts);
 
 // The body may be read as markup by the notification server.
 const markup = (s) => String(s).replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");

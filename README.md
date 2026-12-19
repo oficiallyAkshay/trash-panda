@@ -18,8 +18,8 @@ first and deletes nothing until you tell it to.
   it changed for 7 days (`idleDays`), and it is clean, unused and unlocked. The repository keeps its branch and commits,
   so no network is needed. Also git's records of Claude's repo copies once their folder is gone (a repository
   with any other dead record is left alone).
-- **Developer caches**, only under the low mark: npm's, Go's build cache, SwiftPM's and Xcode's
-  DerivedData, when nothing uses them. They download or build again.
+- **Developer caches**, only under the low mark: npm's and npx's, pre-commit's, gh's, Go's build and
+  module caches, SwiftPM's and Xcode's DerivedData, when nothing uses them. They download or build again.
 - **Rebuildable folders.** `node_modules` and Swift `.build` inside a linked worktree, when git
   ignores them and the package file and lockfile are committed and unchanged. In a checkout
   unchanged since the last restart or for 7 days, the folder goes even when the checkout holds
@@ -29,7 +29,8 @@ first and deletes nothing until you tell it to.
 - **Test folders and package caches**, only inside the folders you list (`testDirs` and
   `moduleCacheDirs`). Nothing is listed by default.
 - **Chrome's temporary copies**, which Chrome leaves in the macOS temporary folder.
-- **Unused `uv` downloads**, with uv's own cache prune, never forced.
+- **Unused `uv` downloads**, with uv's own cache prune, never forced. While a uv process holds the
+  cache lock, only under the low mark: each download a day old that no process uses.
 - **Old Playwright browser builds** that no installed Playwright needs.
 - **Old entries of the macOS user temp folder and of `/tmp`** (only your own there), a small batch at a time with a pause between: those whose
   names start with a prefix you list (`tempPrefixes`, none by default), and other leftovers unchanged since the last restart or for 7 days that

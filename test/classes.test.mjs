@@ -16,7 +16,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFile, execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { within } from "../src/platform/index.mjs";
@@ -975,6 +975,40 @@ test("cache-swapped-after-aside-is-refused: a link put where the aside folder wa
 	assert.equal(res.errors, 1);
 	assert.equal(res.removed.length, 0);
 	assert.equal(readFileSync(join(outside, "precious"), "utf8"), "keep");
+});
+
+test("uv-entries-while-locked: a held lock under the low mark removes an unused entry and keeps one in use", async () => {
+	const cacheDir = base();
+	const archive = join(cacheDir, "archive-v0");
+	const at = (n) => join(archive, n);
+	const old = new Date(Date.now() - 2 * 24 * 3600 * 1000);
+	for (const n of ["unused", "open", "linked", "fresh"]) {
+		mkdirSync(join(at(n), "lib"), { recursive: true });
+		writeFileSync(join(at(n), "lib", "f"), "x");
+		if (n !== "fresh") utimesSync(at(n), old, old);
+	}
+	mkdirSync(join(cacheDir, "environments-v2"));
+	const envLink = join(cacheDir, "environments-v2", "h");
+	symlinkSync(at("linked"), envLink);
+	symlinkSync(at("gone"), join(cacheDir, "environments-v2", "dangling"));
+	const look = { cwds: [], openPaths: [join(at("open"), "lib", "f")], procs: [{ args: `${envLink}/bin/python server` }], lowSpace: true };
+	const exec = fakeExec({ cacheDir, locks: [{ pid: 11, command: "uv" }] });
+	const res = await pruneUvCache({ uvBin: FAKE_UV, apply: true, execImpl: exec, look, probe: async () => look });
+	assert.deepEqual(exec.uvCalls.filter((a) => a[1] === "prune"), [], "never a prune while the lock is held");
+	assert.deepEqual(res.removed.map((r) => r.path), [at("unused")]);
+	assert.equal(existsSync(at("unused")), false);
+	const why = Object.fromEntries(res.kept.map((k) => [k.path, k.reason]));
+	assert.deepEqual(why, { [at("open")]: "a process has a file open inside", [at("linked")]: "a live process names an environment linked to it", [at("fresh")]: "changed in the last day" });
+	assert.ok(["open", "linked", "fresh"].every((n) => existsSync(join(at(n), "lib", "f"))));
+	const none = { removed: [], kept: [], bytes: 0 };
+	const run = Object.fromEntries(["chrome", "repos", "codeFolder", "scratch", "rebuild", "tests", "caches", "playwright", "records", "vm", "devCaches", "temp"].map((k) => [k, none]));
+	assert.match(summaryLine({ ...run, apply: true, at: "now", duBytes: 0, uv: res }), /uv cache 1 unused entries removed \(0\.0 GB\) while the lock is held/);
+
+	const roomy = await pruneUvCache({ uvBin: FAKE_UV, apply: true, execImpl: exec, look: { ...look, openPaths: [], procs: [], lowSpace: false }, probe: async () => look });
+	assert.match(roomy.skipped ?? "", /cache lock held by 11 uv/);
+	assert.ok(existsSync(at("open")), "space not low keeps every entry");
+	const bare = await pruneUvCache({ uvBin: FAKE_UV, apply: true, execImpl: fakeExec({ cacheDir: base(), locks: [{ pid: 11, command: "uv" }] }), look, probe: async () => look });
+	assert.equal(bare.skipped, "uv cache could not be read");
 });
 
 test("uv-failures-are-kept: a failing cache dir skips, a failing prune is kept and counted", async () => {
