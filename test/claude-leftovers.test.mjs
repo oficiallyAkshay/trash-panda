@@ -54,6 +54,7 @@ function assert(cond, msg) {
 const HOUR = 60 * 60 * 1000;
 // Every fixture file is "now" in real time; the cleanup runs after the idle time.
 const NOW = Date.now() + 31 * 24 * HOUR;
+const makeYoung = (p) => utimesSync(p, new Date(NOW - HOUR), new Date(NOW - HOUR));
 // Live settings and empty, readable app-session and history folders, so the
 // rules may delete; rules-proof.test.mjs covers preview and the records.
 const LIVE = { preview: false, lowMarkPct: 20, repoRoots: [] };
@@ -292,11 +293,11 @@ test("Chrome: the real pattern accepts a macOS temp root and refuses others", ()
 
 test("repo: a clean, unowned, idle copy with only caches ignored is removed and its branch kept", () => {
 	assert(!existsSync(main.repo.done.path), "done copy still on disk");
-	assert(!existsSync(main.repo.young.path), "young copy still on disk");
 	assert(branchExists(main.repo.repo, main.repo.done.branch), "branch deleted");
-	assert(main.result.repos.removed.length === 2, `removed ${main.result.repos.removed.map((r) => r.path)}`);
+	assert(main.result.repos.removed.length === 1, `removed ${main.result.repos.removed.map((r) => r.path)}`);
 });
-for (const k of ["leased", "pooled", "locked", "dirty", "untracked", "ignored", "ignoredBuild", "ignoredDeep", "defaultBranch", "live"]) {
+// A file changed within the idle days keeps a copy no session owns.
+for (const k of ["young", "leased", "pooled", "locked", "dirty", "untracked", "ignored", "ignoredBuild", "ignoredDeep", "defaultBranch", "live"]) {
 	test(`repo: keeps ${k}`, () => {
 		assert(existsSync(join(main.repo[k].path, ".git")), `${k} copy removed`);
 		assert(branchExists(main.repo.repo, main.repo[k].branch), `${k} branch deleted`);

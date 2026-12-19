@@ -447,6 +447,9 @@ const scratchGoes = ({ memo }) => ({ remove: `${memo.over ? "its session is over
 // ── temp entries ────────────────────────────────────────────────────────────
 
 export const HELD_OPEN = "a process has it open or works inside";
+const LIVE_CHILD = "holds the folder of a running process";
+/** The keep reasons a temp pass counts as "in use". */
+export const IN_USE = new Set([HELD_OPEN, LIVE_CHILD]);
 const TOO_YOUNG = "changed too recently";
 
 // Names apps use for their own entries: never an unlisted leftover.
@@ -484,7 +487,8 @@ export function systemProtected(path) {
 export function inspect(path, cutoff, uid) {
 	const top = lstatSync(path);
 	if (!top.isDirectory() && !top.isFile()) return { keep: "a link, socket or pipe" };
-	if (top.uid !== uid) return { keep: "owned by another user" };
+	// Windows has no uid to compare.
+	if (process.getuid && top.uid !== uid) return { keep: "owned by another user" };
 	if (systemProtected(path)) return { keep: "the system protects it from removal" };
 	const checkouts = [];
 	const bares = [];
@@ -543,7 +547,7 @@ function looseAndFree(it) {
 	if (used.has(name)) return HELD_OPEN;
 	if (!Array.isArray(procs)) return "processes could not be checked";
 	if (procs.some((p) => rootForms.some((r) => p.args.includes(join(r, name))))) return "a live process names it";
-	if (seen.isDir && holdsLiveChild(path, alive)) return "holds the folder of a running process";
+	if (seen.isDir && holdsLiveChild(path, alive)) return LIVE_CHILD;
 	Object.assign(it.found, { isDir: seen.isDir });
 	it.memo.seen = seen;
 	return null;

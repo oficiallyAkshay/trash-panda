@@ -30,7 +30,7 @@ import { unlink } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { setTimeout as sleepMs } from "node:timers/promises";
 import { promisify } from "node:util";
-import { HELD_OPEN, guardedGit, isAppName, judge } from "./judge.mjs";
+import { IN_USE, guardedGit, isAppName, judge } from "./judge.mjs";
 import { git, openFilePaths, removeDirectChild } from "./probes.mjs";
 import { isAlive } from "./rebuildables.mjs";
 import { isInside, platform } from "./platform/index.mjs";
@@ -119,7 +119,7 @@ export async function sweepTempEntries({ root, rootRe = TEMP_ROOT_RE, settings, 
 				if (v.error) throw v.error;
 				if (v.keep !== undefined) {
 					if (entry.prefix === undefined) keep(v.keep);
-					else if (v.keep === HELD_OPEN) out.inUse += 1;
+					else if (IN_USE.has(v.keep)) out.inUse += 1;
 					continue;
 				}
 				passed.push(entry);
@@ -150,7 +150,7 @@ export async function sweepTempEntries({ root, rootRe = TEMP_ROOT_RE, settings, 
 					if (v.error) throw v.error;
 					if (v.keep !== undefined) {
 						if (prefix === undefined) keep(v.keep);
-						else if (v.keep === HELD_OPEN) out.inUse += 1;
+						else if (IN_USE.has(v.keep)) out.inUse += 1;
 						continue;
 					}
 					// Never forced, and the branch stays.

@@ -58,10 +58,12 @@ export function headlessOwner({ headlessDir, historyDir, cache, alive }) {
 	// What an over session proves: its own folder, or exactly its working directory.
 	const overIds = new Set(over.keys());
 	const overCwds = new Set([...over.values()].flatMap((s) => (s.cwd ? pathKeys(s.cwd) : [])));
+	// The folders to read are named as the disk spells them: a path key may be lower-cased.
+	const overRaw = [...over.values()].flatMap((s) => (s.cwd ? [s.cwd] : []));
 	let named = null;
 	// Any transcript but the over sessions' own that changed after the item was made names it.
 	const namedByOther = (item) => {
-		const parents = [...new Set([...overCwds].filter((p) => existsSync(p)).map(dirname))];
+		const parents = [...new Set(overRaw.filter((p) => existsSync(p)).map(dirname))];
 		named ??= mentionIndex({ historyDir, cache }, parents.map((dir) => ({ dir, depth: 1 })), (file) => overIds.has(basename(file, ".jsonl")) || [...overIds].some((id) => file.includes(`/${id}/`)));
 		try {
 			return named(item.path, lstatSync(item.path).birthtimeMs);

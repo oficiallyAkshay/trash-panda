@@ -141,7 +141,7 @@ test("low-space-alert: Linux uses notify-send when there is one, Windows shows n
 	const execImpl = async (...a) => calls.push(a);
 	assert.equal(await linux.notify({ title: "T", body: "<b>&" }, { execImpl, existsSyncImpl: () => false }), false);
 	assert.equal(await linux.notify({ title: "T", body: "<b>&" }, { execImpl, existsSyncImpl: () => true, env: { PATH: "/usr/bin" } }), true);
-	assert.deepEqual(calls[0].slice(0, 2), ["/usr/bin/notify-send", ["--", "T", "&lt;b&gt;&amp;"]]);
+	assert.deepEqual(calls[0].slice(0, 2), [join("/usr/bin", "notify-send"), ["--", "T", "&lt;b&gt;&amp;"]]);
 	assert.equal(await win32.notify({ title: "T", body: "b" }), false);
 });
 

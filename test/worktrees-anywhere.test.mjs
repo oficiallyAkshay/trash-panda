@@ -125,9 +125,9 @@ test("worktrees-anywhere: a worktree no session owns goes after the idle days, a
 	const again = await run(fx);
 	assert.ok(existsSync(fresh));
 	assert.match(keptReason(again.repos, fresh), /changed since the last restart and within the idle days/);
-	const longer = await run(fx, fakeExec(), { now: LATER + DAY, settings: { idleDays: 30 } });
+	const longer = await run(fx, fakeExec(), { now: LATER + 8 * DAY, settings: { idleDays: 30 } });
 	assert.match(keptReason(longer.repos, fresh), /changed since the last restart and within the idle days/);
-	await run(fx, fakeExec(), { now: LATER + DAY });
+	await run(fx, fakeExec(), { now: LATER + 8 * DAY });
 	assert.equal(existsSync(fresh), false);
 });
 

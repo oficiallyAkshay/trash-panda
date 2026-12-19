@@ -276,7 +276,7 @@ for (const [name, why] of [
 	["nested-repo", /nested repository/],
 	["link-out", /link out/],
 	["dangling-link", /link out/],
-	["unreadable", /unreadable/],
+	["unreadable", /could not be checked/],
 ]) {
 	// Windows keeps no POSIX mode bits, so a folder cannot be shut to its owner there.
 	const opts = { skip: name === "unreadable" && process.platform === "win32" && "Windows keeps no POSIX mode bits" };
@@ -564,7 +564,7 @@ test("report-shows-reason-and-size: a preview run saves the path, reason and siz
 		[done.path]: `${unowned} and it was unchanged since the last restart or for the idle days, it is clean, and the repository keeps its commits`,
 		[archivedCopy.path]: "its session is over, it is clean, and the repository keeps its commits",
 		[c.C]: "no process has a file open inside, and no Chrome started before it is running",
-		[s["no-history"].dir]: `${unowned}, nothing in it changed since the last restart or for the idle days, nothing uses it, and no git copy inside holds unsaved work`,
+		[s["no-history"].dir]: `nothing in it changed since the last restart or for the idle days, nothing uses it, and no git copy inside holds unsaved work`,
 		[s.archived.dir]: "its session is over, nothing uses it, and no git copy inside holds unsaved work",
 	};
 	assert.deepEqual(Object.keys(saved).sort(), Object.keys(reasons).sort());

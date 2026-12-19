@@ -104,7 +104,8 @@ test("an entry changed since the last restart and within the idle days stays", a
 test("an entry that becomes young during the pause stays", async () => {
 	const { root, at } = scene(["job-a", "job-b"]);
 	const touch = async () => {
-		for (const n of readdirSync(root)) utimesSync(at(n), new Date(LATER), new Date(LATER));
+		// One second past the cutoff: the clock reads a file date back as a float.
+		for (const n of readdirSync(root)) utimesSync(at(n), new Date(LATER + 1000), new Date(LATER + 1000));
 	};
 	const { out } = await sweep(root, { settings: { tempBatchSize: 1 }, sleep: touch });
 	assert.equal(out.removedCount, 1);
@@ -156,12 +157,12 @@ test("an entry with an open file stays", async () => {
 	const { out } = await sweep(root, { exec: { open: [join(at("job-a"), "deep", "f"), "/elsewhere/job-b/f"] } });
 	assert.deepEqual(readdirSync(root), ["job-a"], "a name it is a prefix of still goes");
 	assert.equal(out.inUse, 1);
-	// Open files are read once for each batch, so one opened in the pause counts.
+	// Open files are read for each batch and again before its deletes, so one opened in between counts.
 	const two = scene(["job-a", "job-b"]);
-	const later = await sweep(two.root, { settings: { tempBatchSize: 1 }, exec: { open: (n) => (n === 1 ? [] : readdirSync(two.root).map((x) => join(two.root, x, "f"))) } });
+	const later = await sweep(two.root, { settings: { tempBatchSize: 1 }, exec: { open: (n) => (n === 2 ? readdirSync(two.root).map((x) => join(two.root, x, "f")) : []) } });
 	assert.equal(later.out.removedCount, 1);
 	assert.equal(later.out.inUse, 1);
-	assert.equal(later.calls.lsof, 2);
+	assert.equal(later.calls.lsof, 4);
 });
 
 test("a folder that holds the folder of a running process stays", async () => {
@@ -180,7 +181,7 @@ test("a pass stops when fseventsd is above tempStopFseventsdMb", async () => {
 	assert.equal(readdirSync(root).length, 2, "the batch at the limit ran, the next did not");
 	assert.deepEqual(out.fseventsdMb, [300, 301]);
 	assert.equal(out.skipped, "stopped: fseventsd uses 301 MB, above 300 MB");
-	assert.deepEqual(calls, { lsof: 1, top: 2 }, "read before each batch");
+	assert.deepEqual(calls, { lsof: 2, ps: 2, top: 2 }, "read before the batch that ran, and again before its deletes");
 	assert.deepEqual(pauses, [30_000]);
 	// Memory that cannot be read stops it too, and so does a failed lsof.
 	assert.equal((await sweep(root, { exec: { mb: null } })).out.skipped, "stopped: the memory of fseventsd could not be read");
@@ -201,7 +202,7 @@ test("a pass ends after tempMaxBatches batches and pauses between batches only",
 	assert.deepEqual(out.byPrefix, { "job-": { matched: 5, removed: 4 } });
 });
 
-test("a link is removed as a link, and its target stays", async () => {
+test("a link stays, a folder with a link inside goes, and no target is touched", async () => {
 	const { root, at } = scene(["job-dir"]);
 	const outside = newRoot();
 	writeFileSync(join(outside, "precious"), "keep");
@@ -210,8 +211,9 @@ test("a link is removed as a link, and its target stays", async () => {
 	symlinkSync(outside, join(at("job-dir"), "inner-link"));
 	writeFileSync(at("job-file"), "x");
 	const { out } = await sweep(root);
-	assert.deepEqual(readdirSync(root), []);
-	assert.equal(out.removedCount, 4);
+	// A link, socket or pipe is never an entry that may go; a file and a folder with a link inside do.
+	assert.deepEqual(readdirSync(root).sort(), ["job-broken", "job-link"]);
+	assert.equal(out.removedCount, 2);
 	assert.equal(readFileSync(join(outside, "precious"), "utf8"), "keep");
 });
 
@@ -232,7 +234,8 @@ test("an entry that fails to delete is kept and counted, and the pass goes on", 
 	}
 	// One that is gone before its turn is neither removed nor a failure.
 	const two = scene(["job-a", "job-b"]);
-	const vanish = (n) => (n === 1 ? [] : (rmSync(two.at(readdirSync(two.root)[0]), { recursive: true }), []));
+	// The second look is the one before the first batch's deletes.
+	const vanish = (n) => (n === 2 ? (rmSync(two.at(readdirSync(two.root)[0]), { recursive: true }), []) : []);
 	const gone = await sweep(two.root, { settings: { tempBatchSize: 1 }, exec: { open: vanish } });
 	assert.deepEqual([gone.out.removedCount, gone.out.errors], [1, 0]);
 	// Nor is one that is gone before its batch is made.
@@ -311,7 +314,7 @@ test("a preview shows what one run would take", async () => {
 	const { out, calls } = await sweep(root, { apply: false, settings: { tempBatchSize: 1, tempMaxBatches: 2 }, exec: { mb: 900 } });
 	assert.deepEqual(out.byPrefix, { "job-": { matched: 3, removed: 2 } });
 	assert.deepEqual(out.fseventsdMb, [900]);
-	assert.deepEqual(calls, { lsof: 1, top: 1 });
+	assert.deepEqual(calls, { lsof: 1, ps: 1, top: 1 });
 	assert.equal(readdirSync(root).length, 3);
 });
 
@@ -415,7 +418,7 @@ test("an unlisted entry that is open, named by a process or holds a running proc
 	const { out, calls } = await unlisted(root, { alive: (pid) => pid === 4242, exec: { open: [join(at("open"), "f")], ps: [`node server.js --data=${at("named")}/f`] } });
 	assert.deepEqual(readdirSync(root).sort(), ["live", "named", "open"]);
 	assert.deepEqual(out.unlisted, { removed: 1, kept: { "a process has it open or works inside": 1, "a live process names it": 1, "holds the folder of a running process": 1 } });
-	assert.deepEqual([calls.lsof, calls.ps], [1, 1], "one look for the batch");
+	assert.deepEqual([calls.lsof, calls.ps], [2, 2], "one look for the batch, and one before its deletes");
 	// A process list that cannot be read keeps everything unlisted.
 	const failed = await unlisted(root, { exec: { ps: null } });
 	assert.deepEqual(failed.out.unlisted, { removed: 0, kept: { "processes could not be checked": 3 } });
