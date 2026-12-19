@@ -71,6 +71,7 @@ async function sweep(root, over = {}) {
 		settings: { ...DEFAULTS, tempPrefixes: ["job-"], tempUnlisted: false, ...settings },
 		apply: true,
 		now: LATER,
+		bootMs: LATER,
 		alive: () => false,
 		sleep: async (ms) => pauses.push(ms),
 		execImpl,
@@ -79,21 +80,23 @@ async function sweep(root, over = {}) {
 	return { out, pauses, calls: execImpl.calls };
 }
 
-test("an entry younger than tempMinAgeHours stays", async () => {
+test("an entry changed since the last restart and within the idle days stays", async () => {
 	const { root, at } = scene(["job-a", "job-b"]);
-	const five = await sweep(root, { now: Date.now() + 5 * HOUR });
-	assert.equal(five.out.removedCount, 0);
+	const soon = Date.now() + HOUR;
+	const young = await sweep(root, { now: soon, bootMs: Date.now() - HOUR });
+	assert.equal(young.out.removedCount, 0);
 	assert.ok(existsSync(join(at("job-a"), "f")));
-	// Six hours by default: a test leftover goes the same day.
-	assert.equal((await sweep(scene(["job-d"]).root, { now: Date.now() + 7 * HOUR, settings: { tempMinAgeHours: DEFAULTS.tempMinAgeHours } })).out.removedCount, 1);
-	// The age is a setting.
-	assert.equal((await sweep(scene(["job-c"]).root, { now: Date.now() + 3 * HOUR, settings: { tempMinAgeHours: 2 } })).out.removedCount, 1);
+	// A restart since it was made lets it go.
+	assert.equal((await sweep(scene(["job-d"]).root, { now: soon, bootMs: Date.now() + HOUR })).out.removedCount, 1);
+	// So do the idle days, with no restart since: the one setting.
+	assert.equal((await sweep(scene(["job-c"]).root, { now: Date.now() + 2 * DAY, bootMs: Date.now() - 30 * DAY, settings: { idleDays: 1 } })).out.removedCount, 1);
+	assert.equal((await sweep(scene(["job-e"]).root, { now: Date.now() + 2 * DAY, bootMs: Date.now() - 30 * DAY, settings: { idleDays: 3 } })).out.removedCount, 0);
 	// A content date set back does not make it old: its last change is now.
 	utimesSync(at("job-a"), new Date("2020-01-01"), new Date("2020-01-01"));
-	assert.equal((await sweep(root, { now: Date.now() })).out.removedCount, 0);
-	// A content date inside the age keeps it, though its birth is old.
+	assert.equal((await sweep(root, { now: soon, bootMs: Date.now() - HOUR })).out.removedCount, 0);
+	// A content date after the restart keeps it, though its birth is old.
 	utimesSync(at("job-b"), new Date(LATER - HOUR), new Date(LATER - HOUR));
-	const eight = await sweep(root);
+	const eight = await sweep(root, { bootMs: LATER - 2 * HOUR });
 	assert.deepEqual(readdirSync(root), ["job-b"], "the old twin goes");
 	assert.equal(eight.out.removedCount, 1);
 });
@@ -113,7 +116,7 @@ test("an entry with a recent write deep inside stays", async () => {
 	mkdirSync(join(at("job-a"), "sub"));
 	writeFileSync(join(at("job-a"), "sub", "run.log"), "x");
 	utimesSync(join(at("job-a"), "sub", "run.log"), new Date(LATER - HOUR), new Date(LATER - HOUR));
-	await sweep(root);
+	await sweep(root, { bootMs: LATER - 2 * HOUR });
 	assert.deepEqual(readdirSync(root), ["job-a"], "the old twin goes");
 });
 
@@ -313,14 +316,14 @@ test("a preview shows what one run would take", async () => {
 });
 
 test("the temp settings have defaults, and a prefix that matches everything or leaves the folder is refused", () => {
-	assert.deepEqual([DEFAULTS.tempPrefixes, DEFAULTS.tempMinAgeHours, DEFAULTS.tempBatchSize, DEFAULTS.tempBatchPauseSec, DEFAULTS.tempStopFseventsdMb, DEFAULTS.tempMaxBatches], [[], 6, 2000, 30, 300, 20]);
+	assert.deepEqual([DEFAULTS.tempPrefixes, DEFAULTS.idleDays, DEFAULTS.tempBatchSize, DEFAULTS.tempBatchPauseSec, DEFAULTS.tempStopFseventsdMb, DEFAULTS.tempMaxBatches], [[], 7, 2000, 30, 300, 20]);
 	const path = join(newRoot(), "settings.json");
 	const read = (v) => {
 		writeFileSync(path, JSON.stringify({ preview: false, ...v }));
 		return readSettings(path);
 	};
 	assert.deepEqual(read({ tempPrefixes: ["job-"], tempBatchSize: 5 }).problems, []);
-	for (const bad of [{ tempPrefixes: [""] }, { tempPrefixes: ["a/b"] }, { tempPrefixes: "job-" }, { tempPrefixes: [1] }, { tempMinAgeHours: 0 }, { tempBatchSize: 0 }, { tempBatchPauseSec: 0 }, { tempStopFseventsdMb: 0 }, { tempMaxBatches: 1.5 }]) {
+	for (const bad of [{ tempPrefixes: [""] }, { tempPrefixes: ["a/b"] }, { tempPrefixes: "job-" }, { tempPrefixes: [1] }, { idleDays: 0 }, { tempBatchSize: 0 }, { tempBatchPauseSec: 0 }, { tempStopFseventsdMb: 0 }, { tempMaxBatches: 1.5 }]) {
 		const r = read(bad);
 		assert.equal(r.problems.length, 1, JSON.stringify(bad));
 		assert.ok(r.problems[0].startsWith(Object.keys(bad)[0]));
@@ -355,18 +358,26 @@ const commit = (dir, name) => {
 	sh(dir, "commit", "-m", name);
 };
 
-test("an old unlisted file or folder goes; a young one stays, and the age is its own setting", async () => {
+test("a temp checkout of a session that is over goes at once; one of a session not over stays", async () => {
+	const { bare } = remote();
+	const root = newRoot();
+	clone(bare, join(root, "copy"));
+	const ask = (answer) => sweep(root, { now: Date.now() + HOUR, bootMs: Date.now() - HOUR, loadOwners: () => [() => answer], settings: { tempPrefixes: [], tempUnlisted: true } });
+	assert.deepEqual((await ask("not mine")).out.unlisted.kept, { "changed too recently": 1 });
+	assert.deepEqual((await ask(["no", "paused"])).out.unlisted.kept, { paused: 1 });
+	await ask("yes");
+	assert.deepEqual(readdirSync(root), []);
+});
+
+test("an old unlisted file or folder goes; one changed since the restart and within the idle days stays", async () => {
 	const { root, at } = scene(["build-x", "job-a"]);
 	writeFileSync(at("loose.log"), "x");
-	const young = await unlisted(root, { now: Date.now() + 29 * DAY });
+	const young = await unlisted(root, { now: Date.now() + 2 * DAY, bootMs: Date.now() - HOUR });
 	assert.deepEqual(young.out.unlisted, { removed: 0, kept: { "changed too recently": 3 } });
 	assert.equal(readdirSync(root).length, 3);
-	// Listed prefixes keep their own age.
-	const listed = await unlisted(root, { now: Date.now() + 7 * HOUR, settings: { tempPrefixes: ["job-"] } });
-	assert.deepEqual([listed.out.byPrefix["job-"].removed, listed.out.unlisted.removed], [1, 0]);
 	const old = await unlisted(root);
-	assert.deepEqual(old.out.unlisted, { removed: 2, kept: {} });
-	assert.equal(old.out.removedCount, 2);
+	assert.deepEqual(old.out.unlisted, { removed: 3, kept: {} });
+	assert.equal(old.out.removedCount, 3);
 	assert.deepEqual(readdirSync(root), []);
 	// Off: nothing unlisted is looked at.
 	const off = scene(["build-x"]);
@@ -519,9 +530,9 @@ test("the report counts unlisted entries with their reasons and names no path", 
 });
 
 test("the unlisted settings have defaults and refuse bad values", () => {
-	assert.deepEqual([DEFAULTS.tempUnlisted, DEFAULTS.tempUnlistedAgeHours], [true, 720]);
+	assert.deepEqual([DEFAULTS.tempUnlisted, DEFAULTS.idleDays], [true, 7]);
 	const path = join(newRoot(), "settings.json");
-	for (const bad of [{ tempUnlisted: "no" }, { tempUnlistedAgeHours: 0 }]) {
+	for (const bad of [{ tempUnlisted: "no" }, { idleDays: 0 }]) {
 		writeFileSync(path, JSON.stringify(bad));
 		assert.ok(readSettings(path).problems[0].startsWith(Object.keys(bad)[0]));
 	}

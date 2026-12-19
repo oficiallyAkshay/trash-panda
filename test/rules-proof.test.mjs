@@ -4,7 +4,7 @@
  *
  * Real files and real git (a bare repository stands in for the live remote);
  * only lsof and ps are faked, through the injected exec. The run's clock is set
- * past the 30 idle days that folders no session owns wait for. Each keep test also checks that a twin copy without that reason goes, so
+ * past the idle days that anything nothing can prove either way waits for. Each keep test also checks that a twin copy without that reason goes, so
  * the reason named is what keeps the item.
  */
 
@@ -299,7 +299,7 @@ test("worktree-keep-reasons: unreadable app session records keep every worktree"
 
 // ─── step 4: what lets a worktree go ────────────────────────────────────────
 
-test("worktree-over-or-idle: an archived session's copy goes at once, an unowned one after 30 days, pushed or not", async () => {
+test("worktree-over-or-idle: an archived session's copy goes at once, an unowned one after the restart or idle days, pushed or not", async () => {
 	const fx = scene();
 	const archived = fx.wt("archived", { push: false });
 	const unowned = fx.wt("unowned", { push: false });
@@ -309,7 +309,7 @@ test("worktree-over-or-idle: an archived session's copy goes at once, an unowned
 	fx.writeRegistry();
 	const now = await run(fx, fakeExec(), { now: Date.now() });
 	assert.ok(gone(archived.path), keptReason(now.repos, archived.path));
-	assert.match(keptReason(now.repos, unowned.path), /last 30 days/);
+	assert.match(keptReason(now.repos, unowned.path), /changed since the last restart and within the idle days/);
 	const later = await run(fx, fakeExec(), { statfsImpl: tight });
 	assert.ok(gone(unowned.path), keptReason(later.repos, unowned.path));
 	assert.ok(existsSync(unarchived.path), "a paused session's copy went");
@@ -396,6 +396,7 @@ const scratchKeeps = (async () => {
 	mkdirSync(sub);
 	git(sub, "init", "-q", "-b", "trunk");
 	writeFileSync(join(sub, "work.txt"), "unsaved\n");
+	git(sub, "remote", "add", "origin", fx.remote);
 	const sub2 = join(s["git-unpushed"].dir, "copy");
 	git(fx.root, "clone", "-q", fx.remote, sub2);
 	writeFileSync(join(sub2, "b.txt"), "b\n");
@@ -560,11 +561,11 @@ test("report-shows-reason-and-size: a preview run saves the path, reason and siz
 	const saved = Object.fromEntries(state.removed.map((r) => [r.path, r]));
 	const unowned = "no session owns it";
 	const reasons = {
-		[done.path]: `${unowned} and it was idle for 30 days, it is clean, and the repository keeps its commits`,
+		[done.path]: `${unowned} and it was unchanged since the last restart or for the idle days, it is clean, and the repository keeps its commits`,
 		[archivedCopy.path]: "its session is over, it is clean, and the repository keeps its commits",
 		[c.C]: "no process has a file open inside, and no Chrome started before it is running",
-		[s["no-history"].dir]: `${unowned}, it was idle for 30 days, nothing uses it, and no git copy inside holds unsaved work`,
-		[s.archived.dir]: "its session is over, it was idle for 30 days, nothing uses it, and no git copy inside holds unsaved work",
+		[s["no-history"].dir]: `${unowned}, nothing in it changed since the last restart or for the idle days, nothing uses it, and no git copy inside holds unsaved work`,
+		[s.archived.dir]: "its session is over, nothing uses it, and no git copy inside holds unsaved work",
 	};
 	assert.deepEqual(Object.keys(saved).sort(), Object.keys(reasons).sort());
 	for (const [path, reason] of Object.entries(reasons)) {

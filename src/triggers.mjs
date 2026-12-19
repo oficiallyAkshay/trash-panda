@@ -21,7 +21,7 @@
  * start waits for the tool in charge, 1 could not start.
  */
 
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { linkSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -39,7 +39,7 @@ export { trashPandaDir };
 /** The cleanup script a start runs, next to this package's other scripts. */
 export const defaultScriptPath = fileURLToPath(new URL("../scripts/claude-leftovers-cleanup.mjs", import.meta.url));
 /** The triggers that start a cleanup by themselves; a tool in charge holds these back. */
-const AUTOMATIC = ["lowDisk", "schedule", "sessionStart"];
+const AUTOMATIC = ["lowDisk", "schedule", "sessionStart", "sessionEnd"];
 /** Carries the session's name from the hook to the cleanup child. */
 export const SESSION_ENV = "TRASH_PANDA_SESSION";
 const BY_RE = /^[A-Za-z0-9._-]{1,64}$/;
@@ -366,7 +366,7 @@ function readSavedCommand(dir) {
 
 /** The live.json content. Pure. */
 export function buildLive({ now, settings, disk, state, holder, inCharge, command }) {
-	const { lowDisk, schedule, sessionStart: session } = settings.triggers;
+	const { lowDisk, schedule, sessionStart: session, sessionEnd: end } = settings.triggers;
 	const lastMs = Date.parse(state.lastFullStartAt);
 	const hasLast = Number.isFinite(lastMs);
 	const running = Boolean(holder && state.run);
@@ -377,7 +377,7 @@ export function buildLive({ now, settings, disk, state, holder, inCharge, comman
 		state: running ? "running" : "idle",
 		disk: { freeBytes: disk.freeBytes, totalBytes: disk.totalBytes, freePct: disk.freePct },
 		marks: { lowPct: settings.lowMarkPct, criticalPct: settings.criticalMarkPct },
-		triggers: { lowDisk: lowDisk.on, schedule: schedule.on, sessionStart: session.on },
+		triggers: { lowDisk: lowDisk.on, schedule: schedule.on, sessionStart: session.on, sessionEnd: end.on },
 		everySec: schedule.everySec,
 		tickSec: settings.tickSec,
 		autoUpdate: settings.autoUpdate,
@@ -557,4 +557,55 @@ export function sessionStart({ dir = trashPandaDir(), session = null, spawnImpl 
 	} catch {
 		// a cleanup never blocks a session
 	}
+}
+
+// ── the session-end hook ────────────────────────────────────────────────────
+
+/** The longest the waiter watches a session's process. */
+export const SESSION_END_MAX_WAIT_MS = 180_000;
+const WAIT_STEP_MS = 1000;
+
+/** `ps -o <field>= -p <pid>`, or "" when it cannot be read. */
+function psField(field, pid, run = execFileSync) {
+	try {
+		return String(run(platform.PS_BIN ?? "ps", ["-o", `${field}=`, "-p", String(pid)], { encoding: "utf8", timeout: 1000, stdio: ["ignore", "pipe", "ignore"] })).trim();
+	} catch {
+		return "";
+	}
+}
+
+/**
+ * The process of the session that is ending: the hook input's `pid` when it
+ * has one; else the parent of this hook process, or its parent when that is
+ * only the shell that ran the hook command. 0 when it cannot be told.
+ */
+export function endingSessionPid({ input = null, ppid = process.ppid, run = execFileSync } = {}) {
+	if (Number.isInteger(input?.pid) && input.pid > 1) return input.pid;
+	if (!Number.isInteger(ppid) || ppid <= 1) return 0;
+	if (process.platform === "win32") return ppid;
+	if (!/(^|\/)(sh|bash|zsh|dash|fish)$/.test(psField("comm", ppid, run))) return ppid;
+	const up = Number.parseInt(psField("ppid", ppid, run), 10);
+	return Number.isInteger(up) && up > 1 ? up : ppid;
+}
+
+/**
+ * The SessionEnd hook: returns at once. It starts one detached waiter, which
+ * waits for the ending session's process to exit and then starts one normal
+ * run; the run lock turns several ends into one run. Never fails or slows an exit.
+ */
+export function sessionEnd({ dir = trashPandaDir(), pid = 0, spawnImpl = spawn, scriptPath = defaultScriptPath } = {}) {
+	try {
+		if (!loadSettings(dir).triggers.sessionEnd.on) return;
+		spawnImpl(process.execPath, [scriptPath, "session-end-wait", String(pid)], { detached: true, windowsHide: true, stdio: "ignore" }).unref();
+	} catch {
+		// a cleanup never blocks a session
+	}
+}
+
+/** The waiter: until `pid` has exited (at most `maxMs`), then one run by `sessionEnd`; its code. */
+export async function sessionEndWait({ dir = trashPandaDir(), pid = 0, alive = isProcessAlive, startImpl = startRun, sleepImpl = (ms) => new Promise((r) => setTimeout(r, ms)), maxMs = SESSION_END_MAX_WAIT_MS, scriptPath = defaultScriptPath } = {}) {
+	if (Number.isInteger(pid) && pid > 1) {
+		for (let waited = 0; alive(pid) && waited < maxMs; waited += WAIT_STEP_MS) await sleepImpl(WAIT_STEP_MS);
+	}
+	return startImpl({ dir, by: "sessionEnd", scriptPath });
 }

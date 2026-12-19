@@ -29,20 +29,23 @@ test("judge: an unknown kind, a thrown check and a probe that did not answer all
 
 const DAY = 24 * 60 * 60 * 1000;
 
-test("judge: scratch needs no reader to say no, and 30 idle days", async () => {
+test("judge: scratch goes at once when its session is over, and after the idle days when nobody knows it", async () => {
 	const path = mkdtempSync(join(tmpdir(), "tp-scratch-"));
 	writeFileSync(join(path, "f"), "x");
 	const look = (...owners) => ({ owners, cwds: [], openPaths: [], procs: [] });
 	const ask = (l, now = Date.now() + 31 * DAY) => judge("scratch", { path, id: "s", realRoot: path, now, uid: process.getuid?.() ?? 0, look: l });
 	assert.equal((await ask(look(() => "yes", () => ["no", "running"]))).keep, "running");
 	assert.equal((await ask(look(() => "maybe"))).keep, "its session is not over");
-	assert.equal((await ask(look(() => "yes"), Date.now())).keep, "changed too recently");
-	assert.match((await ask(look(() => "not mine"))).remove, /no session owns it/);
+	assert.equal((await ask(look(() => "not mine"), Date.now())).keep, "changed too recently");
+	const atOnce = await ask(look(() => "yes"), Date.now());
+	assert.match(atOnce.remove, /its session is over/);
+	assert.ok(atOnce.bytes > 0 || process.platform === "win32", "the walk sizes the folder");
+	assert.match((await ask(look(() => "not mine"))).remove, /since the last restart or for the idle days/);
 	assert.match((await ask(look(() => "yes"))).remove, /its session is over/);
 	assert.equal((await ask({ ...look(), owners: null })).keep, "session records unreadable");
 });
 
-test("owners: a paused desktop session keeps, an archived or deleted one is over", () => {
+test("owners: a paused desktop session keeps, an archived one is over, a deleted one is not", () => {
 	const root = mkdtempSync(join(tmpdir(), "tp-owners-"));
 	const sessionsDir = join(root, "records", "account");
 	mkdirSync(sessionsDir, { recursive: true });
@@ -58,7 +61,7 @@ test("owners: a paused desktop session keeps, an archived or deleted one is over
 	assert.equal(first({ path: "/s/other", id: "other" }), "not mine");
 	cache.save();
 	rmSync(join(sessionsDir, "dropped.json"));
-	assert.equal(load()({ path: "/s/x", id: "x" }), "yes");
+	assert.equal(load()({ path: "/s/x", id: "x" }), "not mine");
 });
 
 test("owners: a headless session is over when its process is gone; a command answers three ways", async () => {
@@ -80,4 +83,51 @@ test("owners: a headless session is over when its process is gone; a command ans
 	assert.equal(await answer("not mine"), "not mine");
 	assert.equal((await answer("no"))[0], "no");
 	await assert.rejects(answer("perhaps"), /no answer/);
+});
+
+test("owners: a short scratch number is over only for the last number a session's own lines name", () => {
+	const root = mkdtempSync(join(tmpdir(), "tp-short-"));
+	const sessionsDir = join(root, "records");
+	mkdirSync(join(root, "-w"), { recursive: true });
+	mkdirSync(sessionsDir);
+	const session = (id, isArchived, ...numbers) => {
+		writeFileSync(join(sessionsDir, `${id}.json`), JSON.stringify({ cliSessionId: id, cwd: "/w", isArchived }));
+		writeFileSync(join(root, "-w", `${id}.jsonl`), `${numbers.map((n) => JSON.stringify({ sessionId: id, scratchpadDirectory: `/t/s/${n}/scratchpad` })).join("\n")}\n`);
+	};
+	session("one", true, "11");
+	session("two", true, "22", "33");
+	session("done", true, "44");
+	session("paused", false, "55", "44");
+	const ask = desktopOwner({ sessionsDir, registryPath: null, historyDir: root, cache: openCache(join(root, "cache")) });
+	const about = (n) => [ask({ path: `/s/${n}`, id: n, shortScratch: n })].flat()[0];
+	assert.deepEqual(["11", "22", "33", "44", "55"].map(about), ["yes", "not mine", "yes", "no", "no"]);
+});
+
+test("owners: a vanished record is not an archived one, and several at once keep everything", () => {
+	const root = mkdtempSync(join(tmpdir(), "tp-vanish-"));
+	const sessionsDir = join(root, "records", "account");
+	mkdirSync(sessionsDir, { recursive: true });
+	for (const n of ["a", "b", "c"]) writeFileSync(join(sessionsDir, `${n}.json`), JSON.stringify({ cliSessionId: n, cwd: `/w/${n}`, isArchived: false }));
+	const cache = openCache(join(root, "cache"));
+	const load = (c = cache) => desktopOwner({ sessionsDir: join(root, "records"), registryPath: null, historyDir: root, cache: c });
+	load();
+	cache.save();
+	rmSync(join(sessionsDir, "a.json"));
+	assert.equal(load(openCache(join(root, "cache")))({ path: "/s/a", id: "a" }), "not mine");
+	const again = openCache(join(root, "cache"));
+	rmSync(join(sessionsDir, "b.json"));
+	rmSync(join(sessionsDir, "c.json"));
+	writeFileSync(join(sessionsDir, "d.json"), JSON.stringify({ cliSessionId: "d", cwd: "/w/d", isArchived: false }));
+	assert.throws(() => load(again), /vanished/);
+});
+
+test("owners: a helper that ran in a folder does not end its parent's", () => {
+	const root = mkdtempSync(join(tmpdir(), "tp-helper-"));
+	const wt = join(root, "parent");
+	mkdirSync(wt);
+	writeFileSync(join(root, "9.json"), JSON.stringify({ pid: 9, sessionId: "helper", cwd: wt, entrypoint: "sdk-cli" }));
+	const ask = headlessOwner({ headlessDir: root, historyDir: join(root, "none"), cache: openCache(join(root, "cache")), alive: () => false });
+	assert.equal(ask({ path: join(wt, "child") }), "not mine", "a folder inside its working directory");
+	assert.equal(ask({ path: wt }), "yes", "exactly its working directory, and no other transcript names it");
+	assert.equal(ask({ path: "/x/helper", id: "helper" }), "yes", "its own folder");
 });

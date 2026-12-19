@@ -9,8 +9,9 @@
  *
  * PROOF, NOT AGE ALONE. An item goes only when the judge (src/judge.mjs) proves
  * it is finished; a probe that fails or answers unclearly keeps it, and a record
- * source that cannot be read keeps every item it could name. Time is one more
- * guard, never the proof: what no session owns waits 30 days idle. A leftover
+ * source that cannot be read keeps every item it could name. What is proven
+ * finished goes at once; what nothing can prove or attribute goes after the next
+ * restart or `idleDays` idle days, whichever is sooner. A leftover
  * kept is a few GB; a live copy deleted is a session's work. Just before each
  * delete, every check for that item runs again; anything but a clean yes keeps
  * it. Nothing here asks a hosting service anything.
@@ -25,14 +26,14 @@
  *     settings `repoRoots` folder; outside `.claude/worktrees/` only with
  *     `worktreesAnywhere`. No readable registry turns both off. One goes when
  *     no owner reader (src/owners/) says its session is not over, or, known to
- *     none, nothing in it changed for 30 days; git does not lock it; it is not
+ *     none, nothing in it changed since the last restart or for `idleDays` days; git does not lock it; it is not
  *     on the default branch; a ref holds a detached HEAD; no git operation is
  *     half done; nothing uses it; and it has no changed, untracked or unknown
  *     ignored file, nested repository or link out. `git worktree remove` only,
  *     never forced; the branch stays, so no network is needed.
  *   - Scratch: each session's folder in Claude's scratch root (`claude-<uid>`),
- *     when its session is not said to be running or paused, nothing inside
- *     changed for 30 days, nothing uses it and no git checkout inside holds
+ *     when its session is over, or nothing inside changed since the last
+ *     restart or for `idleDays` days, nothing uses it and no git checkout inside holds
  *     unsaved work (a full clone: every commit on its remote, by plain git).
  *
  *   - Rebuildable folders: a `node_modules` or Swift `.build` in a linked
@@ -63,7 +64,7 @@
 
 import { execFile } from "node:child_process";
 import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync, statSync } from "node:fs";
-import { homedir } from "node:os";
+import { homedir, uptime } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { promisify } from "node:util";
 import { findUv, isAlive, pruneUvCache, pruneWorktreeRecords, sweepModuleCaches, sweepPlaywright, sweepRebuildables, sweepTestFolders } from "./rebuildables.mjs";
@@ -135,6 +136,8 @@ export const rulesBy = (field) => {
 // The classes a run may be limited to (--only), each as the rules it holds.
 export const CLASSES = rulesBy("cls");
 const RECHECK_REASON = "changed before the delete";
+// Scratch folders are judged again on one fresh look for each group this size.
+const RECHECK_GROUP = 100;
 // ── probes: one fresh look at the machine ───────────────────────────────────
 
 /** One fresh look: working folders, open files, processes, owner readers and free space. */
@@ -296,7 +299,7 @@ async function resolveRepo(baseRepo, { home, execImpl }) {
  * judge sees it (src/judge.mjs). `look` is one fresh lookAround(). `cache` is
  * passed only on the first look, never on the check before a delete.
  */
-async function evaluateRepoCopy(rec, { repo, look, execImpl, anywhere = false, now = Date.now(), cache }) {
+async function evaluateRepoCopy(rec, { repo, look, execImpl, anywhere = false, now = Date.now(), cache, idleDays, bootMs, scratchRoot }) {
 	let real;
 	try {
 		real = realpathSync(rec.path);
@@ -306,7 +309,7 @@ async function evaluateRepoCopy(rec, { repo, look, execImpl, anywhere = false, n
 	const outside = dirname(real) !== repo.realWtRoot;
 	// git lists the main checkout first; it is never judged, wherever the registry's repository path points.
 	if (real === repo.realRepo || (outside && (!anywhere || rec.path === repo.records[0]?.path))) return { qualify: false, reason: "not a session copy" };
-	const v = await judge("worktree", { path: rec.path, rec, repo, look, execImpl, now, cache });
+	const v = await judge("worktree", { path: rec.path, rec, repo, look, execImpl, now, cache, idleDays, bootMs, scratchRoot });
 	return v.keep !== undefined ? { qualify: false, reason: v.keep } : { qualify: true, reason: v.remove, outside };
 }
 
@@ -326,9 +329,9 @@ async function removeRepoCopy(rec, repo, execImpl, { outside = false } = {}) {
  * checked again from scratch (registry, git's own list, a fresh look) just
  * before its removal.
  */
-async function sweepRepo(repo, out, { registryPath, look, probe, apply, home, execImpl, anywhere, now, cache }) {
+async function sweepRepo(repo, out, { registryPath, look, probe, apply, home, execImpl, anywhere, now, cache, idleDays, bootMs, scratchRoot }) {
 	for (const rec of repo.records) {
-		const verdict = await evaluateRepoCopy(rec, { repo, look, execImpl, anywhere, now, cache });
+		const verdict = await evaluateRepoCopy(rec, { repo, look, execImpl, anywhere, now, cache, idleDays, bootMs, scratchRoot });
 		if (!verdict.qualify) {
 			if (verdict.reason !== "not a session copy") out.kept.push({ path: rec.path, reason: verdict.reason, repo: repo.realRepo });
 			continue;
@@ -341,7 +344,7 @@ async function sweepRepo(repo, out, { registryPath, look, probe, apply, home, ex
 					const fresh = await resolveRepo(repo.realRepo, { home, execImpl });
 					const again = fresh?.records.find((r) => r.path === rec.path);
 					if (!again || !registryListed(registryPath)) return false;
-					const v = await evaluateRepoCopy(again, { repo: fresh, look: await probe(), execImpl, anywhere, now });
+					const v = await evaluateRepoCopy(again, { repo: fresh, look: await probe(), execImpl, anywhere, now, idleDays, bootMs, scratchRoot });
 					outside = v.outside === true;
 					return v.qualify;
 				};
@@ -362,7 +365,7 @@ async function sweepRepo(repo, out, { registryPath, look, probe, apply, home, ex
  * unless the registry reads with schemaVersion 2. Returns the resolved repos
  * and the listed paths so the repoRoots and rebuildable rules can use them.
  */
-async function sweepRepoCopies({ registryPath = CLAUDE_WORKTREE_REGISTRY, look, probe, apply = false, home = homedir(), execImpl = execFileP, anywhere, now, cache }) {
+async function sweepRepoCopies({ registryPath = CLAUDE_WORKTREE_REGISTRY, look, probe, apply = false, home = homedir(), execImpl = execFileP, anywhere, now, cache, idleDays, bootMs, scratchRoot }) {
 	const out = { removed: [], kept: [], errors: 0, bytes: 0, skipped: null, repos: [], listedPaths: [], registryOk: false };
 	const reg = readWorktreeRegistry(registryPath);
 	if (!reg.ok) {
@@ -376,7 +379,7 @@ async function sweepRepoCopies({ registryPath = CLAUDE_WORKTREE_REGISTRY, look, 
 		const repo = await resolveRepo(baseRepo, { home, execImpl });
 		if (!repo) continue;
 		out.repos.push(repo);
-		await sweepRepo(repo, out, { registryPath, look, probe, apply, home, execImpl, anywhere, now, cache });
+		await sweepRepo(repo, out, { registryPath, look, probe, apply, home, execImpl, anywhere, now, cache, idleDays, bootMs, scratchRoot });
 	}
 	return out;
 }
@@ -432,7 +435,7 @@ function findCodeRepos(repoRoots = DEFAULTS.repoRoots) {
  * rule already visited is not visited twice. Off when the registry cannot be
  * read (it cannot tell which copies are leased).
  */
-async function sweepCodeFolder({ repoRoots = DEFAULTS.repoRoots, registryPath = CLAUDE_WORKTREE_REGISTRY, registryOk, visited = [], look, probe, apply = false, home = homedir(), execImpl = execFileP, anywhere, now, cache }) {
+async function sweepCodeFolder({ repoRoots = DEFAULTS.repoRoots, registryPath = CLAUDE_WORKTREE_REGISTRY, registryOk, visited = [], look, probe, apply = false, home = homedir(), execImpl = execFileP, anywhere, now, cache, idleDays, bootMs, scratchRoot }) {
 	const out = { removed: [], kept: [], errors: 0, bytes: 0, skipped: null, repos: [], refused: [] };
 	if (!repoRoots.length) return out;
 	if (!registryOk) {
@@ -448,7 +451,7 @@ async function sweepCodeFolder({ repoRoots = DEFAULTS.repoRoots, registryPath = 
 		if (!repo || seen.has(repo.realRepo)) continue;
 		seen.add(repo.realRepo);
 		out.repos.push(repo);
-		await sweepRepo(repo, out, { registryPath, look, probe, apply, home, execImpl, anywhere, now, cache });
+		await sweepRepo(repo, out, { registryPath, look, probe, apply, home, execImpl, anywhere, now, cache, idleDays, bootMs, scratchRoot });
 	}
 	return out;
 }
@@ -491,7 +494,7 @@ function scratchItems(realRoot) {
  * without a repository copy, and again just before the delete. A linked
  * worktree inside is removed through git first, so no record of it is left.
  */
-export async function sweepScratch({ scratchRoot = platform.scratchRoot(), look, probe, apply = false, now = Date.now(), uid = platform.userId(), execImpl = execFileP }) {
+export async function sweepScratch({ scratchRoot = platform.scratchRoot(), look, probe, apply = false, now = Date.now(), idleDays, bootMs, uid = platform.userId(), execImpl = execFileP }) {
 	const out = { removed: [], kept: [], errors: 0, bytes: 0, skipped: null };
 	let realRoot;
 	try {
@@ -500,22 +503,40 @@ export async function sweepScratch({ scratchRoot = platform.scratchRoot(), look,
 		out.skipped = "no scratch folder";
 		return out;
 	}
-	for (const { path, parent, name, shortScratch } of scratchItems(realRoot)) {
-		const item = { path, id: name, shortScratch, realRoot, now, uid, execImpl };
+	const itemOf = ({ path, name, shortScratch }) => ({ path, id: name, shortScratch, realRoot, now, idleDays, bootMs, uid, execImpl });
+	const kept = (path, e) => {
+		out.kept.push({ path, reason: e.message });
+		if (typeof e.code === "string") out.errors += 1;
+	};
+	const passed = [];
+	for (const entry of scratchItems(realRoot)) {
 		try {
-			const v = await mustGo("scratch", { ...item, look });
-			const bytes = await duBytes(path, { execImpl });
-			if (apply) {
-				let again;
-				if (!(await stillGoes({ check: async () => (again = await judge("scratch", { ...item, look: await probe() })).keep === undefined }))) throw new Error(RECHECK_REASON);
-				for (const w of again.worktrees) await git(["-C", w.commonDir, "worktree", "remove", w.dir], guardedGit(execImpl));
-				if (existsSync(path)) await removeDirectChild(path, parent);
-			}
-			out.removed.push({ path, bytes, reason: v.remove });
-			out.bytes += bytes;
+			// The judge's own walk sizes it.
+			const v = await mustGo("scratch", { ...itemOf(entry), look });
+			passed.push({ ...entry, v });
 		} catch (e) {
-			out.kept.push({ path, reason: e.message });
-			if (typeof e.code === "string") out.errors += 1;
+			kept(entry.path, e);
+		}
+	}
+	// A whole look takes a second or two: one fresh look serves each group of deletes.
+	const step = apply ? RECHECK_GROUP : Math.max(passed.length, 1);
+	for (let at = 0; at < passed.length; at += step) {
+		const group = passed.slice(at, at + step);
+		const fresh = apply ? await probe() : null;
+		for (const entry of group) {
+			const { path, parent, v } = entry;
+			try {
+				if (apply) {
+					const again = await judge("scratch", { ...itemOf(entry), look: fresh });
+					if (again.keep !== undefined) throw new Error(RECHECK_REASON);
+					for (const w of again.worktrees) await git(["-C", w.commonDir, "worktree", "remove", w.dir], guardedGit(execImpl));
+					if (existsSync(path)) await removeDirectChild(path, parent);
+				}
+				out.removed.push({ path, bytes: v.bytes, reason: v.remove });
+				out.bytes += v.bytes;
+			} catch (e) {
+				kept(path, e);
+			}
 		}
 	}
 	return out;
@@ -555,16 +576,20 @@ export async function runLeftoversCleanup({ apply = false, only = null, limit = 
 		alive: deps.alive ?? isAlive,
 		cache,
 	};
+	const scratchRoot = deps.scratchRoot === undefined ? ownScratchRoot() : deps.scratchRoot;
+	const tempRoot = settings.tempPrefixes.length || settings.tempUnlisted ? (deps.tempRoot ?? ownTempDir()) : null;
+	// The last restart: nothing made before it can belong to a process that still runs.
+	const bootMs = deps.bootMs ?? Date.now() - uptime() * 1000;
 	const probe = () => lookAround({ execImpl, owners, volume, statfsImpl, lowMarkPct: settings.lowMarkPct });
 	const before = diskSpace(volume, { statfsImpl }).freeBytes;
 	const look = await probe();
-	const worktrees = { look, probe, home: deps.home, execImpl, anywhere: settings.worktreesAnywhere, now, cache };
+	const worktrees = { look, probe, home: deps.home, execImpl, anywhere: settings.worktreesAnywhere, now, cache, idleDays: settings.idleDays, bootMs, scratchRoot };
 	const chrome = want("chrome") ? await sweepChromeCopies({ roots: deps.chromeRoots ?? chromeCopyRoots(), look, probe, apply: deletes, rootRe: deps.chromeRootRe, execImpl }) : notInOnly();
 	const repoScan = await sweepRepoCopies({ registryPath: deps.registryPath, ...worktrees, apply: deletes && want("repos") });
 	const codeScan = await sweepCodeFolder({ repoRoots: settings.repoRoots, registryPath: deps.registryPath, registryOk: repoScan.registryOk, visited: repoScan.repos.map((r) => r.realRepo), ...worktrees, apply: deletes && want("codeFolder") });
 	const repos = want("repos") ? repoScan : notInOnly({ repos: repoScan.repos, listedPaths: repoScan.listedPaths, registryOk: repoScan.registryOk });
 	const codeFolder = want("codeFolder") ? codeScan : notInOnly({ repos: codeScan.repos });
-	const scratch = want("scratch") ? await sweepScratch({ scratchRoot: deps.scratchRoot === undefined ? ownScratchRoot() : deps.scratchRoot, look, probe, apply: deletes, now, execImpl }) : notInOnly();
+	const scratch = want("scratch") ? await sweepScratch({ scratchRoot, look, probe, apply: deletes, now, idleDays: settings.idleDays, bootMs, execImpl }) : notInOnly();
 	const visited = [...new Map([...repos.repos, ...codeFolder.repos].map((r) => [r.realRepo, r])).values()];
 	const { cwds, openPaths, lowSpace } = look;
 	const records = want("records") ? await pruneWorktreeRecords({ repos: visited, apply: deletes, execImpl }) : notInOnly();
@@ -578,7 +603,7 @@ export async function runLeftoversCleanup({ apply = false, only = null, limit = 
 		? notInOnly()
 		: await sweepDevCaches({ dirs: settings.devCaches ? (deps.devCacheDirs ?? platform.devCacheDirs) : [], look, probe, apply: deletes, execImpl });
 	// Last: its pauses must not delay another rule.
-	const temp = want("temp") ? await sweepTempEntries({ root: settings.tempPrefixes.length || settings.tempUnlisted ? (deps.tempRoot ?? ownTempDir()) : null, rootRe: deps.tempRootRe, settings, apply: deletes, now, alive: deps.alive, sleep: deps.sleep, execImpl }) : notInOnly();
+	const temp = want("temp") ? await sweepTempEntries({ root: tempRoot, rootRe: deps.tempRootRe, settings, apply: deletes, now, alive: deps.alive, sleep: deps.sleep, execImpl, bootMs, loadOwners: () => loadOwners({ ...owners, execImpl }) }) : notInOnly();
 	const diskAfter = diskSpace(volume, { statfsImpl });
 	// The size scan runs here, only when space is low: a caller that already holds today's scan passes
 	// `measureLargest: false` and gets null.

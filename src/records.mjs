@@ -314,6 +314,7 @@ export function diagnosisLines(d) {
 		`Last look: ${d.lastLookAt ?? "never"}. Last finished run: ${d.lastRunAt ?? "never"}.`,
 		`Job ${LABEL}: ${d.job.installed ? "installed" : "not installed"}, ${d.job.loaded ? "loaded" : "not loaded"}`,
 		`Session-start hook: ${d.hook.installed ? "installed" : "not installed"}`,
+		`Session-end hook: ${d.endHook?.installed ? "installed" : "not installed"}`,
 		...(d.script ? [`Job script: ${d.script.path}${d.script.problem ? ` ${d.script.problem}; run setup again from the installed copy` : ""}`] : []),
 		...list("Settings problems", d.settingsProblems),
 		...list("Last errors", d.errors.map((e) => `${e.at} ${e.command}: ${e.message}`)),

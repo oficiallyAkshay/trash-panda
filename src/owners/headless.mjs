@@ -3,19 +3,21 @@
  * `~/.claude/sessions/<pid>.json`.
  *
  *   no        a running process's session names the item
- *   yes       a headless session (started by a program) whose process is gone,
- *             or one seen before whose file is gone
+ *   yes       the item is the session's own scratch folder (named by its id) or
+ *             exactly its working directory, the session is headless (started by
+ *             a program), its process is gone, and no other transcript names the
+ *             item (a helper that ran inside a folder does not end its parent's)
  *   not mine  anything else: a session a person started can be resumed, and the
  *             desktop app's own records say when its sessions are over
  *
  * A file that cannot be read throws, which keeps every item.
  */
 
-import { existsSync, readFileSync, readdirSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, lstatSync, readFileSync, readdirSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
 import { pathKeys } from "../probes.mjs";
 import { within } from "../platform/index.mjs";
-import { shortScratchOf } from "./transcripts.mjs";
+import { mentionIndex, shortScratchesOf } from "./transcripts.mjs";
 
 const isHeadless = (entrypoint) => typeof entrypoint === "string" && entrypoint.startsWith("sdk");
 
@@ -42,22 +44,35 @@ export function headlessOwner({ headlessDir, historyDir, cache, alive }) {
 	}
 	for (const [id, { cwd }] of Object.entries(cache.data.seen)) if (!present.has(id)) over.set(id, { id, cwd });
 
-	const index = (list) => {
-		const paths = list.flatMap((s) => (s.cwd ? pathKeys(s.cwd) : []));
-		const ids = new Set(list.map((s) => s.id));
-		let short = null;
-		return (item, keys) => {
-			if (ids.has(item.id) || paths.some((p) => keys.some((k) => within(p, k)))) return true;
-			if (!item.shortScratch) return false;
-			short ??= new Set(list.map((s) => (s.cwd ? shortScratchOf({ historyDir, cache }, s.id, s.cwd) : "")));
-			return short.has(item.shortScratch);
-		};
+	// Running sessions keep what their id, their folder (or one inside it) or any scratch number they name belongs to.
+	const paths = running.flatMap((s) => (s.cwd ? pathKeys(s.cwd) : []));
+	const ids = new Set(running.map((s) => s.id));
+	let short = null;
+	const runningNames = (item, keys) => {
+		if (ids.has(item.id) || paths.some((p) => keys.some((k) => within(p, k)))) return true;
+		if (!item.shortScratch) return false;
+		short ??= new Set(running.flatMap((s) => (s.cwd ? shortScratchesOf({ historyDir, cache }, s.id, s.cwd).all : [])));
+		return short.has(item.shortScratch);
 	};
-	const isRunning = index(running);
-	const isOver = index([...over.values()]);
+
+	// What an over session proves: its own folder, or exactly its working directory.
+	const overIds = new Set(over.keys());
+	const overCwds = new Set([...over.values()].flatMap((s) => (s.cwd ? pathKeys(s.cwd) : [])));
+	let named = null;
+	// Any transcript but the over sessions' own that changed after the item was made names it.
+	const namedByOther = (item) => {
+		const parents = [...new Set([...overCwds].filter((p) => existsSync(p)).map(dirname))];
+		named ??= mentionIndex({ historyDir, cache }, parents.map((dir) => ({ dir, depth: 1 })), (file) => overIds.has(basename(file, ".jsonl")) || [...overIds].some((id) => file.includes(`/${id}/`)));
+		try {
+			return named(item.path, lstatSync(item.path).birthtimeMs);
+		} catch {
+			return true;
+		}
+	};
 	return (item) => {
 		const keys = pathKeys(item.path);
-		if (isRunning(item, keys)) return ["no", "its session's process is running"];
-		return isOver(item, keys) ? "yes" : "not mine";
+		if (runningNames(item, keys)) return ["no", "its session's process is running"];
+		if (overIds.has(item.id)) return "yes";
+		return keys.some((k) => overCwds.has(k)) && !namedByOther(item) ? "yes" : "not mine";
 	};
 }

@@ -1,6 +1,6 @@
 /**
  * test/worktrees-anywhere.test.mjs — linked worktrees outside
- * `.claude/worktrees/`: what goes after 30 days idle, and every reason one stays.
+ * `.claude/worktrees/`: what goes after the restart or the idle days, and every reason one stays.
  * Real git with a bare repository as the live remote; lsof and ps are faked.
  * The run's clock is set ahead, so fixtures made now count as idle.
  */
@@ -111,12 +111,12 @@ test("worktrees-anywhere: an idle, clean, pushed worktree goes and its branch st
 	assert.deepEqual(r.repos.removed.map((x) => x.path).sort(), [detached, named].sort());
 });
 
-test("worktrees-anywhere: a worktree changed in the last 30 days stays", async () => {
+test("worktrees-anywhere: a worktree no session owns goes after the idle days, and not before", async () => {
 	const fx = scene();
 	const fresh = fx.wt("fresh");
-	const r = await run(fx, fakeExec(), { now: Date.now() + 29 * DAY });
+	const r = await run(fx, fakeExec(), { now: Date.now() });
 	assert.ok(existsSync(fresh));
-	assert.match(keptReason(r.repos, fresh), /last 30 days/);
+	assert.match(keptReason(r.repos, fresh), /changed since the last restart and within the idle days/);
 	// One file deep inside, changed later than the rest.
 	mkdirSync(join(fresh, "node_modules", "dep"), { recursive: true });
 	writeFileSync(join(fresh, "node_modules", "dep", "f"), "x");
@@ -124,7 +124,11 @@ test("worktrees-anywhere: a worktree changed in the last 30 days stays", async (
 	utimesSync(join(fresh, "node_modules", "dep", "f"), touched, touched);
 	const again = await run(fx);
 	assert.ok(existsSync(fresh));
-	assert.match(keptReason(again.repos, fresh), /last 30 days/);
+	assert.match(keptReason(again.repos, fresh), /changed since the last restart and within the idle days/);
+	const longer = await run(fx, fakeExec(), { now: LATER + DAY, settings: { idleDays: 30 } });
+	assert.match(keptReason(longer.repos, fresh), /changed since the last restart and within the idle days/);
+	await run(fx, fakeExec(), { now: LATER + DAY });
+	assert.equal(existsSync(fresh), false);
 });
 
 test("worktrees-anywhere: each keep reason keeps its worktree while the twin goes", async () => {

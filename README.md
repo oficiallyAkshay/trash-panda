@@ -15,31 +15,31 @@ first and deletes nothing until you tell it to.
 ## What it clears
 
 - **Finished worktrees.** A linked worktree, once its session is over, or no session owns it and nothing in
-  it changed for 30 days, and it is clean, unused and unlocked. The repository keeps its branch and commits,
+  it changed for 7 days (`idleDays`), and it is clean, unused and unlocked. The repository keeps its branch and commits,
   so no network is needed. Also git's records of Claude's repo copies once their folder is gone (a repository
   with any other dead record is left alone).
 - **Developer caches**, only under the low mark: npm's, Go's build cache, SwiftPM's and Xcode's
   DerivedData, when nothing uses them. They download or build again.
 - **Rebuildable folders.** `node_modules` and Swift `.build` inside a linked worktree, when git
   ignores them and the package file and lockfile are committed and unchanged.
-- **Ended sessions' scratch.** A session's scratch folder once the session is over or no session owns it,
-  nothing in it changed for 30 days, nothing uses it and no git checkout inside holds unsaved work.
+- **Ended sessions' scratch.** A session's scratch folder once the session is over,
+  or nothing in it changed since the last restart or for 7 days, when nothing uses it and no git checkout inside holds unsaved work.
 - **Test folders and package caches**, only inside the folders you list (`testDirs` and
   `moduleCacheDirs`). Nothing is listed by default.
 - **Chrome's temporary copies**, which Chrome leaves in the macOS temporary folder.
 - **Unused `uv` downloads**, with uv's own cache prune, never forced.
 - **Old Playwright browser builds** that no installed Playwright needs.
 - **Old entries of the macOS user temp folder**, a small batch at a time with a pause between: those whose
-  names start with a prefix you list (`tempPrefixes`, none by default), and other leftovers unchanged for 30 days that
+  names start with a prefix you list (`tempPrefixes`, none by default), and other leftovers unchanged since the last restart or for 7 days that
   nothing uses, no app owns by name and no unpushed git work sits in (`tempUnlisted`, on by default).
 - **The Claude desktop app's VM image** (`vm_bundles/claudevm.bundle`), when no process uses it.
   The app downloads it again when it needs it.
 
 ## How it stays safe
 
-- **Proof first.** An item goes only when a check proves it is finished. Time is one more guard where proof
-  is weaker: the temp folder (6 hours old for the entries you list, 30 days idle for others), scratch folders
-  (30 days idle) and worktrees no session owns (30 days idle).
+- **Proof first.** What is proven finished goes at once: a session that is over, a cache that downloads again, a
+  dead process's leftover. What nothing can prove or attribute waits for the next restart or 7 idle days
+  (`idleDays`), whichever comes first, and a session that wrote its name since keeps it.
 - **Over, not only quiet.** A desktop app session that is not archived is paused, so its folders stay. A
   headless session is over when its process is gone. Another tool can answer for its own sessions with a
   command in `ownerCommands`.
@@ -115,7 +115,7 @@ Needs Node 22 or later, and one of these systems:
 1. Install the `@oficiallyakshay/trash-panda` package globally with npm. The command it adds is
    `trash-panda`.
 2. Run its setup command, which adds one background job (launchd on macOS, a systemd user timer on
-   Linux, a scheduled task on Windows) and one session-start hook and starts in preview.
+   Linux, a scheduled task on Windows) and one session-start hook and one session-end hook and starts in preview.
 3. See what a cleanup would remove: run trash-panda with no command. This deletes nothing, whatever
    the settings say.
 4. When the report looks right, turn preview off in the settings file. The triggers then clean on
@@ -134,5 +134,5 @@ asks first.
 Its sweep leaves a worktree that holds commits, even once its session is over,
 and it does not clear the `node_modules` and `.build` inside a kept worktree, git's records of
 deleted worktrees, test folders, package caches, Chrome's copies, `uv` downloads or old
-Playwright builds. trash-panda clears those, by proof, on low disk, a schedule and session start.
+Playwright builds. trash-panda clears those, by proof, on low disk, a schedule, session start and session end.
 In my view, an agent that makes these files should clear them by default.

@@ -8,8 +8,10 @@
  * A finder hands over every item of its kind and picks none out itself.
  *
  * "Is this item's session over?" is asked of the owner readers (src/owners/),
- * which answer yes, no or not mine: any no keeps it, and an item no reader
- * knows also needs 30 days idle. Nothing here names a product.
+ * which answer yes, no or not mine: any no keeps it. Proof comes first: an item
+ * whose session is over goes at once. What nothing can prove or attribute goes
+ * once it is unchanged since the last restart or for `idleDays` days, whichever
+ * is sooner. Nothing here names a product.
  *
  * A check answers null to pass, a string to keep, or `{ remove }` to decide
  * early. It may leave what it found in `item.found`, which comes back with a
@@ -18,12 +20,12 @@
 
 import { createHash } from "node:crypto";
 import { existsSync, lstatSync, readFileSync, readdirSync, readlinkSync, realpathSync, statSync } from "node:fs";
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve, sep } from "node:path";
 import { VERDICT_MAX_AGE_MS } from "./cache.mjs";
 import { commitsMissingFromLiveRemote, git } from "./probes.mjs";
 import { parseWorktreePorcelain } from "./worktree-git.mjs";
 import { dirHasLiveCwd } from "./worktree-liveness.mjs";
-import { platform, within } from "./platform/index.mjs";
+import { holdsAny, isInside, platform, within } from "./platform/index.mjs";
 
 const { OPEN_FILES_FAILED, PROCESSES_FAILED } = platform;
 
@@ -55,15 +57,23 @@ export const stillRemovable = async (kind, item) => (await judge(kind, item)).ke
 
 // ── in use ──────────────────────────────────────────────────────────────────
 
+// Every command line of one look as one string, so a path is searched for once.
+const commandText = new WeakMap();
+function namedByProcess(procs, roots) {
+	let text = commandText.get(procs);
+	if (text === undefined) commandText.set(procs, (text = procs.map((p) => p.args).join("\n")));
+	return roots.some((r) => text.includes(r));
+}
+
 /** What keeps a path in use: a process inside, a file open inside, a process naming it; or null. */
 function inUse(path, { cwds, openPaths, procs }) {
 	if (dirHasLiveCwd(cwds, path) !== false) return "a process is inside, or that could not be checked";
 	if (!Array.isArray(openPaths)) return "open files could not be checked";
 	// Callers resolved the path just before; a throw here keeps the item.
 	const roots = [path, realpathSync(path)];
-	if (openPaths.some((o) => roots.some((r) => within(o, r)))) return "a process has a file open inside";
+	if (roots.some((r) => holdsAny(openPaths, r))) return "a process has a file open inside";
 	if (!Array.isArray(procs)) return "processes could not be checked";
-	if (procs.some((p) => roots.some((r) => p.args.includes(r)))) return "a live process names it";
+	if (namedByProcess(procs, roots)) return "a live process names it";
 	return null;
 }
 const notInUse = (it) => inUse(it.path, it.look);
@@ -145,8 +155,11 @@ function nestedRepoOrLinkOut(dir, { links = true } = {}) {
 
 // ── idle ────────────────────────────────────────────────────────────────────
 
-export const OUTSIDE_IDLE_DAYS = 30;
-const OUTSIDE_IDLE_MS = OUTSIDE_IDLE_DAYS * 24 * 60 * 60 * 1000;
+export const DEFAULT_IDLE_DAYS = 7;
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** What an item nothing proves or attributes must have been unchanged since: the later of the last restart and `idleDays` days ago. */
+const backstopOf = (it) => Math.max(it.bootMs ?? 0, it.now - (it.idleDays ?? DEFAULT_IDLE_DAYS) * DAY_MS);
 
 /** True when `path` or anything inside it changed after `since` (ms), or could not be read. No link is followed. */
 function changedSince(path, since) {
@@ -165,12 +178,11 @@ function changedSince(path, since) {
 }
 
 /**
- * True when the worktree at `path` had no change for the idle time: none of its
+ * True when the worktree at `path` had no change after `since`: none of its
  * files, and no checkout or commit in its git folder. The index is left out,
  * since a `git status`, ours included, rewrites it.
  */
-async function idleLongEnough(path, now, execImpl) {
-	const since = now - OUTSIDE_IDLE_MS;
+async function idleLongEnough(path, since, execImpl) {
 	if (changedSince(path, since)) return false;
 	try {
 		const admin = await git(["-C", path, "rev-parse", "--absolute-git-dir"], execImpl);
@@ -203,7 +215,7 @@ const isChrome = (args) => CHROME_EXEC_RE.test(args.split(" -")[0].trimEnd());
 const PS_CLOCK_SLACK_MS = 5_000;
 
 const chromeListsKnown = ({ look }) => (!Array.isArray(look.openPaths) ? OPEN_FILES_FAILED : !Array.isArray(look.procs) ? PROCESSES_FAILED : null);
-const noOpenFile = ({ path, look }) => (look.openPaths.some((o) => within(o, path)) ? "a process has a file open inside" : null);
+const noOpenFile = ({ path, look }) => (holdsAny(look.openPaths, path) ? "a process has a file open inside" : null);
 function noOlderChrome({ path, look }) {
 	const st = lstatSync(path);
 	// The later of birth and change time: a file system without birth times,
@@ -244,11 +256,11 @@ function noLockfileNeeds({ name, repoPaths }) {
 	}
 	return null;
 }
-const noInstallRuns = ({ path, cwds, open }) => (dirHasLiveCwd(cwds, path) !== false || open.some((o) => within(o, path)) ? "in use, or an install runs in it" : null);
+const noInstallRuns = ({ path, cwds, open }) => (dirHasLiveCwd(cwds, path) !== false || holdsAny(open, path) ? "in use, or an install runs in it" : null);
 
 const openKnown = ({ open }) => (Array.isArray(open) ? null : OPEN_FILES_FAILED);
 const noPlaywrightNeeds = ({ name, needed }) => (needed.has(name) ? "needed by an installed playwright" : null);
-const buildNotInUse = ({ path, open }) => (open.some((o) => within(o, path)) ? "in use" : unreadableInside(path, open));
+const buildNotInUse = ({ path, open }) => (holdsAny(open, path) ? "in use" : unreadableInside(path, open));
 
 // ── owners ──────────────────────────────────────────────────────────────────
 
@@ -265,11 +277,34 @@ async function askOwners(owners, item) {
 	return { answer };
 }
 
-/** Keeps an item whose session is not over; `memo.over` says whether a reader knew it. */
+/** The session scratch folder `path` is inside, as an owner item, or null. */
+function scratchSessionOf(path, scratchRoot) {
+	if (!scratchRoot) return null;
+	try {
+		const root = realpathSync(scratchRoot);
+		const real = realpathSync(path);
+		if (!isInside(real, root)) return null;
+		const [group, name] = real.slice(root.length + 1).split(sep);
+		return name ? { path: join(root, group, name), id: name, shortScratch: group === "s" ? name : undefined } : null;
+	} catch {
+		return null;
+	}
+}
+
+/**
+ * Keeps an item whose session is not over; `memo.over` says whether a reader
+ * knew it to be over. An item inside a session's scratch folder is kept by a
+ * session of that folder that is not over.
+ */
 async function sessionOver(it) {
-	const { answer, why } = await askOwners(it.look.owners, { path: it.path, id: it.id, shortScratch: it.shortScratch });
-	if (answer === "no") return why;
-	it.memo.over = answer === "yes";
+	const own = { path: it.path, id: it.id, shortScratch: it.shortScratch };
+	// The scratch folder around an item can only keep it: its session being over proves nothing about the item.
+	for (const [item, proves] of [[own, true], [scratchSessionOf(it.path, it.scratchRoot), false]]) {
+		if (!item) continue;
+		const { answer, why } = await askOwners(it.look.owners, item);
+		if (answer === "no") return why;
+		if (proves && answer === "yes") it.memo.over = true;
+	}
 	return null;
 }
 
@@ -290,8 +325,8 @@ function isLinked({ path }) {
 	}
 }
 
-const unownedIdle = async ({ memo, path, now, execImpl }) =>
-	memo.over || (await idleLongEnough(path, now, execImpl)) ? null : `no session owns it, and it changed in the last ${OUTSIDE_IDLE_DAYS} days, or that could not be checked`;
+const unownedIdle = async (it) =>
+	it.memo.over || (await idleLongEnough(it.path, backstopOf(it), it.execImpl)) ? null : "no session owns it, and it changed since the last restart and within the idle days, or that could not be checked";
 
 // What a half-done operation keeps only in the worktree's own git folder.
 const HALF_DONE = ["rebase-merge", "rebase-apply", "MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "BISECT_LOG"];
@@ -341,7 +376,7 @@ async function cleanCopy({ path, execImpl, cache, now }) {
 	return why;
 }
 
-const worktreeGoes = ({ memo }) => ({ remove: `${memo.over ? "its session is over" : `no session owns it and it was idle for ${OUTSIDE_IDLE_DAYS} days`}, it is clean, and the repository keeps its commits` });
+const worktreeGoes = (it) => ({ remove: `${it.memo.over ? "its session is over" : "no session owns it and it was unchanged since the last restart or for the idle days"}, it is clean, and the repository keeps its commits` });
 
 // ── rebuildable folders ─────────────────────────────────────────────────────
 
@@ -352,7 +387,7 @@ async function rebuildable({ wt, name, rec, owned, lowSpace, cwds, open, execImp
 	if (!st.isDirectory()) return "not a directory";
 	if (rec.locked) return "locked";
 	if (rec.prunable) return "registration only";
-	if (dirHasLiveCwd(cwds, wt) !== false || open.some((o) => within(o, wt))) return "in use";
+	if (dirHasLiveCwd(cwds, wt) !== false || holdsAny(open, wt)) return "in use";
 	// Before any git run: an unowned worktree on a disk with room never goes.
 	if (!lowSpace && !owned) return "no owner and space is not low";
 	try {
@@ -387,30 +422,30 @@ async function rebuildable({ wt, name, rec, owned, lowSpace, cwds, open, execImp
 function testFolderDone({ path, pid, alive, open }) {
 	if (!Array.isArray(open)) return OPEN_FILES_FAILED;
 	if (alive(pid)) return `process ${pid} is running`;
-	if (open.some((o) => within(o, path))) return "a process has a file open inside";
+	if (holdsAny(open, path)) return "a process has a file open inside";
 	return unreadableInside(path, open);
 }
 
 // ── scratch ─────────────────────────────────────────────────────────────────
 
-/** Nothing inside changed for 30 days; what the walk saw serves the checkout checks. */
-function scratchIdle(it) {
-	const seen = inspect(it.path, it.now - OUTSIDE_IDLE_MS, it.uid);
+/**
+ * One walk. A folder whose session is over goes whole, at once; any other
+ * waits for the backstop. What the walk saw serves the checkout checks.
+ */
+function scratchWalk(it) {
+	const seen = inspect(it.path, it.memo.over ? Number.POSITIVE_INFINITY : backstopOf(it), it.uid);
 	if (seen.keep) return seen.keep;
 	it.memo.seen = seen;
+	it.found.bytes = seen.bytes;
 	return null;
 }
 
-const scratchGoes = ({ memo }) => ({ remove: `${memo.over ? "its session is over" : "no session owns it"}, it was idle for ${OUTSIDE_IDLE_DAYS} days, nothing uses it, and no git copy inside holds unsaved work` });
+const scratchGoes = ({ memo }) => ({ remove: `${memo.over ? "its session is over" : "nothing in it changed since the last restart or for the idle days"}, nothing uses it, and no git copy inside holds unsaved work` });
 
 // ── temp entries ────────────────────────────────────────────────────────────
 
 export const HELD_OPEN = "a process has it open or works inside";
 const TOO_YOUNG = "changed too recently";
-
-// A listed entry: old, no open file, no folder of a running process.
-const listedOld = ({ path, cutoff }) => (isOld(path, cutoff) ? null : TOO_YOUNG);
-const listedNotHeld = ({ path, name, used, alive }) => (used.has(name) || (lstatSync(path).isDirectory() && holdsLiveChild(path, alive)) ? HELD_OPEN : null);
 
 // Names apps use for their own entries: never an unlisted leftover.
 const APP_NAME_STARTS = [".", "com.", "org.", "net.", "io.", "notion.", "group.", "claude"];
@@ -419,16 +454,17 @@ export const isAppName = (name) => {
 	const n = name.toLowerCase();
 	return APP_NAMES.has(n) || APP_NAME_STARTS.some((s) => n.startsWith(s));
 };
-const notAnAppName = ({ name }) => (isAppName(name) ? "an app's own name" : null);
+// A listed prefix is the person's word that the entries are leftovers, an app's own name included.
+const notAnAppName = ({ name, listed }) => (!listed && isAppName(name) ? "an app's own name" : null);
 
 // A bare repository holds these three; its folder is not named `.git`.
 const BARE_PARTS = ["head", "objects", "refs"];
 
 /**
  * One walk of an unlisted entry: `{ keep }` with the reason it stays, or
- * `{ isDir, checkouts, bares }`, the folders inside it that hold a `.git` and
- * those that are bare repositories. No link is followed; a folder that cannot
- * be read throws.
+ * `{ isDir, checkouts, bares, bytes }`, the folders inside it that hold a `.git`,
+ * those that are bare repositories and the space it takes. No link is followed;
+ * a folder that cannot be read throws.
  */
 export function inspect(path, cutoff, uid) {
 	const top = lstatSync(path);
@@ -437,10 +473,15 @@ export function inspect(path, cutoff, uid) {
 	const checkouts = [];
 	const bares = [];
 	const stack = [[path, top, false]];
+	// A file with several names takes its space once.
+	const linked = new Set();
+	let bytes = 0;
 	while (stack.length) {
 		const [at, st, inGit] = stack.pop();
 		if (Math.max(st.birthtimeMs, st.ctimeMs, st.mtimeMs) >= cutoff) return { keep: TOO_YOUNG };
 		if (st.dev !== top.dev) return { keep: "holds another volume" };
+		if (st.nlink < 2 || st.isDirectory() || !linked.has(st.ino)) bytes += st.blocks === undefined ? st.size : st.blocks * 512;
+		if (st.nlink > 1) linked.add(st.ino);
 		if (!st.isDirectory()) continue;
 		const names = readdirSync(at);
 		const lower = new Set(names.map((n) => n.toLowerCase()));
@@ -452,13 +493,36 @@ export function inspect(path, cutoff, uid) {
 			stack.push([child, lstatSync(child), inGit || isGit]);
 		}
 	}
-	return { isDir: top.isDirectory(), checkouts, bares };
+	return { isDir: top.isDirectory(), checkouts, bares, bytes };
 }
 
-/** Why an unlisted entry itself stays, or null; what inspect saw goes to `found`. */
+/** The walk of an entry that may go: a session that is over (`age.over`) lets it go at once; anything else must be unchanged since `age.backstop`. */
+export const inspectEntry = (path, { over, backstop }, uid) => inspect(path, over ? Number.POSITIVE_INFINITY : backstop, uid);
+
+/**
+ * What the owner readers say of a temp entry, and so how it is walked:
+ * `{ keep }`, or `{ over, backstop }` for `inspectEntry`. Without readers
+ * (`owners` undefined) nothing is known.
+ */
+export async function tempAge({ path, owners, now, idleDays, bootMs }) {
+	const backstop = backstopOf({ now, idleDays, bootMs });
+	if (owners === undefined) return { over: false, backstop };
+	if (owners === null) return { keep: "session records unreadable" };
+	const { answer, why } = await askOwners(owners, { path });
+	return answer === "no" ? { keep: why } : { over: answer === "yes", backstop };
+}
+
+async function entryAge(it) {
+	const age = await tempAge(it);
+	if (age.keep) return age.keep;
+	it.age = age;
+	return null;
+}
+
+/** Why an entry itself stays, or null; what inspect saw goes to `found`. */
 function looseAndFree(it) {
-	const { path, name, cutoff, uid, used, procs, rootForms, alive } = it;
-	const seen = inspect(path, cutoff, uid);
+	const { path, name, uid, used, procs, rootForms, alive } = it;
+	const seen = inspectEntry(path, it.age, uid);
 	if (seen.keep) return seen.keep;
 	if (used.has(name)) return HELD_OPEN;
 	if (!Array.isArray(procs)) return "processes could not be checked";
@@ -486,6 +550,20 @@ export function guardedGit(execImpl) {
 }
 
 const UNCHECKED = "a git checkout that could not be checked";
+const NO_REMOTE = "a git checkout with no remote";
+
+/**
+ * True when the config file of the repository at `gitDir` names no remote and
+ * pulls in no other file. Read before any git run: most copies made by a test
+ * have none, and starting git in each takes minutes. False when unsure.
+ */
+function namesNoRemote(gitDir) {
+	try {
+		return !/^\s*\[(remote|include)/im.test(readFileSync(join(gitDir, "config"), "utf8"));
+	} catch {
+		return false;
+	}
+}
 
 /** A clone or bare repository takes its worktrees' records with it: none may be outside the entry. */
 async function worktreeOutside(dir, entry, run) {
@@ -503,6 +581,8 @@ async function checkoutsSaved(it) {
 	const { path: entry, realRoot, execImpl } = it;
 	const { checkouts, bares } = it.memo.seen;
 	const run = guardedGit(execImpl);
+	// A clone or bare repository with no remote holds its commits alone: it stays.
+	if (checkouts.some((dir) => namesNoRemote(join(dir, ".git"))) || bares.some(namesNoRemote)) return NO_REMOTE;
 	for (const dir of [...checkouts, ...bares]) {
 		if (!bares.includes(dir)) {
 			const dotGit = lstatSync(join(dir, ".git"));
@@ -519,10 +599,11 @@ async function checkoutsSaved(it) {
 	// Full clones ask their remotes, after every check that needs no network.
 	const remote = [];
 	for (const dir of checkouts) {
-		if (realpathSync(await git(["-C", dir, "rev-parse", "--show-toplevel"], run)) !== realpathSync(dir)) return UNCHECKED;
+		const [top, ...gitDirs] = (await git(["-C", dir, "rev-parse", "--show-toplevel", "--git-dir", "--git-common-dir"], run)).split("\n");
+		if (realpathSync(top) !== realpathSync(dir)) return UNCHECKED;
 		const files = filesThatKeep(await readStatus(dir, run));
 		if (files) return files === DIRTY_REASON ? "a git checkout with local changes" : `a git checkout with ${files}`;
-		const [gitDir, commonDir] = (await git(["-C", dir, "rev-parse", "--git-dir", "--git-common-dir"], run)).split("\n").map((p) => realpathSync(resolve(dir, p)));
+		const [gitDir, commonDir] = gitDirs.map((p) => realpathSync(resolve(dir, p)));
 		const linked = gitDir !== commonDir && lstatSync(join(dir, ".git")).isFile();
 		if (linked) {
 			if (existsSync(join(gitDir, "locked"))) return "a locked git worktree";
@@ -543,10 +624,10 @@ async function checkoutsSaved(it) {
 		if (await worktreeOutside(dir, entry, run)) return "a git checkout with a worktree outside it";
 		remote.push({ dir, revs: ["--all", "HEAD"] });
 	}
-	for (const { dir } of remote) if (!(await git(["-C", dir, "remote"], run))) return "a git checkout with no remote";
+	for (const { dir } of remote) if (!(await git(["-C", dir, "remote"], run))) return NO_REMOTE;
 	for (const { dir, revs } of remote) {
 		// A remote anywhere in the swept folder may go in the same pass, so it holds nothing.
-		if ((await commitsMissingFromLiveRemote(dir, run, { revs, doomed: realRoot })) !== 0) return "a git checkout with commits its live remote lacks, or an unread remote";
+		if ((await commitsMissingFromLiveRemote(dir, run, { revs, doomed: realRoot, anyOnly: true })) !== 0) return "a git checkout with commits its live remote lacks, or an unread remote";
 	}
 	// Deepest first, so no worktree is removed from under another.
 	it.found.worktrees = worktrees.sort((a, b) => b.dir.length - a.dir.length);
@@ -567,7 +648,6 @@ const KINDS = {
 	rebuildable: [rebuildable],
 	testFolder: [testFolderDone],
 	worktree: [sessionsReadable, isLinked, gitAllows, sessionOver, notDefaultBranch, copyNotInUse, nothingOnlyHere, unownedIdle, cleanCopy, worktreeGoes],
-	scratch: [plainDir, sessionsReadable, sessionOver, scratchIdle, notInUse, ({ path, look }) => unreadableInside(path, look.openPaths), checkoutsSaved, scratchGoes],
-	listedTemp: [listedOld, listedNotHeld],
-	temp: [notAnAppName, looseAndFree, checkoutsSaved, stillLooseAfterGit],
+	scratch: [plainDir, sessionsReadable, sessionOver, scratchWalk, notInUse, ({ path, look }) => unreadableInside(path, look.openPaths), checkoutsSaved, scratchGoes],
+	temp: [notAnAppName, entryAge, looseAndFree, checkoutsSaved, stillLooseAfterGit],
 };
