@@ -30,7 +30,8 @@ import { fileURLToPath } from "node:url";
 import { CLASSES, CLEANUP_RULES, diskSpace, formatGb, GB, formatSize, isCriticalSpace, isLowSpace, runLeftoversCleanup, summaryLine } from "./claude-leftovers.mjs";
 import { afterRun } from "./metrics.mjs";
 import { isAlive as isProcessAlive } from "./rebuildables.mjs";
-import { appendRecord, recordCrossings, recordError, runDetails, skippedRules } from "./records.mjs";
+import { appendRecord, readRecords, recordCrossings, recordError, runDetails, skippedRules } from "./records.mjs";
+import { endCost, explainRun, itemsSeen, recheckItems, runWarnings, startCost, updateRemovals, usualCaps, warningNote } from "./run-log.mjs";
 import { DEFAULTS, readSettings, settingsPath, trashPandaDir } from "./settings.mjs";
 import { isInside, platform } from "./platform/index.mjs";
 
@@ -436,6 +437,11 @@ export async function runOnce({ dir = trashPandaDir(), by = "hand", only = null,
 	try {
 		waits = AUTOMATIC.includes(by) && inChargeFresh(readInCharge(dir), { now: now(), alive });
 		if (!waits) done = await runLocked({ dir, by, only, limit, session, report, runImpl, now, alive, diskImpl, criticalImpl, notifyImpl });
+	} catch (e) {
+		// A run that throws warns too: its error is in errors.jsonl (the command records it).
+		const note = warningNote([{ code: "error", text: `The cleanup failed: ${String(e?.message ?? e).split("\n")[0].slice(0, 200)}.` }]);
+		if (loadSettings(dir).notify) await Promise.resolve(note).then(notifyImpl).catch(() => {});
+		throw e;
 	} finally {
 		releaseRunLock(dir);
 	}
@@ -465,7 +471,10 @@ async function runLocked({ dir, by, only, limit, session, report, runImpl, now, 
 	// The largest folders are sized at most once a day; the last sizes outlive a recovery.
 	const { sized } = state;
 	const measureLargest = !(Array.isArray(sized?.folders) && now() - Date.parse(sized.at) < DAY_MS);
-	const result = await runImpl(withLimit({ apply, only, lowMarkPct: settings.lowMarkPct, measureLargest }, limit));
+	const history = readRecords(dir, "history.jsonl", "finishedAt");
+	const cost = startCost();
+	const result = await runImpl(withLimit({ apply, only, lowMarkPct: settings.lowMarkPct, measureLargest, caps: usualCaps(history), recheck: recheckItems(dir, now()) }, limit));
+	const runCost = endCost(cost, { children: result.watch?.children, items: itemsSeen(result) });
 	const disk = diskImpl();
 	recordCrossings(dir, { disk, settings, now: now() });
 	const critical = isCriticalSpace(disk, settings.criticalMarkPct);
@@ -482,7 +491,15 @@ async function runLocked({ dir, by, only, limit, session, report, runImpl, now, 
 	else if (low && Array.isArray(result.largest)) state.sized = { at: startedAt, folders: result.largest };
 	const largest = low ? (result.largest ?? state.largest ?? []) : [];
 	// The session's name stays in this file: live.json and state.json, which other tools read, never hold it.
-	appendHistory(dir, { ...last, ...(by === "sessionStart" ? { session } : {}), ...runDetails(result, { before, after: disk, deleted: apply }), ...(largest.length ? { largest } : {}) });
+	const wrongRemovals = result.watch?.wrongRemovals ?? [];
+	const line = { ...last, ...(by === "sessionStart" ? { session } : {}), ...runDetails(result, { before, after: disk, deleted: apply }), ...(largest.length ? { largest } : {}), cost: runCost, ...explainRun(result), ...(wrongRemovals.length ? { wrongRemovals } : {}) };
+	line.warnings = runWarnings(line, history);
+	appendHistory(dir, line);
+	try {
+		updateRemovals(dir, { result, now: now(), wrong: wrongRemovals });
+	} catch (e) {
+		recordError(dir, "removals", e, { now });
+	}
 	state = {
 		...state,
 		...nextState(state, result, startedAt, { disk, ...marks }),
@@ -496,6 +513,7 @@ async function runLocked({ dir, by, only, limit, session, report, runImpl, now, 
 	if (alert) state.notifiedAt = new Date(now()).toISOString();
 	writeState(dir, state);
 	const notes = alert ? [lowSpaceNote({ disk, freedBytes: last.freedBytes, preview: settings.preview, largest })] : [];
+	if (line.warnings.length && settings.notify) notes.push(warningNote(line.warnings));
 	for (const note of notes) {
 		try {
 			await notifyImpl(note);
@@ -504,7 +522,7 @@ async function runLocked({ dir, by, only, limit, session, report, runImpl, now, 
 		}
 	}
 	refreshLive({ dir, now, alive, diskImpl });
-	return { last, result, freePctBefore, freePctAfter: disk.freePct };
+	return { last, result, freePctBefore, freePctAfter: disk.freePct, line };
 }
 
 /** The report-only run: what the cleanup would remove and what it keeps, each with why, printed. */
