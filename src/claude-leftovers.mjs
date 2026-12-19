@@ -155,26 +155,37 @@ export const CLASSES = rulesBy("cls");
 const RECHECK_REASON = "changed before the delete";
 // ── probes: one fresh look at the machine ───────────────────────────────────
 
-function readJsonFiles(dir, depth) {
-	const out = [];
-	for (const ent of readdirSync(dir, { withFileTypes: true })) {
-		const p = join(dir, ent.name);
-		if (ent.isDirectory() && depth > 0) out.push(...readJsonFiles(p, depth - 1));
-		else if (ent.isFile() && ent.name.endsWith(".json")) out.push(JSON.parse(readFileSync(p, "utf8")));
-	}
-	return out;
-}
-
 /**
  * The app's session records as `{ paths, archived }`, or null when the folder
  * or any record cannot be read. `archived` is true only for `isArchived: true`.
+ * The records hold whole conversations (hundreds of MB together), so each is
+ * cut to these few fields as it is read, and read again only when it changes.
  */
+const recordCache = new Map();
 function readSessionRecords(dir = platform.appSessionsDir) {
+	const out = [];
+	const walk = (d, depth) => {
+		for (const ent of readdirSync(d, { withFileTypes: true })) {
+			const p = join(d, ent.name);
+			if (ent.isDirectory() && depth > 0) walk(p, depth - 1);
+			else if (ent.isFile() && ent.name.endsWith(".json")) {
+				const { mtimeMs, size } = statSync(p);
+				const key = `${mtimeMs}:${size}`;
+				let hit = recordCache.get(p);
+				if (hit?.key !== key) {
+					const r = JSON.parse(readFileSync(p, "utf8"));
+					// A fresh copy of each string, so the parsed file is not held by one.
+					const paths = [r?.cwd, r?.worktreePath, r?.originCwd].filter((v) => typeof v === "string" && v).map((v) => Buffer.from(v).toString());
+					hit = { key, rec: { paths, archived: r?.isArchived === true } };
+					recordCache.set(p, hit);
+				}
+				if (hit.rec.paths.length) out.push(hit.rec);
+			}
+		}
+	};
 	try {
-		return readJsonFiles(dir, 4)
-			.filter((r) => r && typeof r === "object")
-			.map((r) => ({ paths: [r.cwd, r.worktreePath, r.originCwd].filter((p) => typeof p === "string" && p), archived: r.isArchived === true }))
-			.filter((r) => r.paths.length);
+		walk(dir, 4);
+		return out;
 	} catch {
 		return null;
 	}
