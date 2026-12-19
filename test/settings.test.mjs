@@ -38,6 +38,7 @@ test("every-setting-has-a-default-and-bad-values-are-refused", () => {
 		tempStopFseventsdMb: 300,
 		autoUpdate: false,
 		metrics: false,
+		notify: true,
 	});
 	// No file: every default, no problem.
 	const none = readSettings(join(tmpdir(), "tp-no-such-dir", "settings.json"));

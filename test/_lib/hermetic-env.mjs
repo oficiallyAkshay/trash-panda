@@ -20,6 +20,8 @@ delete process.env.GITHUB_TOKEN;
 // The suite tests the macOS part on every runner (the Linux CI one too), as it did before the platform module;
 // the refusal on other systems is tested with this cleared (test/platform.test.mjs).
 process.env.TRASH_PANDA_PLATFORM = "darwin";
+// No test, and no program a test starts, shows a real notification.
+process.env.TRASH_PANDA_NOTIFY = "off";
 
 // Read by tmpdir() here and in every program a test starts. Windows reads TEMP and TMP for the temp folder and
 // USERPROFILE for the home folder. There the root is short and on the drive's top level when it may be: a

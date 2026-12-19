@@ -24,6 +24,7 @@
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { linkSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { CLASSES, CLEANUP_RULES, diskSpace, formatGb, GB, formatSize, isCriticalSpace, isLowSpace, runLeftoversCleanup, summaryLine } from "./claude-leftovers.mjs";
@@ -31,7 +32,7 @@ import { afterRun } from "./metrics.mjs";
 import { isAlive as isProcessAlive } from "./rebuildables.mjs";
 import { appendRecord, recordCrossings, recordError, runDetails, skippedRules } from "./records.mjs";
 import { DEFAULTS, readSettings, settingsPath, trashPandaDir } from "./settings.mjs";
-import { platform } from "./platform/index.mjs";
+import { isInside, platform } from "./platform/index.mjs";
 
 export { trashPandaDir };
 
@@ -43,6 +44,8 @@ const AUTOMATIC = ["lowDisk", "schedule", "sessionStart"];
 export const SESSION_ENV = "TRASH_PANDA_SESSION";
 const BY_RE = /^[A-Za-z0-9._-]{1,64}$/;
 const STALE_WAIT_MS = 15_000;
+// The largest folders are sized, and a low stretch is told again, at most this often.
+const DAY_MS = 86_400_000;
 
 const print = (line) => process.stdout.write(`${line}\n`);
 const sleepMs = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -57,6 +60,24 @@ function writeAtomic(path, text) {
 	const tmp = `${path}.tmp-${process.pid}`;
 	writeFileSync(tmp, text);
 	renameSync(tmp, path);
+}
+
+const folderSize = (f) => `${f.partial ? "at least " : ""}${formatGb(f.bytes)}`;
+
+// ── the alert ───────────────────────────────────────────────────────────────
+
+/** `TRASH_PANDA_NOTIFY=off` shows nothing: the test suite sets it. */
+const defaultNotify = async (note) => process.env.TRASH_PANDA_NOTIFY !== "off" && platform.notify(note);
+
+/** The notification for a run that ended low. A folder name loses its control characters, and the home folder's path is `~`. */
+export function lowSpaceNote({ disk, freedBytes, preview, largest, home = homedir() }) {
+	const name = (p) => (isInside(p, home) ? `~${p.slice(home.length)}` : p).replace(/\p{Cc}+/gu, " ").slice(-60);
+	const freed = preview ? "Preview is on, so nothing was deleted." : `Cleanup freed only ${formatSize(freedBytes)}.`;
+	const left = largest.slice(0, 3).map((f) => `${name(f.path)} ${folderSize(f)}`).join(", ");
+	return {
+		title: `Low disk: ${formatGb(disk.freeBytes)} free (${disk.freePct}%)`,
+		body: `${freed}${left ? ` Biggest folders left: ${left}.` : ""}`,
+	};
 }
 
 // ── state ───────────────────────────────────────────────────────────────────
@@ -91,8 +112,8 @@ export function housekeeping(state, disk, { criticalMarkPct }) {
  * The next state from a finished run: its summary line, the low-space line (on
  * every run under the low mark, naming the largest folders, with one recovery
  * line when it clears) and a plain line while space is critical. The largest
- * folders are measured once per low-space stretch and kept in the state until
- * space recovers; a run that did not measure them (`largest: null`) reuses them.
+ * folders are measured at most once a day and kept in the state while space is
+ * low; a run that did not measure them (`largest: null`) reuses them.
  */
 export function nextState(prev, result, startedAt, { disk = result.disk, lowMarkPct = DEFAULTS.lowMarkPct, criticalMarkPct = DEFAULTS.criticalMarkPct } = {}) {
 	const low = isLowSpace(disk, lowMarkPct);
@@ -102,7 +123,7 @@ export function nextState(prev, result, startedAt, { disk = result.disk, lowMark
 	// Unreadable free space prints as "null GB".
 	const freeGb = disk?.freeBytes == null ? "null GB" : formatGb(disk.freeBytes);
 	if (low) {
-		const biggest = largest.map((f) => `${f.path} ${formatGb(f.bytes)}`).join(", ");
+		const biggest = largest.map((f) => `${f.path} ${folderSize(f)}`).join(", ");
 		lines.push(`Low disk: ${freeGb} free (${disk.freePct}%), under the ${lowMarkPct}% mark${lowStreak > 1 ? ` for ${lowStreak} cleanup runs in a row` : ""}${biggest ? `. Largest folders: ${biggest}` : ""}.`);
 	} else if ((prev.lowStreak ?? 0) >= 1) lines.push(`Disk recovered: ${freeGb} free.`);
 	if (isCriticalSpace(disk, criticalMarkPct)) lines.push(`Space is still critical: ${freeGb} free (${disk.freePct}%), under the ${criticalMarkPct}% mark.`);
@@ -361,6 +382,7 @@ export function buildLive({ now, settings, disk, state, holder, inCharge, comman
 		metrics: settings.metrics,
 		run: running ? { by: state.run.by, only: state.run.only, startedAt: state.run.startedAt, item: state.run.item, freedBytes: state.run.freedBytes } : null,
 		last: state.last ?? null,
+		...(state.largest?.length ? { largest: state.largest } : {}),
 		lastFullStartAt: hasLast ? state.lastFullStartAt : null,
 		nextRunAt: schedule.on ? new Date(hasLast ? lastMs + schedule.everySec * 1000 : now).toISOString() : null,
 		inCharge,
@@ -401,7 +423,7 @@ export function appendHistory(dir, line) {
  * without waiting for it. `now` is a clock function; `session` names the
  * session behind a session-start run.
  */
-export async function runOnce({ dir = trashPandaDir(), by = "hand", only = null, limit = null, session = null, report, runImpl = runLeftoversCleanup, now = Date.now, alive = isProcessAlive, diskImpl = diskSpace, criticalImpl = runCritical, spawnImpl = spawn } = {}) {
+export async function runOnce({ dir = trashPandaDir(), by = "hand", only = null, limit = null, session = null, report, runImpl = runLeftoversCleanup, now = Date.now, alive = isProcessAlive, diskImpl = diskSpace, criticalImpl = runCritical, spawnImpl = spawn, notifyImpl = defaultNotify } = {}) {
 	mkdirSync(dir, { recursive: true });
 	if (!acquireRunLock(dir, { alive })) {
 		report?.("busy");
@@ -411,7 +433,7 @@ export async function runOnce({ dir = trashPandaDir(), by = "hand", only = null,
 	let done = null;
 	try {
 		waits = AUTOMATIC.includes(by) && inChargeFresh(readInCharge(dir), { now: now(), alive });
-		if (!waits) done = await runLocked({ dir, by, only, limit, session, report, runImpl, now, alive, diskImpl, criticalImpl });
+		if (!waits) done = await runLocked({ dir, by, only, limit, session, report, runImpl, now, alive, diskImpl, criticalImpl, notifyImpl });
 	} finally {
 		releaseRunLock(dir);
 	}
@@ -424,7 +446,7 @@ export async function runOnce({ dir = trashPandaDir(), by = "hand", only = null,
 // `limit` (test folders per run) goes to the rules only when it is set.
 const withLimit = (opts, limit) => (limit === null || limit === undefined ? opts : { ...opts, limit });
 
-async function runLocked({ dir, by, only, limit, session, report, runImpl, now, alive, diskImpl, criticalImpl }) {
+async function runLocked({ dir, by, only, limit, session, report, runImpl, now, alive, diskImpl, criticalImpl, notifyImpl }) {
 	const startedAt = new Date(now()).toISOString();
 	report?.("started");
 	const settings = loadSettings(dir);
@@ -438,8 +460,9 @@ async function runLocked({ dir, by, only, limit, session, report, runImpl, now, 
 	const apply = !settings.preview;
 	const before = diskImpl();
 	recordCrossings(dir, { disk: before, settings, now: now() });
-	// The largest folders are measured on the first run of a low-space stretch only.
-	const measureLargest = !((state.lowStreak ?? 0) >= 1 && Array.isArray(state.largest));
+	// The largest folders are sized at most once a day; the last sizes outlive a recovery.
+	const { sized } = state;
+	const measureLargest = !(Array.isArray(sized?.folders) && now() - Date.parse(sized.at) < DAY_MS);
 	const result = await runImpl(withLimit({ apply, only, lowMarkPct: settings.lowMarkPct, measureLargest }, limit));
 	const disk = diskImpl();
 	recordCrossings(dir, { disk, settings, now: now() });
@@ -452,8 +475,12 @@ async function runLocked({ dir, by, only, limit, session, report, runImpl, now, 
 	// Temp entries are counted, never listed.
 	const removed = acrossRules(result, "removed").length + (result.temp.removedCount ?? 0);
 	const last = { by, only, startedAt, finishedAt: new Date(now()).toISOString(), preview: settings.preview, removed, freedBytes: apply ? result.duBytes : 0, critical };
+	const low = isLowSpace(disk, settings.lowMarkPct);
+	if (!measureLargest) state.largest = sized.folders;
+	else if (low && Array.isArray(result.largest)) state.sized = { at: startedAt, folders: result.largest };
+	const largest = low ? (result.largest ?? state.largest ?? []) : [];
 	// The session's name stays in this file: live.json and state.json, which other tools read, never hold it.
-	appendHistory(dir, { ...last, ...(by === "sessionStart" ? { session } : {}), ...runDetails(result, { before, after: disk, deleted: apply }) });
+	appendHistory(dir, { ...last, ...(by === "sessionStart" ? { session } : {}), ...runDetails(result, { before, after: disk, deleted: apply }), ...(largest.length ? { largest } : {}) });
 	state = {
 		...state,
 		...nextState(state, result, startedAt, { disk, ...marks }),
@@ -461,7 +488,18 @@ async function runLocked({ dir, by, only, limit, session, report, runImpl, now, 
 		last,
 		run: null,
 	};
+	// One alert when a low stretch starts, then one a day while it lasts. A run limited to one class says nothing.
+	if (!low) delete state.notifiedAt;
+	const alert = low && only === null && settings.notify && !(now() - Date.parse(state.notifiedAt) < DAY_MS);
+	if (alert) state.notifiedAt = new Date(now()).toISOString();
 	writeState(dir, state);
+	if (alert) {
+		try {
+			await notifyImpl(lowSpaceNote({ disk, freedBytes: last.freedBytes, preview: settings.preview, largest }));
+		} catch (e) {
+			recordError(dir, "notify", e, { now });
+		}
+	}
 	refreshLive({ dir, now, alive, diskImpl });
 	return { last, result, freePctBefore, freePctAfter: disk.freePct };
 }
@@ -472,6 +510,7 @@ export async function reportOnly({ runImpl = runLeftoversCleanup, log = print, o
 	log(summaryLine(result));
 	for (const k of acrossRules(result, "kept")) log(`  keep ${k.path}: ${k.reason}`);
 	for (const r of acrossRules(result, "removed")) log(`  would remove ${r.path} (${formatSize(r.bytes)}): ${r.reason}`);
+	for (const f of result.largest ?? []) log(`  large folder ${f.path}: ${folderSize(f)}`);
 }
 
 // ── the tick and the session-start hook ─────────────────────────────────────

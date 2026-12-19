@@ -77,6 +77,7 @@ import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { promisify } from "node:util";
 import { findUv, pruneUvCache, pruneWorktreeRecords, sweepModuleCaches, sweepPlaywright, sweepRebuildables, sweepTestFolders } from "./rebuildables.mjs";
+import { measureLeft } from "./largest.mjs";
 import { DATA_VOLUME, commitsMissingFromLiveRemote, diskSpace, duBytes, git, openFilePaths, pathKeys, removeDirectChild, stillGoes } from "./probes.mjs";
 import { DEFAULTS, readSettings } from "./settings.mjs";
 import { sweepTempEntries, tempReport } from "./temp-entries.mjs";
@@ -667,9 +668,9 @@ async function sweepCodeFolder({ repoRoots = DEFAULTS.repoRoots, registryPath = 
 }
 
 /** The `limit` largest folders directly under `dir`, from one size pass (partial output kept on timeout). */
-export async function largestFolders(dir, { execImpl = execFileP, limit = 3 } = {}) {
+export async function largestFolders(dir, { execImpl = execFileP, limit = 3, ...sizing } = {}) {
 	const root = dir.replace(/\/+$/, "");
-	return (await platform.childSizes(dir, { execImpl }))
+	return (await platform.childSizes(dir, { execImpl, ...sizing }))
 		.filter((f) => f.path.replace(/\/+$/, "") !== root)
 		.sort((a, b) => b.bytes - a.bytes)
 		.slice(0, limit);
@@ -811,10 +812,10 @@ export async function runLeftoversCleanup({ apply = false, only = null, limit = 
 	// Last: its pauses must not delay another rule. Nothing listed asks for no folder.
 	const temp = want("temp") ? await sweepTempEntries({ root: settings.tempPrefixes.length ? (deps.tempRoot ?? userTempDir()) : null, rootRe: deps.tempRootRe, settings, apply: deletes, now, alive: deps.alive, sleep: deps.sleep, execImpl }) : notInOnly();
 	const diskAfter = diskSpace(volume, { statfsImpl });
-	// The size scan runs here, in the detached apply run, only when space is low, and once per low-space
-	// stretch: a caller that already holds this stretch's scan passes `measureLargest: false` and gets null.
-	const low = isLowSpace(diskAfter, settings.lowMarkPct) && settings.repoRoots.length;
-	const largest = !low ? [] : measureLargest ? (await Promise.all(settings.repoRoots.map((r) => largestFolders(r, { execImpl })))).flat().sort((a, b) => b.bytes - a.bytes).slice(0, 3) : null;
+	// The size scan runs here, only when space is low: a caller that already holds today's scan passes
+	// `measureLargest: false` and gets null.
+	const low = isLowSpace(diskAfter, settings.lowMarkPct);
+	const largest = !low ? [] : measureLargest ? await measureLeft({ repoRoots: settings.repoRoots, folders: [deps.tempRoot ?? userTempDir(), deps.historyDir ?? platform.historyDir, deps.scratchRoot ?? platform.scratchRoot()], largestFolders, execImpl }) : null;
 	const rules = { chrome, repos, codeFolder, scratch, rebuild, tests, caches, uv, playwright, records, temp, vm };
 	return {
 		at: new Date(now).toISOString(),
