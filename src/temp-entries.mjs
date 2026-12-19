@@ -34,7 +34,7 @@ import { unlink } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { setTimeout as sleepMs } from "node:timers/promises";
 import { promisify } from "node:util";
-import { IN_USE, guardedGit, isAppName, judge } from "./judge.mjs";
+import { IN_USE, guardedGit, isAppName, judge, systemProtectedMany } from "./judge.mjs";
 import { git, openFilePaths, removeDirectChild } from "./probes.mjs";
 import { isAlive } from "./rebuildables.mjs";
 import { isInside, platform, within } from "./platform/index.mjs";
@@ -98,12 +98,13 @@ export async function sweepTempEntries({ root, rootRe = TEMP_ROOT_RE, shared = f
 	// A preview shows what one run would take, in one look and with no pause.
 	const [size, batches] = apply ? [settings.tempBatchSize, settings.tempMaxBatches] : [settings.tempBatchSize * settings.tempMaxBatches, 1];
 	// One look at the machine: open files, processes and the session records.
-	const look = async () => {
+	// The file flags of the entries it will judge are read with it, in one find for many entries.
+	const look = async (entries) => {
 		const open = await openFilePaths({ execImpl });
 		if (!Array.isArray(open)) return null;
-		return { used: namesInUse(open, realRoot), procs: await platform.processList({ execImpl }), owners: loadOwners?.() };
+		return { used: namesInUse(open, realRoot), procs: await platform.processList({ execImpl }), owners: loadOwners?.(), flags: systemProtectedMany(entries.map((e) => e.path)) };
 	};
-	const itemFor = (entry, l) => ({ path: entry.path, name: entry.name, listed: entry.prefix !== undefined, uid, used: l.used, procs: l.procs, rootForms, realRoot, alive, execImpl, owners: l.owners, now, idleDays, bootMs });
+	const itemFor = (entry, l) => ({ path: entry.path, name: entry.name, listed: entry.prefix !== undefined, uid, used: l.used, procs: l.procs, flags: l.flags, rootForms, realRoot, alive, execImpl, owners: l.owners, now, idleDays, bootMs });
 	let next = 0;
 	for (let n = 0; n < batches; n++) {
 		const batch = [];
@@ -116,7 +117,7 @@ export async function sweepTempEntries({ root, rootRe = TEMP_ROOT_RE, shared = f
 			out.skipped = mb === null ? "stopped: the memory of fseventsd could not be read" : `stopped: fseventsd uses ${mb} MB, above ${settings.tempStopFseventsdMb} MB`;
 			break;
 		}
-		let first = await look();
+		let first = await look(batch);
 		if (!first) {
 			out.skipped = "stopped: open files could not be checked";
 			break;
@@ -145,7 +146,7 @@ export async function sweepTempEntries({ root, rootRe = TEMP_ROOT_RE, shared = f
 		let fresh = null;
 		if (apply && passed.length) {
 			// Once for the batch of deletes, not for each entry.
-			fresh = await look();
+			fresh = await look(passed);
 			if (!fresh) {
 				out.skipped = "stopped: open files could not be checked";
 				break;
