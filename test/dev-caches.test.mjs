@@ -66,7 +66,7 @@ test("dev-caches: the macOS list is the eight caches", () => {
 	const want = [".npm/_cacache", ".npm/_npx", ".cache/pre-commit", ".cache/gh", "Library/Caches/go-build", "go/pkg/mod", "Library/Caches/org.swift.swiftpm", "Library/Developer/Xcode/DerivedData"];
 	assert.deepEqual(dirs, want.map(at));
 	assert.equal(platform.goModCacheDir({ GOMODCACHE: "/m" }), "/m");
-	assert.equal(platform.goModCacheDir({ GOPATH: "/g:/h" }), "/g/pkg/mod");
+	assert.equal(platform.goModCacheDir({ GOPATH: "/g:/h" }), join("/g", "pkg", "mod"));
 	assert.equal(platform.findGo({ existsSyncImpl: (p) => p === "/usr/local/go/bin/go" }), "/usr/local/go/bin/go");
 	assert.equal(platform.findGo({ existsSyncImpl: () => false }), null);
 });
