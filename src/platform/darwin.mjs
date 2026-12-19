@@ -67,6 +67,11 @@ export const CHROME_ROOT_RE = /^\/private\/var\/folders\/[^/]{2}\/[^/]+\/X\/(com
 const CHROME_ROOT_NAMES = ["com.google.Chrome.code_sign_clone", "org.chromium.Chromium.code_sign_clone"];
 // The only shape the swept temp folder may resolve to.
 export const TEMP_ROOT_RE = /^\/private\/var\/folders\/[^/]{2}\/[^/]+\/T$/;
+/** The temp folder every user shares; its entries of this user are swept as the user temp folder's. */
+export const sharedTempDir = () => "/tmp";
+export const SHARED_TEMP_RE = /^\/private\/tmp$/;
+// A temp pass stops when fseventsd uses too much memory; only macOS has it.
+export const FSEVENTSD = true;
 
 // ── user, paths, processes ──────────────────────────────────────────────────
 

@@ -31,7 +31,7 @@ first and deletes nothing until you tell it to.
 - **Chrome's temporary copies**, which Chrome leaves in the macOS temporary folder.
 - **Unused `uv` downloads**, with uv's own cache prune, never forced.
 - **Old Playwright browser builds** that no installed Playwright needs.
-- **Old entries of the macOS user temp folder**, a small batch at a time with a pause between: those whose
+- **Old entries of the macOS user temp folder and of `/tmp`** (only your own there), a small batch at a time with a pause between: those whose
   names start with a prefix you list (`tempPrefixes`, none by default), and other leftovers unchanged since the last restart or for 7 days that
   nothing uses, no app owns by name and no unpushed git work sits in (`tempUnlisted`, on by default).
 - **The Claude desktop app's VM image** (`vm_bundles/claudevm.bundle`), when no process uses it.
@@ -100,7 +100,7 @@ Needs Node 22 or later, and one of these systems:
   real calls (`/proc`, `statfs`, `systemctl --user`, `loginctl`), and an end-to-end run cleans a seeded
   home for real. The job is a systemd user timer; setup says whether lingering is on, since without it
   the job stops at logout. These do not exist on Linux: Chrome's temporary copies (Chrome makes them on
-  macOS only), the per-user temp folder of the temp-entries rule, and the Mac menu bar app. The Claude
+  macOS only), the per-user temp folder of the temp-entries rule (your own entries of `/tmp` are swept), and the Mac menu bar app. The Claude
   desktop app's records are read from `~/.config/Claude`; with no app there, the worktree rules keep
   every copy ("app not installed").
 - **Windows**: verified in CI. On GitHub's Windows runner the full suite passes, contract tests make the
