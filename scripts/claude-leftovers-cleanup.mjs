@@ -20,7 +20,7 @@
  *   node scripts/claude-leftovers-cleanup.mjs app on|off       add or remove only the Mac app's login item (src/setup.mjs)
  *   node scripts/claude-leftovers-cleanup.mjs watch            the live screen (src/tui/watch.mjs); reads only
  *   node scripts/claude-leftovers-cleanup.mjs watch --demo <idle|running|critical|in-charge|preview|empty>
- *   node scripts/claude-leftovers-cleanup.mjs stats [--since 7d] [--json]  what the records add up to (src/records.mjs)
+ *   node scripts/claude-leftovers-cleanup.mjs stats [--since 7d] [--json] | stats --removed [--json]  what the records add up to (src/records.mjs)
  *   node scripts/claude-leftovers-cleanup.mjs diagnose [--json]  errors, checks with no answer, the job and the hook
  *   node scripts/claude-leftovers-cleanup.mjs update         install the newest version (src/update.mjs)
  *   node scripts/claude-leftovers-cleanup.mjs --version        print this version
@@ -51,6 +51,7 @@ import { fileURLToPath } from "node:url";
 import { CLASSES } from "../src/claude-leftovers.mjs";
 import { askMetrics, maybeSendDaily, metricsStatus, send, setMetrics, shouldAsk } from "../src/metrics.mjs";
 import { buildDiagnosis, buildStats, diagnosisLines, parseSince, readHookInput, recordError, sessionName, statsLines } from "../src/records.mjs";
+import { addOverhead, endCost, readRemovals, removedLines, startCost } from "../src/run-log.mjs";
 import { getSetting, readSettings, setSetting, settingsPath, trashPandaDir } from "../src/settings.mjs";
 import { SESSION_ENV, defaultScriptPath, endingSessionPid, reportOnly, runOnce, sessionEnd, sessionEndWait, sessionStart, startRun, tick } from "../src/triggers.mjs";
 import { checkUpdate, maybeAutoUpdate, readPackage, showNotice, update } from "../src/update.mjs";
@@ -58,8 +59,9 @@ import { platform, refusal } from "../src/platform/index.mjs";
 
 export { acquireRunLock, isDue, nextState, readState, releaseRunLock, runOnce, sessionEnd, sessionEndWait, sessionStart } from "../src/triggers.mjs";
 
-const USAGE = `Usage: claude-leftovers-cleanup.mjs [run [--only ${Object.keys(CLASSES).join("|")}] [--by tool] [--limit n] | tick | session-start | session-end | setup | remove | config metrics [on|off] | config <key> [value] | app on|off | watch [--demo state] | stats [--since 7d] [--json] | diagnose [--json] | update | --version]`;
+const USAGE = `Usage: claude-leftovers-cleanup.mjs [run [--only ${Object.keys(CLASSES).join("|")}] [--by tool] [--limit n] | tick | session-start | session-end | setup | remove | config metrics [on|off] | config <key> [value] | app on|off | watch [--demo state] | stats [--since 7d] [--json] | stats --removed [--json] | diagnose [--json] | update | --version]`;
 const STOPPED = { 1: "Could not start a cleanup.", 3: "A cleanup is already running.", 4: "Another tool is in charge; not starting." };
+const ALWAYS_ON = new Set(["tick", "session-start", "session-end", "session-end-wait"]);
 const OLD_SPELLINGS = { "--apply": "run", "--session-start": "session-start" };
 const BAD_LIMIT = "bad limit";
 
@@ -114,7 +116,11 @@ export async function main(argv, deps = {}) {
 		return refused.code;
 	}
 	const d = { log: (l) => process.stdout.write(`${l}\n`), err: (l) => process.stderr.write(`${l}\n`), out: (l) => process.stdout.write(`${l}\n`), stdin: process.stdin, stdout: process.stdout, scriptPath: defaultScriptPath, dir: trashPandaDir(), startRun, tick, sessionStart, sessionEnd, sessionEndWait, endingSessionPid, runOnce, reportOnly, update, checkUpdate, autoUpdate: maybeAutoUpdate, notice: showNotice, readHookInput, askMetrics, dailyMetrics: maybeSendDaily, sendMetrics: send, ...deps };
+	// The always-on part (the scheduled tick, the hooks, the waiter) records what it costs each day.
+	const part = ALWAYS_ON.has(OLD_SPELLINGS[argv[0]] ?? argv[0]) ? (OLD_SPELLINGS[argv[0]] ?? argv[0]) : null;
+	const cost = part && startCost();
 	const code = await runCommand(argv, d);
+	if (part) addOverhead(d.dir, part, endCost(cost));
 	await d.notice({ argv, dir: d.dir });
 	return code;
 }
@@ -182,6 +188,11 @@ async function runCommand(argv, d) {
 		const json = rest.at(-1) === "--json";
 		const args = json ? rest.slice(0, -1) : rest;
 		let report;
+		if (command === "stats" && args.length === 1 && args[0] === "--removed") {
+			const removals = readRemovals(d.dir, Date.now());
+			for (const line of json ? [JSON.stringify({ format: 1, removals }, null, 2)] : removedLines(removals)) d.log(line);
+			return 0;
+		}
 		if (command === "diagnose") {
 			if (args.length) return usage();
 			report = buildDiagnosis({ ...jobDeps(d), dir: d.dir, home: d.home ?? homedir(), now: Date.now() });

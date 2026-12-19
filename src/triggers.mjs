@@ -473,7 +473,7 @@ async function runLocked({ dir, by, only, limit, session, report, runImpl, now, 
 	const measureLargest = !(Array.isArray(sized?.folders) && now() - Date.parse(sized.at) < DAY_MS);
 	const history = readRecords(dir, "history.jsonl", "finishedAt");
 	const cost = startCost();
-	const result = await runImpl(withLimit({ apply, only, lowMarkPct: settings.lowMarkPct, measureLargest, caps: usualCaps(history), recheck: recheckItems(dir, now()) }, limit));
+	const result = await runImpl(withLimit({ apply, only, lowMarkPct: settings.lowMarkPct, measureLargest, caps: apply ? usualCaps(history) : {}, recheck: recheckItems(dir, now()) }, limit));
 	const runCost = endCost(cost, { children: result.watch?.children, items: itemsSeen(result) });
 	const disk = diskImpl();
 	recordCrossings(dir, { disk, settings, now: now() });

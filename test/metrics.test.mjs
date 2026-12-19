@@ -120,8 +120,16 @@ test("metrics-on-sends-only-the-listed-fields", async () => {
 		for (const s of [...SECRETS, dir]) assert.ok(!p.init.body.includes(s), `${s} left the machine`);
 	}
 	assert.deepEqual(posts.map((p) => p.body.batch[0].event), ["run_finished", "daily_report"]);
-	assert.deepEqual(posts[0].body.batch[0].properties, {
+	// The run's own cost: counts and durations, with the version, the system and the machine class.
+	const { wall_ms, cpu_user_ms, cpu_system_ms, peak_rss_bytes, fs_reads, fs_writes, children, child_wall_ms, items_seen, items_per_sec, cores, memory_bytes, ...rest } = posts[0].body.batch[0].properties;
+	for (const n of [wall_ms, cpu_user_ms, cpu_system_ms, peak_rss_bytes, fs_reads, fs_writes, children, child_wall_ms, items_per_sec, cores, memory_bytes]) assert.ok(Number.isInteger(n) && n >= 0, String(n));
+	assert.ok(peak_rss_bytes > 0 && cores > 0 && memory_bytes > 0);
+	assert.equal(items_seen, 26);
+	assert.deepEqual(rest, {
 		...common,
+		version: JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version,
+		os: process.platform,
+		warnings: 0,
 		trigger: "tool",
 		preview: false,
 		bytes_back: 10240,
@@ -142,7 +150,7 @@ test("metrics-on-sends-only-the-listed-fields", async () => {
 		duration_sec: 4,
 	});
 	const version = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version;
-	assert.deepEqual(posts[1].body.batch[0].properties, { ...common, version, macos: "26.4.1", low_disk_on: true, schedule_on: true, session_start_on: true, low_mark_pct: 20, critical_mark_pct: 10, app_installed: posts[1].body.batch[0].properties.app_installed });
+	assert.deepEqual(posts[1].body.batch[0].properties, { ...common, version, macos: "26.4.1", low_disk_on: true, schedule_on: true, session_start_on: true, low_mark_pct: 20, critical_mark_pct: 10, app_installed: posts[1].body.batch[0].properties.app_installed, os: process.platform, cores: posts[1].body.batch[0].properties.cores, memory_bytes: posts[1].body.batch[0].properties.memory_bytes });
 	assert.equal(typeof posts[1].body.batch[0].properties.app_installed, "boolean");
 
 	// A known trigger keeps its name; a preview frees nothing.
@@ -161,7 +169,9 @@ test("metrics-on-sends-only-the-listed-fields", async () => {
 });
 
 test("a-failed-send-does-not-change-a-run", async () => {
-	const files = (dir) => ["state.json", "history.jsonl"].map((f) => readFileSync(join(dir, f), "utf8"));
+	// The run's own cost differs from run to run; the rest of the line does not.
+	const withoutCost = (text) => text.replace(/"cost":\{[^}]*\},/g, "");
+	const files = (dir) => ["state.json", "history.jsonl"].map((f) => withoutCost(readFileSync(join(dir, f), "utf8")));
 	const off = newDir({ metrics: false });
 	await run(off);
 	// The sender cannot start: the run's result is the same, and the lock is free.
