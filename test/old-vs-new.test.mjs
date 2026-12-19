@@ -185,7 +185,9 @@ test("old-vs-new: the new engine removes every finished kind the old one keeps, 
 		const report = spawnSync(process.execPath, [join(ROOT, "scripts", "claude-leftovers-cleanup.mjs")], { cwd: ROOT, env: after.env, encoding: "utf8", timeout: 300_000 });
 		assert.equal(report.status, 0, report.stderr);
 		const seen = parseReport(report.stdout, [after.home, realpathSync(after.scratchRoot)]);
-		const want = { "uncommitted work": /uncommitted or untracked files/, "secrets file": /ignored files outside caches/, "paused session": /an unarchived app session names it/, "open file": /a process has a file open inside/ };
+		// Windows cannot read another process's open files: the rename probe finds the holder, and the report names a process inside.
+		const openReason = WINDOWS ? /a process is inside, or that could not be checked/ : /a process has a file open inside/;
+		const want = { "uncommitted work": /uncommitted or untracked files/, "secrets file": /ignored files outside caches/, "paused session": /an unarchived app session names it/, "open file": openReason };
 		for (const [kind, path] of Object.entries(after.protectedKinds)) assert.match(seen.keep[path] ?? "(not kept in the report)", want[kind], `new report, ${kind}`);
 
 		const newRuns = await runEngine(ROOT, after, ["worktrees", "scratch", "devcaches", "caches"]);
