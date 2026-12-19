@@ -516,23 +516,47 @@ const BARE_PARTS = ["head", "objects", "refs"];
 // macOS file flags that make rm fail (uchg, schg, uappnd, sappnd, sunlnk), by the names find(1) knows.
 const NO_REMOVE_FLAGS = "+uchg,schg,uappnd,sappnd,sunlnk";
 
-/** True when the file flags forbid removing `path` or anything inside it (macOS only; any failure to read them counts as not protected). */
-export function systemProtected(path) {
-	if (process.platform !== "darwin") return false;
-	try {
-		return execFileSync("/usr/bin/find", [path, "-flags", NO_REMOVE_FLAGS, "-print", "-quit"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }) !== "";
-	} catch {
-		return false;
+// The paths under `part` that carry a flag forbidding rm, each ended by a NUL; no flags to read off macOS.
+const findFlagged = (part) =>
+	process.platform === "darwin" ? execFileSync("/usr/bin/find", [...part, "-flags", NO_REMOVE_FLAGS, "-print0", "-prune"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], maxBuffer: 64 * 1024 * 1024 }) : "";
+
+/**
+ * systemProtected() for many entries with one find for each chunk of them:
+ * a Map from each entry checked to its answer. A chunk find could not read in
+ * full is left out, so each of its entries is asked alone. `find` stands in
+ * for find(1) in tests.
+ */
+export function systemProtectedMany(paths, chunk = 500, find = findFlagged) {
+	const answers = new Map();
+	for (let i = 0; i < paths.length; i += chunk) {
+		const part = paths.slice(i, i + chunk);
+		let out;
+		try {
+			out = find(part);
+		} catch {
+			continue;
+		}
+		const tops = new Set(part);
+		for (const p of part) answers.set(p, false);
+		for (let hit of out.split("\0").filter(Boolean)) {
+			while (!tops.has(hit) && dirname(hit) !== hit) hit = dirname(hit);
+			if (tops.has(hit)) answers.set(hit, true);
+		}
 	}
+	return answers;
 }
+
+/** True when the file flags forbid removing `path` or anything inside it (macOS only; any failure to read them counts as not protected). */
+export const systemProtected = (path) => systemProtectedMany([path]).get(path) === true;
 
 /**
  * One walk of an unlisted entry: `{ keep }` with the reason it stays, or
  * `{ isDir, checkouts, bares, bytes }`, the folders inside it that hold a `.git`,
  * those that are bare repositories and the space it takes. No link is followed;
- * a folder that cannot be read throws.
+ * a folder that cannot be read throws. `flags` holds answers of
+ * systemProtectedMany() read just before; an entry it lacks is asked alone.
  */
-export function inspect(path, cutoff, uid) {
+export function inspect(path, cutoff, uid, flags) {
 	const top = lstatSync(path);
 	if (!top.isDirectory() && !top.isFile()) return { keep: "a link, socket or pipe" };
 	// Windows has no uid to compare.
@@ -563,12 +587,12 @@ export function inspect(path, cutoff, uid) {
 		}
 	}
 	// One look at the whole tree, only for an entry that may go: a flag that forbids rm keeps it.
-	if (systemProtected(path)) return { keep: "the system protects it from removal" };
+	if (flags?.get(path) ?? systemProtected(path)) return { keep: "the system protects it from removal" };
 	return { isDir: top.isDirectory(), checkouts, bares, bytes };
 }
 
 /** The walk of an entry that may go: a session that is over (`age.over`) lets it go at once; anything else must be unchanged since `age.backstop`. */
-export const inspectEntry = (path, { over, backstop }, uid) => inspect(path, over ? Number.POSITIVE_INFINITY : backstop, uid);
+export const inspectEntry = (path, { over, backstop }, uid, flags) => inspect(path, over ? Number.POSITIVE_INFINITY : backstop, uid, flags);
 
 /**
  * What the owner readers say of a temp entry, and so how it is walked:
@@ -592,12 +616,12 @@ async function entryAge(it) {
 
 /** Why an entry itself stays, or null; what inspect saw goes to `found`. */
 function looseAndFree(it) {
-	const { path, name, uid, used, procs, rootForms, alive } = it;
-	const seen = inspectEntry(path, it.age, uid);
+	const { path, name, uid, used, procs, rootForms, alive, flags } = it;
+	const seen = inspectEntry(path, it.age, uid, flags);
 	if (seen.keep) return seen.keep;
 	if (used.has(name)) return HELD_OPEN;
 	if (!Array.isArray(procs)) return "processes could not be checked";
-	if (procs.some((p) => rootForms.some((r) => p.args.includes(join(r, name))))) return "a live process names it";
+	if (namedByProcess(procs, rootForms.map((r) => join(r, name)))) return "a live process names it";
 	if (seen.isDir && holdsLiveChild(path, alive)) return LIVE_CHILD;
 	Object.assign(it.found, { isDir: seen.isDir });
 	it.memo.seen = seen;
