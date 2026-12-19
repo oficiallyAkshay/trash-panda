@@ -57,6 +57,36 @@ After each run. In preview the items and sizes are what would go.
 | `free_pct_before` | free space before the run, in percent |
 | `free_pct_after` | free space after the run, in percent |
 | `duration_sec` | how long the run took, in whole seconds |
+| `version` | the trash-panda version |
+| `os` | `darwin`, `linux` or `win32` |
+| `cores` | the machine's CPU cores |
+| `memory_bytes` | the machine's memory size |
+| `wall_ms` | the run's own wall time, in ms |
+| `cpu_user_ms` | the run's own user CPU time, in ms |
+| `cpu_system_ms` | the run's own system CPU time, in ms |
+| `peak_rss_bytes` | the run process's peak memory |
+| `fs_reads` | file system reads of the run process |
+| `fs_writes` | file system writes of the run process |
+| `children` | child processes the run started (git, lsof, ps, du, ...) |
+| `child_wall_ms` | the time those child processes ran, added up, in ms (Node cannot read a child's CPU) |
+| `items_seen` | items the run looked at: kept and removed |
+| `items_per_sec` | items looked at per second of wall time |
+| `warnings` | how many warnings the run gave |
+| `ms_look` | ms spent finding and judging the first look: processes, open files and owner records |
+| `ms_chrome` | ms spent finding and judging Chrome copies |
+| `ms_repos` | ms spent finding and judging Claude's repo copies |
+| `ms_codeFolder` | ms spent finding and judging worktrees in the code folders |
+| `ms_scratch` | ms spent finding and judging scratch folders |
+| `ms_rebuild` | ms spent finding and judging rebuildable folders |
+| `ms_tests` | ms spent finding and judging test folders |
+| `ms_caches` | ms spent finding and judging package caches |
+| `ms_uv` | ms spent finding and judging the uv cache |
+| `ms_playwright` | ms spent finding and judging Playwright builds |
+| `ms_records` | ms spent finding and judging stale worktree records |
+| `ms_devCaches` | ms spent finding and judging developer caches |
+| `ms_temp` | ms spent finding and judging old temp entries |
+| `ms_vm` | ms spent finding and judging Claude VM images |
+| `ms_recheck` | ms spent finding and judging the check of last removals against running sessions |
 
 ### `daily_report`
 
@@ -72,6 +102,13 @@ At most once a day.
 | `low_mark_pct` | the low mark |
 | `critical_mark_pct` | the critical mark |
 | `app_installed` | whether the Mac app is in an Applications folder |
+| `os` | `darwin`, `linux` or `win32` |
+| `cores` | the machine's CPU cores |
+| `memory_bytes` | the machine's memory size |
+| `overhead_count` | yesterday's starts of the always-on part: scheduled ticks, session hooks and the session-end waiter |
+| `overhead_wall_ms` | their wall time, added up, in ms |
+| `overhead_cpu_ms` | their CPU time (user and system), added up, in ms |
+| `overhead_peak_rss_bytes` | the highest peak memory of one of them |
 
 A value that is not known, or is not of the kind listed, is left out.
 
@@ -80,6 +117,25 @@ A value that is not known, or is not of the kind listed, is left out.
 A path, a repository name, a branch, a session name, a file name, the name of a tool that starts a
 run, an error message, an account or an email address. Every value is a number, a yes or no, a version
 number or a word from the fixed list above; the code drops anything else.
+
+## The cost dashboard
+
+The maintainer's PostHog project holds one dashboard, "What does it cost us", built from these
+fields only. Each insight is a SQL insight over `run_finished` (or `daily_report`) for the last 30 days:
+
+| Insight | Query |
+|---|---|
+| Time, CPU and peak memory per run | `select properties.version, properties.os, quantile(0.5)(toFloat(properties.wall_ms)), quantile(0.95)(toFloat(properties.wall_ms)), quantile(0.5)(toFloat(properties.cpu_user_ms) + toFloat(properties.cpu_system_ms)), quantile(0.95)(toFloat(properties.cpu_user_ms) + toFloat(properties.cpu_system_ms)), quantile(0.5)(toFloat(properties.peak_rss_bytes)), quantile(0.95)(toFloat(properties.peak_rss_bytes)), count() from events where event = 'run_finished' and timestamp > now() - interval 30 day group by 1, 2 order by 1 desc, 2` |
+| The slowest finders | the 95th percentile of each `ms_<finder>` field, by version, highest first |
+| The always-on part per day | the median and 95th percentile of `overhead_cpu_ms`, `overhead_wall_ms` and `overhead_count` of `daily_report`, by version and OS |
+
+These fields are the baseline a rewrite of the engine must beat on the same machine class (`cores`, `memory_bytes`).
+
+## On this machine
+
+The same cost, and more, is in each run's `history.jsonl` line (`cost`, `finders`, `judged`, `owners`,
+`cacheHits`, `checksFailed`, `warnings`), the removal log `removals.jsonl` and `overhead.json`; see
+`docs/reference.md`. These keep paths and never leave the machine.
 
 ## The id
 

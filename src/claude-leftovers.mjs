@@ -70,8 +70,8 @@ import { promisify } from "node:util";
 import { findUv, isAlive, pruneUvCache, pruneWorktreeRecords, sweepModuleCaches, sweepPlaywright, sweepRebuildables, sweepTestFolders } from "./rebuildables.mjs";
 import { openCache } from "./cache.mjs";
 import { measureLeft } from "./largest.mjs";
-import { DIRTY_REASON, guardedGit, judge, mustGo, protectedBranches, stillRemovable } from "./judge.mjs";
-import { loadOwners } from "./owners/index.mjs";
+import { DIRTY_REASON, beginTally, guardedGit, judge, mustGo, protectedBranches, stillRemovable } from "./judge.mjs";
+import { loadOwners, newAnswers } from "./owners/index.mjs";
 import { readWorktreeRegistry as readRegistry, registryListed } from "./owners/desktop.mjs";
 import { claudeScratchName } from "./owners/transcripts.mjs";
 import { DATA_VOLUME, commitsMissingFromLiveRemote, diskSpace, duBytes, git, openFilePaths, pathKeys, removeDirectChild, stillGoes } from "./probes.mjs";
@@ -550,6 +550,45 @@ const ownSharedTemp = () => (process.env.TRASH_PANDA_NO_USER_TEMP ? null : platf
 // Nor the real scratch root: a test names its own, here or with CLAUDE_CODE_TMPDIR.
 const ownScratchRoot = () => (process.env.TRASH_PANDA_NO_USER_TEMP && !process.env.CLAUDE_CODE_TMPDIR ? null : platform.scratchRoot());
 
+/** `exec` with each child process it starts counted in `children`, with the time until it ended. */
+export function countingExec(exec, children) {
+	return (...args) => {
+		children.count += 1;
+		const start = performance.now();
+		const done = () => {
+			children.wallMs += performance.now() - start;
+		};
+		try {
+			const out = exec(...args);
+			if (typeof out?.then === "function") return out.finally(done);
+			done();
+			return out;
+		} catch (e) {
+			done();
+			throw e;
+		}
+	};
+}
+
+/** The removals of the last days (`{ path, id }`) whose session an owner reader now says is running or paused. */
+export async function stillRunning(items, owners) {
+	if (!items.length || !Array.isArray(owners)) return [];
+	const out = [];
+	for (const item of items) {
+		for (const ask of owners) {
+			try {
+				if ([await ask(item)].flat()[0] === "no") {
+					out.push(item.path);
+					break;
+				}
+			} catch {
+				// a reader that cannot answer flags nothing
+			}
+		}
+	}
+	return out;
+}
+
 // A rule a run was not asked for (--only): nothing removed, nothing listed.
 const notInOnly = (extra) => ({ removed: [], kept: [], errors: 0, bytes: 0, skipped: "not in --only", ...extra });
 
@@ -560,15 +599,30 @@ const notInOnly = (extra) => ({ removed: [], kept: [], errors: 0, bytes: 0, skip
  * reports what it would remove. The repo rules are always read, never changed
  * outside their class, because the other rules name what is gone from them.
  */
-export async function runLeftoversCleanup({ apply = false, only = null, limit = Number.POSITIVE_INFINITY, measureLargest = true, now = Date.now(), volume = DATA_VOLUME, deps = {} } = {}) {
-	const execImpl = deps.execImpl ?? execFileP;
+export async function runLeftoversCleanup({ apply = false, only = null, limit = Number.POSITIVE_INFINITY, measureLargest = true, now = Date.now(), volume = DATA_VOLUME, caps = {}, recheck = [], deps = {} } = {}) {
+	const children = { count: 0, wallMs: 0 };
+	const execImpl = countingExec(deps.execImpl ?? execFileP, children);
 	const { settings, problems } = deps.settings ? { settings: { ...DEFAULTS, ...deps.settings }, problems: [] } : readSettings(deps.settingsPath);
 	const deletes = apply && settings.preview === false;
 	const allowed = only === null ? null : new Set(CLASSES[only]);
 	const want = (key) => allowed === null || allowed.has(key);
 	const statfsImpl = deps.statfsImpl;
 	const cache = openCache(deps.cacheDir ?? trashPandaDir());
+	// A rule's cap holds only where items are deleted: a preview shows all it would remove.
+	const tally = beginTally(deletes ? caps : {});
+	const answers = newAnswers();
+	const finders = {};
+	// Each finder's time, in ms, under its rule's key.
+	const timed = async (key, fn) => {
+		const start = performance.now();
+		try {
+			return await fn();
+		} finally {
+			finders[key] = (finders[key] ?? 0) + Math.round(performance.now() - start);
+		}
+	};
 	const owners = {
+		answers,
 		sessionsDir: deps.sessionsDir ?? platform.appSessionsDir,
 		headlessDir: deps.headlessDir ?? platform.headlessSessionsDir,
 		historyDir: deps.historyDir ?? platform.historyDir,
@@ -585,36 +639,37 @@ export async function runLeftoversCleanup({ apply = false, only = null, limit = 
 	const bootMs = deps.bootMs ?? Date.now() - uptime() * 1000;
 	const probe = () => lookAround({ execImpl, owners, volume, statfsImpl, lowMarkPct: settings.lowMarkPct });
 	const before = diskSpace(volume, { statfsImpl }).freeBytes;
-	const look = await probe();
+	const look = await timed("look", probe);
 	const worktrees = { look, probe, home: deps.home, execImpl, anywhere: settings.worktreesAnywhere, now, cache, idleDays: settings.idleDays, bootMs, scratchRoot };
-	const chrome = want("chrome") ? await sweepChromeCopies({ roots: deps.chromeRoots ?? chromeCopyRoots(), look, probe, apply: deletes, rootRe: deps.chromeRootRe, execImpl }) : notInOnly();
-	const repoScan = await sweepRepoCopies({ registryPath: deps.registryPath, ...worktrees, apply: deletes && want("repos") });
-	const codeScan = await sweepCodeFolder({ repoRoots: settings.repoRoots, registryPath: deps.registryPath, registryOk: repoScan.registryOk, visited: repoScan.repos.map((r) => r.realRepo), ...worktrees, apply: deletes && want("codeFolder") });
+	const chrome = want("chrome") ? await timed("chrome", () => sweepChromeCopies({ roots: deps.chromeRoots ?? chromeCopyRoots(), look, probe, apply: deletes, rootRe: deps.chromeRootRe, execImpl })) : notInOnly();
+	const repoScan = await timed("repos", () => sweepRepoCopies({ registryPath: deps.registryPath, ...worktrees, apply: deletes && want("repos") }));
+	const codeScan = await timed("codeFolder", () => sweepCodeFolder({ repoRoots: settings.repoRoots, registryPath: deps.registryPath, registryOk: repoScan.registryOk, visited: repoScan.repos.map((r) => r.realRepo), ...worktrees, apply: deletes && want("codeFolder") }));
 	const repos = want("repos") ? repoScan : notInOnly({ repos: repoScan.repos, listedPaths: repoScan.listedPaths, registryOk: repoScan.registryOk });
 	const codeFolder = want("codeFolder") ? codeScan : notInOnly({ repos: codeScan.repos });
-	const scratch = want("scratch") ? await sweepScratch({ scratchRoot, look, probe, apply: deletes, now, idleDays: settings.idleDays, bootMs, execImpl }) : notInOnly();
+	const scratch = want("scratch") ? await timed("scratch", () => sweepScratch({ scratchRoot, look, probe, apply: deletes, now, idleDays: settings.idleDays, bootMs, execImpl })) : notInOnly();
 	const visited = [...new Map([...repos.repos, ...codeFolder.repos].map((r) => [r.realRepo, r])).values()];
 	const { cwds, openPaths, lowSpace } = look;
-	const records = want("records") ? await pruneWorktreeRecords({ repos: visited, apply: deletes, execImpl }) : notInOnly();
-	const playwright = want("playwright") ? await sweepPlaywright({ root: deps.playwrightRoot === undefined ? platform.playwrightRoot : deps.playwrightRoot, repos: visited, openPaths, apply: deletes, execImpl }) : notInOnly();
-	const rebuild = want("rebuild") ? await sweepRebuildables({ repos: visited, listedPaths: repos.listedPaths, cwds, openPaths, lowSpace, apply: deletes, now, idleDays: settings.idleDays, bootMs, execImpl }) : notInOnly();
-	const tests = want("tests") ? await sweepTestFolders({ dirs: settings.testDirs, openPaths, apply: deletes, limit, alive: deps.alive, execImpl }) : notInOnly();
-	const caches = want("caches") ? await sweepModuleCaches({ dirs: settings.moduleCacheDirs, repos: visited, cwds, openPaths, apply: deletes, execImpl }) : notInOnly();
-	const uv = want("uv") ? await pruneUvCache({ uvBin: deps.uvBin === undefined ? findUv() : deps.uvBin, apply: deletes, execImpl }) : notInOnly();
-	const vm = want("vm") ? await sweepVmImages({ roots: deps.vmRoots ?? vmBundleRoots(), look, probe, apply: deletes, execImpl }) : notInOnly();
+	const records = want("records") ? await timed("records", () => pruneWorktreeRecords({ repos: visited, apply: deletes, execImpl })) : notInOnly();
+	const playwright = want("playwright") ? await timed("playwright", () => sweepPlaywright({ root: deps.playwrightRoot === undefined ? platform.playwrightRoot : deps.playwrightRoot, repos: visited, openPaths, apply: deletes, execImpl })) : notInOnly();
+	const rebuild = want("rebuild") ? await timed("rebuild", () => sweepRebuildables({ repos: visited, listedPaths: repos.listedPaths, cwds, openPaths, lowSpace, apply: deletes, now, idleDays: settings.idleDays, bootMs, execImpl })) : notInOnly();
+	const tests = want("tests") ? await timed("tests", () => sweepTestFolders({ dirs: settings.testDirs, openPaths, apply: deletes, limit, alive: deps.alive, execImpl })) : notInOnly();
+	const caches = want("caches") ? await timed("caches", () => sweepModuleCaches({ dirs: settings.moduleCacheDirs, repos: visited, cwds, openPaths, apply: deletes, execImpl })) : notInOnly();
+	const uv = want("uv") ? await timed("uv", () => pruneUvCache({ uvBin: deps.uvBin === undefined ? findUv() : deps.uvBin, apply: deletes, execImpl })) : notInOnly();
+	const vm = want("vm") ? await timed("vm", () => sweepVmImages({ roots: deps.vmRoots ?? vmBundleRoots(), look, probe, apply: deletes, execImpl })) : notInOnly();
 	const devCaches = !want("devCaches")
 		? notInOnly()
-		: await sweepDevCaches({ dirs: settings.devCaches ? (deps.devCacheDirs ?? platform.devCacheDirs) : [], look, probe, apply: deletes, execImpl });
+		: await timed("devCaches", () => sweepDevCaches({ dirs: settings.devCaches ? (deps.devCacheDirs ?? platform.devCacheDirs) : [], look, probe, apply: deletes, execImpl }));
 	// Last: its pauses must not delay another rule.
 	const tempPass = (root, extra) => sweepTempEntries({ root, settings, apply: deletes, now, alive: deps.alive, sleep: deps.sleep, execImpl, bootMs, loadOwners: () => loadOwners({ ...owners, execImpl }), ...extra });
-	let temp = want("temp") ? await tempPass(tempRoot, { rootRe: deps.tempRootRe }) : notInOnly();
+	let temp = want("temp") ? await timed("temp", () => tempPass(tempRoot, { rootRe: deps.tempRootRe })) : notInOnly();
 	// The shared /tmp second, with the same rules: only this user's entries, never the scratch root.
-	if (want("temp") && sharedTemp) temp = mergeTemp(temp, await tempPass(sharedTemp, { rootRe: deps.sharedTempRe ?? platform.SHARED_TEMP_RE, shared: true, skip: [scratchRoot, tempRoot] }));
+	if (want("temp") && sharedTemp) temp = mergeTemp(temp, await timed("sharedTemp", () => tempPass(sharedTemp, { rootRe: deps.sharedTempRe ?? platform.SHARED_TEMP_RE, shared: true, skip: [scratchRoot, tempRoot] })));
 	const diskAfter = diskSpace(volume, { statfsImpl });
 	// The size scan runs here, only when space is low: a caller that already holds today's scan passes
 	// `measureLargest: false` and gets null.
 	const low = isLowSpace(diskAfter, settings.lowMarkPct);
 	const largest = !low ? [] : measureLargest ? await measureLeft({ repoRoots: settings.repoRoots, folders: [deps.tempRoot ?? ownTempDir(), deps.historyDir ?? platform.historyDir, deps.scratchRoot ?? ownScratchRoot()].filter(Boolean), largestFolders, execImpl }) : null;
+	const wrongRemovals = await timed("recheck", async () => stillRunning(recheck, loadOwners({ ...owners, answers: newAnswers(), execImpl })));
 	cache.save(now);
 	const rules = { chrome, repos, codeFolder, scratch, rebuild, tests, caches, uv, playwright, records, devCaches, temp, vm };
 	return {
@@ -628,6 +683,8 @@ export async function runLeftoversCleanup({ apply = false, only = null, limit = 
 		freeBytesAfter: diskAfter.freeBytes,
 		disk: diskAfter,
 		largest,
+		// What the run's history line explains it with (src/run-log.mjs).
+		watch: { finders, owners: answers, cacheHits: cache.hits, checksFailed: tally.checksFailed, capped: tally.capped, decided: tally.decided, children: { count: children.count, wallMs: Math.round(children.wallMs) }, wrongRemovals },
 	};
 }
 

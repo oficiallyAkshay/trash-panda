@@ -30,18 +30,59 @@ import { holdsAny, isInside, platform, within } from "./platform/index.mjs";
 
 const { OPEN_FILES_FAILED, PROCESSES_FAILED } = platform;
 
+// ── the run's tally ─────────────────────────────────────────────────────────
+
+/** The kind of a history line (src/claude-leftovers.mjs CLEANUP_RULES) each judge kind adds up under. */
+export const HISTORY_KIND = { chrome: "chrome", vm: "vm", devCache: "devcaches", moduleCache: "caches", playwright: "playwright", rebuildable: "rebuildables", testFolder: "tests", worktree: "worktrees", scratch: "scratch", temp: "temp" };
+export const CAP_REASON = "over 3 times this rule's usual count, so the rule stops until the next run";
+
+let tally = newTally({});
+
+function newTally(caps) {
+	return { caps, decided: new Map(), removable: {}, capped: {}, checksFailed: {} };
+}
+
+/**
+ * Start counting for one run: what each removal was decided by, which checks
+ * failed, and the removals each kind may make (`caps`, by history kind; a kind
+ * not named has no cap). Returns the tally the run reads at its end.
+ */
+export function beginTally(caps = {}) {
+	tally = newTally(caps);
+	return tally;
+}
+
+/** A remove verdict past its kind's cap is a keep; a path counts once, however often it is judged. */
+function counted(kind, it, v) {
+	const hk = HISTORY_KIND[kind];
+	const seen = (tally.removable[hk] ??= new Set());
+	if (!seen.has(it.path)) {
+		const cap = tally.caps[hk];
+		if (Number.isFinite(cap) && seen.size >= cap) {
+			tally.capped[hk] = (tally.capped[hk] ?? 0) + 1;
+			return { keep: CAP_REASON };
+		}
+		seen.add(it.path);
+	}
+	tally.decided.set(it.path, { kind: hk, reader: it.memo.reader ?? null, session: it.id ?? null });
+	return v;
+}
+
 /** `{ keep, error? }` or `{ remove, ... }` for one item of one kind. */
 export async function judge(kind, item) {
 	const it = { ...item, found: {}, memo: {} };
+	let name = null;
 	try {
 		if (!Object.hasOwn(KINDS, kind)) return { keep: "no rule judges this kind" };
-		for (const check of KINDS[kind]) {
+		for (const [i, check] of KINDS[kind].entries()) {
+			name = check.name || `${kind} check ${i + 1}`;
 			const v = await check(it);
 			if (typeof v === "string") return { keep: v };
-			if (v) return { ...it.found, ...v };
+			if (v) return counted(kind, it, { ...it.found, ...v });
 		}
-		return { ...it.found, remove: true };
+		return counted(kind, it, { ...it.found, remove: true });
 	} catch (e) {
+		if (name) tally.checksFailed[name] = (tally.checksFailed[name] ?? 0) + 1;
 		return { keep: e.message, error: e };
 	}
 }
@@ -259,12 +300,15 @@ const sessionsReadable = ({ look }) => (Array.isArray(look.owners) ? null : "ses
 /** `yes`, `no` with its reason, or `not mine`, over every owner reader: one no is enough. */
 async function askOwners(owners, item) {
 	let answer = "not mine";
+	let reader = null;
 	for (const ask of owners) {
 		const [said, why] = [await ask(item)].flat();
-		if (said === "yes") answer = "yes";
-		else if (said !== "not mine") return { answer: "no", why: why ?? "its session is not over" };
+		if (said === "yes") {
+			answer = "yes";
+			reader ??= ask.reader ?? null;
+		} else if (said !== "not mine") return { answer: "no", why: why ?? "its session is not over" };
 	}
-	return { answer };
+	return { answer, reader };
 }
 
 /** The session scratch folder `path` is inside, as an owner item, or null. */
@@ -291,9 +335,12 @@ async function sessionOver(it) {
 	// The scratch folder around an item can only keep it: its session being over proves nothing about the item.
 	for (const [item, proves] of [[own, true], [scratchSessionOf(it.path, it.scratchRoot), false]]) {
 		if (!item) continue;
-		const { answer, why } = await askOwners(it.look.owners, item);
+		const { answer, why, reader } = await askOwners(it.look.owners, item);
 		if (answer === "no") return why;
-		if (proves && answer === "yes") it.memo.over = true;
+		if (proves && answer === "yes") {
+			it.memo.over = true;
+			it.memo.reader = reader;
+		}
 	}
 	return null;
 }
@@ -357,7 +404,10 @@ export async function cleanCopy({ path, execImpl, cache, now }) {
 	const before = cache && fingerprint(path);
 	const hit = before ? cache.data.verdicts[path] : undefined;
 	// No cache (the check before a delete) means no hit: undefined === undefined must not pass.
-	if (hit && hit.print === before && now - hit.at < VERDICT_MAX_AGE_MS) return hit.keep;
+	if (hit && hit.print === before && now - hit.at < VERDICT_MAX_AGE_MS) {
+		cache.hit?.("verdicts");
+		return hit.keep;
+	}
 	const lines = await statusLines(path, execImpl);
 	const why = filesThatKeep(lines) ?? nestedRepoOrLinkOut(path);
 	if (cache) {

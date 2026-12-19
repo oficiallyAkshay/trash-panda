@@ -101,6 +101,7 @@ function readRecords(dirs, cache) {
 				const { mtimeMs, size } = statSync(p);
 				const key = `${mtimeMs}:${size}`;
 				if (records[p]?.key !== key) records[p] = { key, ...cutRecord(p) };
+				else cache.hit?.("records");
 				seen.add(p);
 			}
 		}

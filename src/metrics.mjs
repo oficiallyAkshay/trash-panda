@@ -19,7 +19,8 @@ import { existsSync, linkSync, readFileSync, renameSync, rmSync, writeFileSync }
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
-import { CLASSES } from "./claude-leftovers.mjs";
+import { CLASSES, CLEANUP_RULES } from "./claude-leftovers.mjs";
+import { machine, overheadOf, readOverhead } from "./overhead.mjs";
 import { rawSettings, readSettings, settingsPath, trashPandaDir, writeSetting } from "./settings.mjs";
 import { platform } from "./platform/index.mjs";
 
@@ -33,6 +34,10 @@ export const APP_NAME = "Trash Panda.app";
 export const COMMON = Object.freeze({ product: "trash-panda", schema_version: 1, $process_person_profile: false, $geoip_disable: true });
 
 const TRIGGERS = ["lowDisk", "schedule", "sessionStart", "sessionEnd", "hand"];
+const SYSTEMS = ["darwin", "linux", "win32"];
+// The finders timed in a run's history line (`finders`): the first look and each rule.
+export const FINDERS = ["look", ...CLEANUP_RULES.map((r) => r.key), "recheck"];
+const readVersion = () => JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version;
 const isBool = (v) => typeof v === "boolean";
 const isCount = (v) => Number.isInteger(v) && v >= 0;
 const isPct = (v) => typeof v === "number" && v >= 0 && v <= 100;
@@ -50,6 +55,22 @@ export const EVENTS = {
 		free_pct_before: isPct,
 		free_pct_after: isPct,
 		duration_sec: isCount,
+		version: isVersion,
+		os: (v) => SYSTEMS.includes(v),
+		cores: isCount,
+		memory_bytes: isCount,
+		wall_ms: isCount,
+		cpu_user_ms: isCount,
+		cpu_system_ms: isCount,
+		peak_rss_bytes: isCount,
+		fs_reads: isCount,
+		fs_writes: isCount,
+		children: isCount,
+		child_wall_ms: isCount,
+		items_seen: isCount,
+		items_per_sec: isCount,
+		warnings: isCount,
+		...Object.fromEntries(FINDERS.map((f) => [`ms_${f}`, isCount])),
 	},
 	daily_report: {
 		version: isVersion,
@@ -60,6 +81,13 @@ export const EVENTS = {
 		low_mark_pct: isPct,
 		critical_mark_pct: isPct,
 		app_installed: isBool,
+		os: (v) => SYSTEMS.includes(v),
+		cores: isCount,
+		memory_bytes: isCount,
+		overhead_count: isCount,
+		overhead_wall_ms: isCount,
+		overhead_cpu_ms: isCount,
+		overhead_peak_rss_bytes: isCount,
 	},
 };
 
@@ -147,8 +175,11 @@ export function dailyFacts({ dir = trashPandaDir(), execImpl, appDirs = platform
 	const { settings } = readSettings(settingsPath(dir));
 	// not known: null, and the field is left out
 	const macos = platform.osVersion({ execImpl, timeout: TIMEOUT_MS });
+	// Yesterday: the last whole day of ticks and hooks.
+	const yesterday = overheadOf(readOverhead(dir), new Date(Date.now() - DAY_MS).toISOString().slice(0, 10));
+	const { cores, memoryBytes } = machine();
 	return {
-		version: JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version,
+		version: readVersion(),
 		macos,
 		low_disk_on: settings.triggers.lowDisk.on,
 		schedule_on: settings.triggers.schedule.on,
@@ -156,6 +187,10 @@ export function dailyFacts({ dir = trashPandaDir(), execImpl, appDirs = platform
 		low_mark_pct: settings.lowMarkPct,
 		critical_mark_pct: settings.criticalMarkPct,
 		app_installed: appDirs.some((d) => existsSync(join(d, APP_NAME))),
+		os: process.platform,
+		cores,
+		memory_bytes: memoryBytes,
+		...(yesterday ? { overhead_count: yesterday.count, overhead_wall_ms: yesterday.wallMs, overhead_cpu_ms: yesterday.cpuMs, overhead_peak_rss_bytes: yesterday.peakRssBytes } : {}),
 	};
 }
 
@@ -211,8 +246,10 @@ export function maybeSendDaily({ dir = trashPandaDir(), now = Date.now, spawnImp
 }
 
 /** After a run: its event, and the daily report when a day has passed. Never waits and never throws. */
-export function afterRun({ dir, last, result, freePctBefore, freePctAfter, now, spawnImpl }) {
+export function afterRun({ dir, last, result, freePctBefore, freePctAfter, line = {}, now, spawnImpl }) {
 	if (!isOn(dir)) return;
+	const cost = line.cost ?? {};
+	const { cores, memoryBytes } = machine();
 	const props = {
 		// Another tool's own name never leaves the machine.
 		trigger: TRIGGERS.includes(last.by) ? last.by : "tool",
@@ -223,6 +260,23 @@ export function afterRun({ dir, last, result, freePctBefore, freePctAfter, now, 
 		free_pct_before: freePctBefore,
 		free_pct_after: freePctAfter,
 		duration_sec: Math.round((Date.parse(last.finishedAt) - Date.parse(last.startedAt)) / 1000),
+		// The run's own cost: counts and durations only.
+		version: readVersion(),
+		os: process.platform,
+		cores,
+		memory_bytes: memoryBytes,
+		wall_ms: cost.wallMs,
+		cpu_user_ms: cost.cpuUserMs,
+		cpu_system_ms: cost.cpuSystemMs,
+		peak_rss_bytes: cost.peakRssBytes,
+		fs_reads: cost.fsReads,
+		fs_writes: cost.fsWrites,
+		children: cost.children,
+		child_wall_ms: cost.childWallMs,
+		items_seen: cost.itemsSeen,
+		items_per_sec: cost.itemsPerSec,
+		warnings: Array.isArray(line.warnings) ? line.warnings.length : undefined,
+		...Object.fromEntries(FINDERS.map((f) => [`ms_${f}`, line.finders?.[f]])),
 	};
 	startSender(["run_finished", JSON.stringify(clean("run_finished", props))], spawnImpl);
 	maybeSendDaily({ dir, now, spawnImpl });

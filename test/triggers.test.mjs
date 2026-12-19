@@ -153,7 +153,7 @@ test("only-worktrees-does-not-move-the-schedule", async () => {
 	const { isDue, readState } = await T();
 	const dir = newDir();
 	const { calls } = await runWith(dir, { only: "worktrees" });
-	assert.deepEqual(calls, [{ apply: false, only: "worktrees", lowMarkPct: 20, measureLargest: true }]);
+	assert.deepEqual(calls, [{ apply: false, only: "worktrees", lowMarkPct: 20, measureLargest: true, caps: {}, recheck: [] }]);
 	let state = readState(dir);
 	assert.equal(state.lastFullStartAt, undefined);
 	assert.equal(state.last.only, "worktrees");
@@ -166,7 +166,7 @@ test("only-worktrees-does-not-move-the-schedule", async () => {
 	assert.equal(readState(dir).lastFullStartAt, new Date(NOW).toISOString());
 	// A limit reaches the rules, and a limited run of the test folders still keeps the schedule.
 	const limited = await runWith(dir, { only: "tests", limit: 2, now: () => NOW + 86_400_000 });
-	assert.deepEqual(limited.calls, [{ apply: false, only: "tests", lowMarkPct: 20, measureLargest: true, limit: 2 }]);
+	assert.deepEqual(limited.calls, [{ apply: false, only: "tests", lowMarkPct: 20, measureLargest: true, caps: {}, recheck: [], limit: 2 }]);
 	assert.equal(readState(dir).lastFullStartAt, new Date(NOW).toISOString());
 
 	// The cleanup itself skips what is not in the class, whichever class it is.
@@ -634,7 +634,7 @@ test("live-json-has-the-contract-keys", async () => {
 	assert.deepEqual(after.last, { by: "hand", only: null, startedAt: new Date(NOW).toISOString(), finishedAt: new Date(NOW).toISOString(), preview: true, removed: 1, freedBytes: 0, critical: false });
 	const history = readFileSync(join(dir, "history.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
 	assert.equal(history.length, 1);
-	assert.deepEqual(Object.keys(history[0]), [...Object.keys(after.last), "freeBefore", "freeAfter", "kinds", "kept", "errors"]);
+	assert.deepEqual(Object.keys(history[0]), [...Object.keys(after.last), "freeBefore", "freeAfter", "kinds", "kept", "errors", "cost", "finders", "judged", "owners", "cacheHits", "checksFailed", "warnings"]);
 	assert.deepEqual({ ...history[0], ...after.last }, history[0]);
 	// A bad time in the state file counts as never run.
 	writeJson(dir, "state.json", { lastFullStartAt: "soon" });
@@ -934,4 +934,14 @@ test("every-session-start-starts-a-run", async () => {
 	const at = (sec) => sessionStart({ dir, now: () => NOW + sec * 1000, log: () => {}, spawnImpl: () => (spawned.push(sec), { unref: () => {} }) });
 	for (const sec of [0, 1, 599, 600]) at(sec);
 	assert.deepEqual(spawned, [0, 1, 599, 600]);
+});
+
+test("a-removal-log-that-cannot-be-written-is-recorded-and-the-run-still-ends", async () => {
+	const dir = newDir();
+	// A folder where the removal log goes: the log cannot be replaced.
+	mkdirSync(join(dir, "removals.jsonl"));
+	await runWith(dir);
+	const errors = readFileSync(join(dir, "errors.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
+	assert.ok(errors.some((e) => e.command === "removals"), "the failed removal log write is in errors.jsonl");
+	assert.equal(readJson(dir, "state.json").run, null, "the run ended");
 });

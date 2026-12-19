@@ -27,8 +27,14 @@ export function openCache(dir) {
 	} catch {
 		// no cache yet, or not one of ours
 	}
+	const hits = {};
 	return {
 		data,
+		// Reuses counted by part (verdicts, records, transcripts, mentions), for the run's history line.
+		hits,
+		hit(part) {
+			hits[part] = (hits[part] ?? 0) + 1;
+		},
 		save(now = Date.now()) {
 			data.seen = newest(data.seen);
 			// Offsets of files that are gone are not kept.

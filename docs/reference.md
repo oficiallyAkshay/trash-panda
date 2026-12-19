@@ -24,7 +24,8 @@ when the bin is not on `PATH`.
 | `trash-panda app on\|off` | Adds or removes only the Mac app's login item, as [the launchd job and the hook](#the-launchd-job-and-the-hook) says. The engine's job, hook and settings stay. | 0 done (`off` with no item is done); 1 `on` with the app not installed, or a bad option |
 | `trash-panda --version` | Prints the version. | 0 |
 | `trash-panda watch [--demo <state>]` | A live screen of free space with both marks, the cleanup in progress, the space freed, the next run, who starts cleanups, each trigger's switch and the history (arrow keys scroll it, `q` ends it). It reads `live.json`, `history.jsonl`, `settings.json` and `in-charge.json` every two seconds and writes nothing; a `live.json` older than three ticks is shown as old. `--demo` shows made-up data: `idle`, `running`, `critical`, `in-charge`, `preview` or `empty`. With no terminal it prints one plain frame. | 0; 1 for a bad option |
-| `trash-panda stats [--since <n>h\|<n>d\|<n>w] [--json]` | What the records add up to, over the last 7 days without `--since`: falls under each mark and the time under it, runs per trigger, runs that freed nothing, the space recovered per kind and per run, and the top reasons items were kept (counted on each run). Reads only. `--json` prints `format` 1 with `since`, `until`, `falls`, `runs`, `freedBytes`, `kinds`, `kept` and `recoveries`. | 0; 1 for a bad option |
+| `trash-panda stats [--since <n>h\|<n>d\|<n>w] [--json]` | What the records add up to, over the last 7 days without `--since`: falls under each mark and the time under it, runs per trigger, runs that freed nothing, the space recovered per kind and per run, the top reasons items were kept (counted on each run), and one line for each [warning](#warnings) a run gave. Reads only. `--json` prints `format` 1 with `since`, `until`, `falls`, `runs`, `freedBytes`, `kinds`, `kept`, `recoveries` and `warnings`. | 0; 1 for a bad option |
+| `trash-panda stats --removed [--json]` | The removal log of the last 30 days (`removals.jsonl`): for each item removed, the time, kind, size, path, reason and the owner reader that decided, and `WRONG REMOVAL` when its session later showed as running. Reads only. `--json` prints `format` 1 with `removals`. | 0; 1 for a bad option |
 | `trash-panda diagnose [--json]` | The last errors, the checks of the last run that got no answer, the job, the hook, the saved command file when it is missing or in a temporary folder, settings problems and the end of the tick log. Reads only. | 0; 1 for a bad option |
 
 `--apply` is the old spelling of `run`, and `--session-start` the old spelling of `session-start`.
@@ -119,6 +120,8 @@ All files are in `~/.trash-panda/`.
 | `history.jsonl` | trash-panda, one line per finished run | the same keys as `last` in `live.json`, then [the run's details](#historyjsonl-and-eventsjsonl) |
 | `events.jsonl` | trash-panda, one line each time free space goes under a mark or comes back | [each crossing](#historyjsonl-and-eventsjsonl) |
 | `errors.jsonl` | trash-panda, one line each time a tick, a start or a cleanup failed | `at`, `command`, `message` |
+| `removals.jsonl` | trash-panda, after each run that deletes; lines older than 30 days are dropped | one line per removed item: `at`, `path`, `kind`, `bytes` (null when not measured), `reason`, `reader` (the owner reader that said its session is over, or null), `session` when known, and `wrongAt` once its session shows as running |
+| `overhead.json` | each tick, session hook and session-end waiter; the last 14 days are kept | per day (`YYYY-MM-DD`) and part (`tick`, `session-start`, `session-end`, `session-end-wait`): `count`, `wallMs`, `cpuMs` (user and system) and `peakRssBytes` |
 | `tick.log` | launchd | what Node itself printed when a tick could not run; empty when all is well |
 | `cache.json` | trash-panda, for itself | what saves the next run work: from each session record only its paths, ids and archived flag, keyed by the file's change time and size; and the verdicts of checkouts that stayed, kept while `HEAD`, the index and the reflog do not change, for at most a day. Every item is checked in full again just before its delete. It can be deleted at any time |
 | `state.json` | trash-panda, for itself | the last finished run's lines and lists: `removed` (in preview, what would go) holds `path`, `reason` and `bytes` (null when not measured) for each item, `kept` at least `path` and `reason`, `skipped` the `rule` and `reason` of each rule left out |
@@ -231,6 +234,29 @@ A `history.jsonl` line has the keys of `last` in `live.json`, then:
 | `kept` | the ten most common reasons items were kept, each `reason` and `count`, without paths or numbers |
 | `errors` | how many removals failed |
 | `largest` | only when the run ended low: [the largest folders left](#when-space-stays-low) |
+| `cost` | the run's own cost: `wallMs`, `cpuUserMs`, `cpuSystemMs`, `peakRssBytes`, `fsReads`, `fsWrites`, `children` (child processes started), `childWallMs` (their time until they ended; Node cannot read a child's CPU), `itemsSeen` and `itemsPerSec` |
+| `finders` | ms spent by the first look (`look`), by each rule (by its `--only` key) and by the check of past removals (`recheck`) |
+| `judged` | per kind: `found`, `kept`, `removed`, `keptBy` (a count per keep reason) and `skipped` when the rule could not run |
+| `owners` | `readers`: per owner reader (`desktop`, `headless`, `command 1`, ...) its answers `over`, `running` (running or paused), `notMine` and `failed`; `unreadable`: the readers that could not read their records |
+| `cacheHits` | reuses of `cache.json`, per part (`verdicts`, `records`, `transcripts`, `mentions`) |
+| `checksFailed` | per check name, the checks that threw or rules that could not run |
+| `capped` | only when a rule hit its cap: per kind, the items kept because of it |
+| `wrongRemovals` | only when found: paths removed in the last 30 days whose session now shows as running |
+| `warnings` | the run's [warnings](#warnings), each `code` and `text` |
+
+### Warnings
+
+A run with a warning sends one Mac alert (when `notify` is on) and adds one line to `trash-panda stats`. Codes:
+
+| Code | When |
+|---|---|
+| `error` | a removal failed, a check threw, a rule could not run, or the run itself failed |
+| `previewNotReal` | a kind the preview just before found items to remove, and the real run removed none |
+| `slow` | the run took over twice the median of the last 20 full runs (after 5 are recorded) |
+| `many` | a kind reached 3 times its mean count of the last 20 real runs (at least 3; after 5 are recorded): its other items are kept until the next run |
+| `ownerUnreadable` | an owner reader could not read its records, so every item it could name was kept |
+| `spaceFell` | free space fell by over 1 GB during the run |
+| `wrongRemoval` | a scratch folder or checkout removed in the last 30 days belongs to a session that now shows as running |
 
 An `events.jsonl` line has `at`, `mark` (`low` or `critical`), `to` (`under` or `back`), `markPct`, `freeBytes`,
 `freePct` and, on `back`, `underSec`. Each tick and each run looks, so a fall counts even when no run starts.
