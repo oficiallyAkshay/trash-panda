@@ -18,6 +18,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { PS_BIN, removeDirectChild, runLeftoversCleanup, summaryLine, userTempDir } from "../src/claude-leftovers.mjs";
 import { DEFAULTS, readSettings } from "../src/settings.mjs";
+import { HELD_OPEN } from "../src/judge.mjs";
 import { TEMP_ROOT_RE, TOP_BIN, fseventsdMb, sweepTempEntries, tempReport } from "../src/temp-entries.mjs";
 import { reportOnly, runOnce } from "../src/triggers.mjs";
 import { LSOF_BIN } from "../src/worktree-liveness.mjs";
@@ -559,4 +560,79 @@ test("the test root goes even when a test left a shut folder in it", () => {
 	if (process.platform !== "win32") assert.ok(res.stdout.startsWith(temp), res.stdout);
 	assert.throws(() => lstatSync(res.stdout));
 	assert.deepEqual(readdirSync(temp), []);
+});
+
+test("the shared /tmp: an idle folder of this user goes; one in use, the scratch root and another user's folder stay", async () => {
+	const { root, at } = scene(["idle-x", "busy-y", "scratch-home"]);
+	const scratchRoot = join(at("scratch-home"), "claude-501");
+	mkdirSync(scratchRoot);
+	const own = await unlisted(root, { shared: true, skip: [scratchRoot], exec: { open: [join(at("busy-y"), "f")] } });
+	assert.deepEqual(readdirSync(root).sort(), ["busy-y", "scratch-home"]);
+	assert.deepEqual(own.out.unlisted, { removed: 1, kept: { [HELD_OPEN]: 1, "Claude's scratch root, which has its own rule": 1 } });
+	assert.equal(own.out.errors, 0);
+	// The shared root is the system's: not refused for its owner, but each entry of another user stays.
+	// Windows has no shared /tmp and no owner uid on a file (the judge reads uids only where the system has them).
+	if (!process.getuid) return;
+	const other = scene(["theirs"]);
+	const r = await unlisted(other.root, { shared: true, uid: lstatSync(other.root).uid + 1 });
+	assert.equal(r.out.skipped, null);
+	assert.deepEqual(r.out.unlisted, { removed: 0, kept: { "owned by another user": 1 } });
+	assert.ok(existsSync(other.at("theirs")));
+});
+
+test("a run sweeps the shared /tmp after the user temp folder and reports both as one", async () => {
+	const user = scene(["job-a"]);
+	const shared = scene(["job-b", "job-c", "idle-d"]);
+	const none = join(newRoot(), "none");
+	const execImpl = fakeExec({ mb: 12, open: [join(shared.at("job-c"), "f")] });
+	const r = await runLeftoversCleanup({
+		apply: true,
+		only: "temp",
+		now: LATER,
+		volume: user.root,
+		deps: {
+			execImpl: async (cmd, args, opts) => (cmd === LSOF_BIN || cmd === TOP_BIN ? execImpl(cmd, args, opts) : { stdout: "" }),
+			settings: { preview: false, tempPrefixes: ["job-"], tempUnlisted: true },
+			registryPath: none, home: user.root, scratchRoot: none, sessionsDir: none, historyDir: none, chromeRoots: [], vmRoots: [], playwrightRoot: null, uvBin: null,
+			tempRoot: user.root, tempRootRe: /./, sharedTempRoot: shared.root, sharedTempRe: /./, alive: () => false, sleep: async () => {},
+			bootMs: LATER,
+		},
+	});
+	assert.deepEqual([readdirSync(user.root), readdirSync(shared.root)], [[], ["job-c"]]);
+	assert.deepEqual([r.temp.removedCount, r.temp.inUse, r.temp.errors], [3, 1, 0]);
+	assert.deepEqual(r.temp.byPrefix, { "job-": { matched: 3, removed: 2 } });
+	assert.deepEqual([r.temp.startEntries, r.temp.endEntries], [4, 1]);
+	assert.deepEqual(r.temp.unlisted, { removed: 1, kept: {} });
+});
+
+// The leftover that failed on every run: an installer's folder of this user holding a root-owned file with the immutable flag.
+test("a folder with an immutable file inside is kept with its reason, never counted as failed", { skip: process.platform !== "darwin" }, async () => {
+	const { root, at } = scene(["MSau_1"]);
+	const pkg = join(at("MSau_1"), "f");
+	execFileSync("/usr/bin/chflags", ["uchg", pkg]);
+	try {
+		const { out } = await unlisted(root);
+		assert.deepEqual([out.unlisted, out.errors], [{ removed: 0, kept: { "the system protects it from removal": 1 } }, 0]);
+		assert.ok(existsSync(pkg));
+	} finally {
+		execFileSync("/usr/bin/chflags", ["nouchg", pkg]);
+	}
+});
+
+test("a folder that holds a root-owned immutable file is kept with its reason", async (t) => {
+	if (process.platform === "win32" || process.getuid?.() === 0) return t.skip("needs a user other than root");
+	const { root, at } = scene(["MSau_2"]);
+	const pkg = join(at("MSau_2"), "f");
+	const sudo = (...args) => spawnSync("sudo", ["-n", ...args], { stdio: "ignore" }).status === 0;
+	if (!sudo("chown", "0", pkg)) return t.skip("no sudo without a password");
+	const flag = process.platform === "darwin" ? ["/usr/bin/chflags", "schg"] : ["chattr", "+i"];
+	sudo(...flag, pkg);
+	try {
+		const { out } = await unlisted(root);
+		assert.deepEqual([out.unlisted, out.errors], [{ removed: 0, kept: { "holds a file of another user": 1 } }, 0]);
+		assert.ok(existsSync(pkg));
+	} finally {
+		sudo(...(process.platform === "darwin" ? ["/usr/bin/chflags", "noschg"] : ["chattr", "-i"]), pkg);
+		sudo("rm", "-rf", root);
+	}
 });

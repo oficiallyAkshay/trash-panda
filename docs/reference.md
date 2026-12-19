@@ -43,7 +43,7 @@ On a system trash-panda does not support (any but macOS, Linux and Windows), eve
 | `caches` | Unused shared package caches in the folders `moduleCacheDirs` lists |
 | `uv` | The uv cache, pruned |
 | `playwright` | Playwright browser builds that no installed Playwright needs |
-| `temp` | Old entries of the macOS user temp folder: those whose names start with one of `tempPrefixes` and, with `tempUnlisted`, [other leftovers](#temp-entries) |
+| `temp` | Old entries of the macOS user temp folder and of `/tmp` (this user's only): those whose names start with one of `tempPrefixes` and, with `tempUnlisted`, [other leftovers](#temp-entries) |
 | `devcaches` | Under the low mark only, caches that download or build again: `~/.npm/_cacache`, `~/Library/Caches/go-build`, `~/Library/Caches/org.swift.swiftpm` and `~/Library/Developer/Xcode/DerivedData` (Linux: `~/.npm/_cacache`, and `go-build` and `org.swift.swiftpm` in `~/.cache` or `XDG_CACHE_HOME`; Windows: `npm-cache\_cacache` and `go-build` in `%LOCALAPPDATA%`), when no process is inside, has a file open inside or names it |
 | `vm` | The Claude desktop app's VM image (`vm_bundles/claudevm.bundle` in each `~/Library/Application Support/Claude` or `Claude-*` folder) when no process is inside, has a file open inside or names it; the app downloads it again |
 
@@ -164,7 +164,7 @@ and preview turns on. Nothing is deleted because of a bad file.
 | `metrics` | `false` | Share anonymous metrics, as [telemetry.md](telemetry.md) lists. Only the person turns it on. |
 | `notify` | `true` | Show a notification when a cleanup leaves space low, as [below](#when-space-stays-low). |
 
-Temp entries run last in a cleanup. An entry stays while a process has a file open in it or it holds a
+Temp entries run last in a cleanup, the user temp folder first and then the shared `/tmp` (`/private/tmp` on macOS) with the same rules. In `/tmp` an entry that is Claude's scratch root or holds it stays: the scratch rule judges it. The summary counts both folders together. An entry stays while a process has a file open in it or it holds a
 `<pid>-*` child of a running process; open files are read once just before each batch, and a failed read stops
 the pass. Before a batch of deletes they are read again once, and each entry that goes is judged again on that look. The summary gives, for each prefix, how many went of how many match by
 name, with the entries in the folder at the start and the end and fseventsd's memory before each batch; no size
@@ -174,7 +174,8 @@ and no line for each entry. A preview shows what one run would take. A pass hold
 
 An entry that matches a listed prefix, or, with `tempUnlisted` on, any other, goes only when all of these hold (a listed prefix lifts only the app-name rule); a check that fails keeps it:
 
-- this user owns it, and it is a file or a folder (no link, socket or pipe);
+- this user owns it and everything inside it, and it is a file or a folder (no link, socket or pipe);
+- no file flag forbids removing it or anything inside it (macOS: `uchg`, `schg`, `uappnd`, `sappnd`, `sunlnk`), so an installer's locked package stays with that reason, never as a failed removal;
 - its name does not start with `.`, `com.`, `org.`, `net.`, `io.`, `notion.`, `group.` or `claude`, and is not `homed` or `TemporaryItems`;
 - its session is over; or the birth and last change of it, and of everything inside it, are before the last
   restart or `idleDays` days old, whichever is sooner (a listed prefix has no age of its own any more); and no

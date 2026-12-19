@@ -20,6 +20,10 @@
  * held for the whole pass, so a pass also ends after `tempMaxBatches` batches
  * and the next run goes on.
  *
+ * The shared temp folder (/tmp; `shared`) is swept the same way: it belongs to
+ * the system, and an entry of another user stays, as does any entry that is or
+ * holds Claude's scratch root (`skip`), which has its own rule.
+ *
  * Counts only: no size is read and no entry is listed; no path is in a reason.
  */
 
@@ -33,12 +37,12 @@ import { promisify } from "node:util";
 import { IN_USE, guardedGit, isAppName, judge } from "./judge.mjs";
 import { git, openFilePaths, removeDirectChild } from "./probes.mjs";
 import { isAlive } from "./rebuildables.mjs";
-import { isInside, platform } from "./platform/index.mjs";
+import { isInside, platform, within } from "./platform/index.mjs";
 
 const execFileP = promisify(execFile);
 
 // The memory probe and the one shape the swept folder may resolve to are the platform's.
-export const { TEMP_ROOT_RE, TOP_BIN, fseventsdMb } = platform;
+export const { SHARED_TEMP_RE, TEMP_ROOT_RE, TOP_BIN, fseventsdMb } = platform;
 
 /** The names directly inside `root` that a process has a file open in. */
 function namesInUse(openPaths, root) {
@@ -47,7 +51,7 @@ function namesInUse(openPaths, root) {
 	return names;
 }
 
-export async function sweepTempEntries({ root, rootRe = TEMP_ROOT_RE, settings, apply = false, now = Date.now(), alive = isAlive, sleep = sleepMs, uid = platform.userId(), execImpl = execFileP, loadOwners, bootMs = Date.now() - uptime() * 1000 }) {
+export async function sweepTempEntries({ root, rootRe = TEMP_ROOT_RE, shared = false, skip = [], fsevents = platform.FSEVENTSD, settings, apply = false, now = Date.now(), alive = isAlive, sleep = sleepMs, uid = platform.userId(), execImpl = execFileP, loadOwners, bootMs = Date.now() - uptime() * 1000 }) {
 	const out = { removed: [], kept: [], errors: 0, bytes: 0, skipped: null, removedCount: 0, inUse: 0, fseventsdMb: [] };
 	const prefixes = settings.tempPrefixes;
 	const unlisted = settings.tempUnlisted;
@@ -59,7 +63,7 @@ export async function sweepTempEntries({ root, rootRe = TEMP_ROOT_RE, settings, 
 	try {
 		realRoot = realpathSync(root);
 		if (!rootRe.test(realRoot)) return { ...out, skipped: "not the user temp folder" };
-		if (lstatSync(realRoot).uid !== uid) return { ...out, skipped: "the temp folder is not owned by this user" };
+		if (!shared && lstatSync(realRoot).uid !== uid) return { ...out, skipped: "the temp folder is not owned by this user" };
 		names = readdirSync(realRoot);
 	} catch (e) {
 		return { ...out, skipped: `the temp folder is unreadable: ${e.code}` };
@@ -72,7 +76,13 @@ export async function sweepTempEntries({ root, rootRe = TEMP_ROOT_RE, settings, 
 	};
 	const matches = [];
 	const others = [];
+	// The scratch root as the listing spells it: /tmp is a link on macOS.
+	const scratch = skip.filter(Boolean).map((p) => (existsSync(p) ? realpathSync(p) : resolve(p)));
 	for (const name of names) {
+		if (scratch.some((p) => within(p, join(realRoot, name)))) {
+			if (unlisted) keep("Claude's scratch root, which has its own rule");
+			continue;
+		}
 		const prefix = prefixes.find((p) => name.startsWith(p));
 		if (prefix !== undefined) {
 			out.byPrefix[prefix].matched += 1;
@@ -83,7 +93,7 @@ export async function sweepTempEntries({ root, rootRe = TEMP_ROOT_RE, settings, 
 	// Listed entries first.
 	for (const entry of others) matches.push(entry);
 	// The spellings a process may name the folder by: macOS links /var to /private/var.
-	const rootForms = [...new Set([realRoot, realRoot.replace(/^\/private(?=\/var\/)/, ""), root])];
+	const rootForms = [...new Set([realRoot, realRoot.replace(/^\/private(?=\/(?:var|tmp)(?:\/|$))/, ""), root])];
 	const idleDays = settings.idleDays;
 	// A preview shows what one run would take, in one look and with no pause.
 	const [size, batches] = apply ? [settings.tempBatchSize, settings.tempMaxBatches] : [settings.tempBatchSize * settings.tempMaxBatches, 1];
@@ -102,7 +112,7 @@ export async function sweepTempEntries({ root, rootRe = TEMP_ROOT_RE, settings, 
 		if (n > 0) await sleep(settings.tempBatchPauseSec * 1000);
 		const mb = await fseventsdMb({ execImpl });
 		out.fseventsdMb.push(mb);
-		if (apply && (mb === null || mb > settings.tempStopFseventsdMb)) {
+		if (apply && fsevents && (mb === null || mb > settings.tempStopFseventsdMb)) {
 			out.skipped = mb === null ? "stopped: the memory of fseventsd could not be read" : `stopped: fseventsd uses ${mb} MB, above ${settings.tempStopFseventsdMb} MB`;
 			break;
 		}
@@ -168,6 +178,23 @@ export async function sweepTempEntries({ root, rootRe = TEMP_ROOT_RE, settings, 
 		}
 	}
 	out.endEntries = readdirSync(realRoot).length;
+	return out;
+}
+
+/** One result for the passes of the user and the shared temp folder. */
+export function mergeTemp(a, b) {
+	const sum = (k) => (a[k] ?? 0) + (b[k] ?? 0);
+	const out = { ...a, removedCount: sum("removedCount"), inUse: sum("inUse"), errors: sum("errors"), fseventsdMb: [...a.fseventsdMb, ...b.fseventsdMb], skipped: [a.skipped, b.skipped].filter(Boolean).join("; ") || null };
+	if (!a.byPrefix && !b.byPrefix) return out;
+	Object.assign(out, { startEntries: sum("startEntries"), endEntries: sum("endEntries"), byPrefix: { ...a.byPrefix } });
+	for (const [p, c] of Object.entries(b.byPrefix ?? {})) {
+		const was = out.byPrefix[p] ?? { matched: 0, removed: 0 };
+		out.byPrefix[p] = { matched: was.matched + c.matched, removed: was.removed + c.removed };
+	}
+	if (a.unlisted || b.unlisted) {
+		out.unlisted = { removed: (a.unlisted?.removed ?? 0) + (b.unlisted?.removed ?? 0), kept: { ...a.unlisted?.kept } };
+		for (const [why, n] of Object.entries(b.unlisted?.kept ?? {})) out.unlisted.kept[why] = (out.unlisted.kept[why] ?? 0) + n;
+	}
 	return out;
 }
 

@@ -74,6 +74,9 @@ export const tempRoots = (env = process.env) => [env.TEMP, env.TMP, join(systemR
 const NEVER = /(?!)/;
 export const CHROME_ROOT_RE = NEVER;
 export const TEMP_ROOT_RE = NEVER;
+export const sharedTempDir = () => null;
+export const SHARED_TEMP_RE = NEVER;
+export const FSEVENTSD = false;
 /** null: the Chrome-copy rule reports "not on this system". */
 export const chromeCopyRoots = () => null;
 export const userTempDir = () => null;
