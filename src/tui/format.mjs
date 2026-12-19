@@ -20,6 +20,7 @@ const TRIGGERS = [
 	["lowDisk", "low disk"],
 	["schedule", "schedule"],
 	["sessionStart", "session start"],
+	["sessionEnd", "session end"],
 ];
 // Who started a run, in words; "hand" and a tool's own name read as they are.
 const BY = Object.fromEntries(TRIGGERS);

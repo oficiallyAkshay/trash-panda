@@ -23,8 +23,9 @@ export const DEFAULTS = Object.freeze({
 	criticalMarkPct: 10,
 	triggers: {
 		lowDisk: { on: true },
-		schedule: { on: true, everySec: 3600 },
+		schedule: { on: true, everySec: 900 },
 		sessionStart: { on: true },
+		sessionEnd: { on: true },
 	},
 	tickSec: 300,
 	onCritical: null,
@@ -32,15 +33,20 @@ export const DEFAULTS = Object.freeze({
 	// Folders whose repositories are searched for worktrees, beside the ones the
 	// app's registry names. Full paths only.
 	repoRoots: [],
+	// Judge linked worktrees outside .claude/worktrees too.
+	worktreesAnywhere: true,
+	// What nothing proves or attributes goes after the next restart or this many idle days, whichever is sooner.
+	idleDays: 7,
+	// Under the low mark, remove caches that download or build again.
+	devCaches: true,
 	// Folders whose `<pid>-*` children are test folders. Full paths only.
 	testDirs: [],
 	// Folders whose hash-named children are shared package caches. Full paths only.
 	moduleCacheDirs: [],
 	// Starts of the names in the macOS user temp folder that old entries may have.
-	// Nothing else there is ever touched.
 	tempPrefixes: [],
-	// An entry's birth and last change must both be older than this many hours.
-	tempMinAgeHours: 6,
+	// Also remove other old entries there that nothing uses and no app owns by name.
+	tempUnlisted: true,
 	// Entries in one batch, the seconds between batches and the batches in one run.
 	tempBatchSize: 2000,
 	tempBatchPauseSec: 30,
@@ -51,6 +57,10 @@ export const DEFAULTS = Object.freeze({
 	autoUpdate: false,
 	// Share anonymous metrics (src/metrics.mjs). Only the person turns it on.
 	metrics: false,
+	// Show a notification when a cleanup leaves space low.
+	notify: true,
+	// Commands that say whether an item's session is over (src/owners/command.mjs).
+	ownerCommands: [],
 });
 
 /** The trash-panda folder, read at call time so a changed HOME is honoured. */
@@ -72,30 +82,40 @@ const LEAVES = {
 	"triggers.schedule.on": [isBool, "true or false"],
 	"triggers.schedule.everySec": [isInt(60, 604800), "whole seconds from 60 to 604800"],
 	"triggers.sessionStart.on": [isBool, "true or false"],
+	"triggers.sessionEnd.on": [isBool, "true or false"],
 	tickSec: [isInt(60, 86400), "whole seconds from 60 to 86400"],
 	onCritical: [isCommand, "null or a list of strings that starts with a full path"],
 	onCriticalTimeoutSec: [isInt(1, 3600), "whole seconds from 1 to 3600"],
 	repoRoots: [(v) => isStringArray(v) && v.every((p) => isAbsolute(p)), "a list of full paths"],
+	worktreesAnywhere: [isBool, "true or false"],
+	idleDays: [isInt(1, 3650), "whole days from 1 to 3650"],
+	devCaches: [isBool, "true or false"],
 	// Each path is checked by name when a run reads it, so one bad entry is refused alone.
 	testDirs: [isStringArray, "a list of paths"],
 	moduleCacheDirs: [isStringArray, "a list of paths"],
 	// An empty prefix would match everything, and one with a slash could leave the folder.
 	tempPrefixes: [(v) => isStringArray(v) && v.every((p) => p !== "" && !p.includes("/")), "a list of name starts, none empty and none with a slash"],
-	tempMinAgeHours: [isInt(1, 87600), "whole hours from 1 to 87600"],
+	tempUnlisted: [isBool, "true or false"],
 	tempBatchSize: [isInt(1, 100000), "a whole number from 1 to 100000"],
 	tempBatchPauseSec: [isInt(1, 3600), "whole seconds from 1 to 3600"],
 	tempMaxBatches: [isInt(1, 1000), "a whole number from 1 to 1000"],
 	tempStopFseventsdMb: [isInt(1, 100000), "whole MB from 1 to 100000"],
 	autoUpdate: [isBool, "true or false"],
 	metrics: [isBool, "true or false"],
+	notify: [isBool, "true or false"],
+	ownerCommands: [(v) => Array.isArray(v) && v.every((c) => c !== null && isCommand(c)), "a list of commands, each a list of strings that starts with a full path"],
 };
 
 const isObject = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
+
+// Keys an older version wrote: ignored, so they never turn preview on.
+const RETIRED = new Set(["spotlightCheck", "tempMinAgeHours", "tempUnlistedAgeHours"]);
 
 /** Copy each known key of `from` into `into`, refusing unknown keys and bad values by name. */
 function merge(from, into, prefix, problems) {
 	for (const [key, value] of Object.entries(from)) {
 		const name = prefix ? `${prefix}.${key}` : key;
+		if (RETIRED.has(name)) continue;
 		if (Object.hasOwn(LEAVES, name)) {
 			const [ok, want] = LEAVES[name];
 			if (ok(value)) into[key] = Array.isArray(value) ? [...value] : value;

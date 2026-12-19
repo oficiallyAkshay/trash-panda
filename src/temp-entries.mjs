@@ -1,13 +1,18 @@
 /**
- * src/temp-entries.mjs — old test entries left in the user temp folder,
- * a small batch at a time.
+ * src/temp-entries.mjs — old leftovers in the user temp folder, a small batch
+ * at a time.
  *
- * An entry is a candidate only when its name starts with a prefix the person
- * lists (`tempPrefixes`, empty by default) and the birth and last change of it
- * and of everything inside it are older than `tempMinAgeHours`. A name cannot prove who made an entry,
- * so age is one more guard here, on a list the person writes. An entry stays
- * while a process has a file open in it or it holds a `<pid>-*` child of a
- * running process.
+ * An entry is a candidate when its name starts with a prefix the person lists
+ * (`tempPrefixes`, empty by default), or, with `tempUnlisted`, when it is not an
+ * app's own by name. A name cannot prove who made an entry, so the same proof
+ * serves both: its session is over, or the birth and last change of it and of
+ * everything inside it are before the last restart or `idleDays` days old,
+ * whichever is sooner. It stays while a process has a
+ * file open in it, names it, or holds a `<pid>-*` child of a running process, and
+ * while any git checkout or bare repository anywhere inside holds unsaved work.
+ * Every check is the judge's (src/judge.mjs); one that fails keeps the entry.
+ * Before a batch of deletes the open files, processes and session records are
+ * read again once, and every entry that goes is judged again on that look.
  *
  * Each removed entry makes file events, so a pass goes in batches with a pause
  * between them, and stops when the file-event service (fseventsd) uses too much
@@ -15,38 +20,25 @@
  * held for the whole pass, so a pass also ends after `tempMaxBatches` batches
  * and the next run goes on.
  *
- * Counts only: no size is read and no entry is listed.
+ * Counts only: no size is read and no entry is listed; no path is in a reason.
  */
 
-import { lstatSync, readdirSync, realpathSync } from "node:fs";
+import { execFile } from "node:child_process";
+import { uptime } from "node:os";
+import { existsSync, lstatSync, readdirSync, realpathSync } from "node:fs";
 import { unlink } from "node:fs/promises";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { setTimeout as sleepMs } from "node:timers/promises";
-import { openFilePaths, removeDirectChild } from "./probes.mjs";
+import { promisify } from "node:util";
+import { IN_USE, guardedGit, isAppName, judge } from "./judge.mjs";
+import { git, openFilePaths, removeDirectChild } from "./probes.mjs";
 import { isAlive } from "./rebuildables.mjs";
 import { isInside, platform } from "./platform/index.mjs";
 
-const HOUR_MS = 3_600_000;
+const execFileP = promisify(execFile);
+
 // The memory probe and the one shape the swept folder may resolve to are the platform's.
 export const { TEMP_ROOT_RE, TOP_BIN, fseventsdMb } = platform;
-
-/**
- * True when the birth and last change of the entry, and of everything inside it,
- * are all before `cutoff`: a write deep in a folder does not touch the folder's
- * own times. No link is followed; a folder that cannot be read throws.
- */
-function isOld(path, cutoff) {
-	const st = lstatSync(path);
-	if (Math.max(st.birthtimeMs, st.ctimeMs, st.mtimeMs) >= cutoff) return false;
-	return !st.isDirectory() || readdirSync(path).every((n) => isOld(join(path, n), cutoff));
-}
-
-/** True when a folder holds a `<pid>-*` child of a running process. */
-const holdsLiveChild = (path, alive) =>
-	readdirSync(path).some((n) => {
-		const m = /^(\d+)-./.exec(n);
-		return m !== null && alive(Number(m[1]));
-	});
 
 /** The names directly inside `root` that a process has a file open in. */
 function namesInUse(openPaths, root) {
@@ -55,11 +47,13 @@ function namesInUse(openPaths, root) {
 	return names;
 }
 
-export async function sweepTempEntries({ root, rootRe = TEMP_ROOT_RE, settings, apply = false, now = Date.now(), alive = isAlive, sleep = sleepMs, uid = platform.userId(), execImpl }) {
+export async function sweepTempEntries({ root, rootRe = TEMP_ROOT_RE, settings, apply = false, now = Date.now(), alive = isAlive, sleep = sleepMs, uid = platform.userId(), execImpl = execFileP, loadOwners, bootMs = Date.now() - uptime() * 1000 }) {
 	const out = { removed: [], kept: [], errors: 0, bytes: 0, skipped: null, removedCount: 0, inUse: 0, fseventsdMb: [] };
 	const prefixes = settings.tempPrefixes;
-	if (!prefixes.length) return out;
-	if (!root) return { ...out, skipped: "no user temp folder" };
+	const unlisted = settings.tempUnlisted;
+	if (!prefixes.length && !unlisted) return out;
+	// With nothing listed, a system with no user temp folder has nothing to say.
+	if (!root) return prefixes.length ? { ...out, skipped: "no user temp folder" } : out;
 	let realRoot;
 	let names;
 	try {
@@ -72,27 +66,38 @@ export async function sweepTempEntries({ root, rootRe = TEMP_ROOT_RE, settings, 
 	}
 	out.startEntries = names.length;
 	out.byPrefix = Object.fromEntries(prefixes.map((p) => [p, { matched: 0, removed: 0 }]));
+	if (unlisted) out.unlisted = { removed: 0, kept: {} };
+	const keep = (reason) => {
+		out.unlisted.kept[reason] = (out.unlisted.kept[reason] ?? 0) + 1;
+	};
 	const matches = [];
+	const others = [];
 	for (const name of names) {
 		const prefix = prefixes.find((p) => name.startsWith(p));
-		if (prefix === undefined) continue;
-		out.byPrefix[prefix].matched += 1;
-		matches.push({ path: join(realRoot, name), name, prefix });
+		if (prefix !== undefined) {
+			out.byPrefix[prefix].matched += 1;
+			matches.push({ path: join(realRoot, name), name, prefix });
+		} else if (unlisted && isAppName(name)) keep("an app's own name");
+		else if (unlisted) others.push({ path: join(realRoot, name), name });
 	}
-	const cutoff = now - settings.tempMinAgeHours * HOUR_MS;
+	// Listed entries first.
+	for (const entry of others) matches.push(entry);
+	// The spellings a process may name the folder by: macOS links /var to /private/var.
+	const rootForms = [...new Set([realRoot, realRoot.replace(/^\/private(?=\/var\/)/, ""), root])];
+	const idleDays = settings.idleDays;
 	// A preview shows what one run would take, in one look and with no pause.
 	const [size, batches] = apply ? [settings.tempBatchSize, settings.tempMaxBatches] : [settings.tempBatchSize * settings.tempMaxBatches, 1];
+	// One look at the machine: open files, processes and the session records.
+	const look = async () => {
+		const open = await openFilePaths({ execImpl });
+		if (!Array.isArray(open)) return null;
+		return { used: namesInUse(open, realRoot), procs: await platform.processList({ execImpl }), owners: loadOwners?.() };
+	};
+	const itemFor = (entry, l) => ({ path: entry.path, name: entry.name, listed: entry.prefix !== undefined, uid, used: l.used, procs: l.procs, rootForms, realRoot, alive, execImpl, owners: l.owners, now, idleDays, bootMs });
 	let next = 0;
 	for (let n = 0; n < batches; n++) {
 		const batch = [];
-		while (batch.length < size && next < matches.length) {
-			const entry = matches[next++];
-			try {
-				if (isOld(entry.path, cutoff)) batch.push(entry);
-			} catch {
-				// gone since the listing
-			}
-		}
+		while (batch.length < size && next < matches.length) batch.push(matches[next++]);
 		if (!batch.length) break;
 		if (n > 0) await sleep(settings.tempBatchPauseSec * 1000);
 		const mb = await fseventsdMb({ execImpl });
@@ -101,26 +106,64 @@ export async function sweepTempEntries({ root, rootRe = TEMP_ROOT_RE, settings, 
 			out.skipped = mb === null ? "stopped: the memory of fseventsd could not be read" : `stopped: fseventsd uses ${mb} MB, above ${settings.tempStopFseventsdMb} MB`;
 			break;
 		}
-		const open = await openFilePaths({ execImpl });
-		if (!Array.isArray(open)) {
+		let first = await look();
+		if (!first) {
 			out.skipped = "stopped: open files could not be checked";
 			break;
 		}
-		const used = namesInUse(open, realRoot);
-		for (const { path, name, prefix } of batch) {
+		// Every entry judged once; those that may go are judged again on a fresh look.
+		const passed = [];
+		for (const entry of batch) {
 			try {
-				// Every check again: the pause may have changed it.
-				if (!isOld(path, cutoff)) continue;
-				const isDir = lstatSync(path).isDirectory();
-				if (used.has(name) || (isDir && holdsLiveChild(path, alive))) {
-					out.inUse += 1;
+				const v = await judge("temp", itemFor(entry, first));
+				if (v.error) throw v.error;
+				if (v.keep !== undefined) {
+					if (entry.prefix === undefined) keep(v.keep);
+					else if (IN_USE.has(v.keep)) out.inUse += 1;
 					continue;
 				}
-				if (apply) await (isDir ? removeDirectChild(path, realRoot) : unlink(path));
-				out.byPrefix[prefix].removed += 1;
+				passed.push(entry);
+			} catch (e) {
+				// ENOENT: gone since the listing
+				if (e.code === "ENOENT") continue;
+				// A numeric code is git's exit status; a string is a failed file call.
+				if (typeof e.code === "string") out.errors += 1;
+				if (entry.prefix === undefined) keep("a check or the removal failed");
+			}
+		}
+		first = null;
+		let fresh = null;
+		if (apply && passed.length) {
+			// Once for the batch of deletes, not for each entry.
+			fresh = await look();
+			if (!fresh) {
+				out.skipped = "stopped: open files could not be checked";
+				break;
+			}
+		}
+		for (const entry of passed) {
+			const { path, prefix } = entry;
+			try {
+				let v = { worktrees: [] };
+				if (fresh) {
+					v = await judge("temp", itemFor(entry, fresh));
+					if (v.error) throw v.error;
+					if (v.keep !== undefined) {
+						if (prefix === undefined) keep(v.keep);
+						else if (IN_USE.has(v.keep)) out.inUse += 1;
+						continue;
+					}
+					// Never forced, and the branch stays.
+					for (const w of v.worktrees ?? []) await git(["-C", w.commonDir, "worktree", "remove", w.dir], guardedGit(execImpl));
+					if (existsSync(path)) await (lstatSync(path).isDirectory() && !lstatSync(path).isSymbolicLink() ? removeDirectChild(path, realRoot) : unlink(path));
+				}
+				if (prefix === undefined) out.unlisted.removed += 1;
+				else out.byPrefix[prefix].removed += 1;
 				out.removedCount += 1;
 			} catch (e) {
-				if (e.code !== "ENOENT") out.errors += 1;
+				if (e.code === "ENOENT") continue;
+				if (typeof e.code === "string") out.errors += 1;
+				if (prefix === undefined) keep("a check or the removal failed");
 			}
 		}
 	}
@@ -133,5 +176,11 @@ export function tempReport(t, verb) {
 	if (!t.byPrefix) return "";
 	const counts = Object.entries(t.byPrefix).map(([p, c]) => `${p} ${c.removed} of ${c.matched}`).join(", ");
 	const memory = t.fseventsdMb.map((mb) => mb ?? "unread").join(", ") || "not read";
-	return `. Old temp entries: ${verb} ${t.removedCount} (${counts}), ${t.inUse} in use, ${t.errors} failed; temp folder entries: ${t.startEntries} at the start, ${t.endEntries} at the end; fseventsd MB before each batch: ${memory}`;
+	let others = "";
+	if (t.unlisted) {
+		const kept = Object.entries(t.unlisted.kept);
+		const why = kept.map(([reason, n]) => `${reason}: ${n}`).join("; ");
+		others = `, unlisted: ${t.unlisted.removed} ${verb === "removed" ? "removed" : "to remove"}, ${kept.reduce((s, [, n]) => s + n, 0)} kept${why ? ` (${why})` : ""}`;
+	}
+	return `. Old temp entries: ${verb} ${t.removedCount}${counts ? ` (${counts})` : ""}${others}, ${t.inUse} in use, ${t.errors} failed; temp folder entries: ${t.startEntries} at the start, ${t.endEntries} at the end; fseventsd MB before each batch: ${memory}`;
 }

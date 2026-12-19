@@ -32,7 +32,7 @@ export const DAY_MS = 24 * 60 * 60 * 1000;
 export const APP_NAME = "Trash Panda.app";
 export const COMMON = Object.freeze({ product: "trash-panda", schema_version: 1, $process_person_profile: false, $geoip_disable: true });
 
-const TRIGGERS = ["lowDisk", "schedule", "sessionStart", "hand"];
+const TRIGGERS = ["lowDisk", "schedule", "sessionStart", "sessionEnd", "hand"];
 const isBool = (v) => typeof v === "boolean";
 const isCount = (v) => Number.isInteger(v) && v >= 0;
 const isPct = (v) => typeof v === "number" && v >= 0 && v <= 100;
