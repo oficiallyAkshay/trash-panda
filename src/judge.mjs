@@ -120,6 +120,14 @@ function inUse(path, { cwds, openPaths, procs }) {
 }
 const notInUse = (it) => inUse(it.path, it.look);
 
+// A uv run may still be filling an entry it made in the last day.
+const UV_ENTRY_IDLE_MS = 24 * 60 * 60 * 1000;
+/** A uv archive entry: no live process names a cache environment linked to it, and it is a day old. */
+function uvEntryFree({ path, look, links, now }) {
+	if (links.some((l) => holdsAny(look.openPaths, l) || namedByProcess(look.procs, [l]))) return "a live process names an environment linked to it";
+	return now - lstatSync(path).mtimeMs < UV_ENTRY_IDLE_MS ? "changed in the last day" : null;
+}
+
 // A process whose open files could not be read may be inside (src/platform/linux.mjs).
 const unreadableInside = (path, open) => (open.unreadableMayBeIn?.(path) ? "a process that could not be read may be inside" : null);
 
@@ -714,6 +722,7 @@ const KINDS = {
 	chrome: [chromeListsKnown, plainDir, noOpenFile, noOlderChrome],
 	vm: [notInUse],
 	devCache: [spaceIsLow, plainDir, notInUse, ({ path, look }) => unreadableInside(path, look.openPaths)],
+	uvEntry: [spaceIsLow, plainDir, notInUse, ({ path, look }) => unreadableInside(path, look.openPaths), uvEntryFree],
 	moduleCache: [moduleListsKnown, noRepoLinks, noLockfileNeeds, noInstallRuns],
 	playwright: [openKnown, noPlaywrightNeeds, buildNotInUse],
 	rebuildable: [rebuildable],

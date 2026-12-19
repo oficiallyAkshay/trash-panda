@@ -18,7 +18,8 @@ const PS = "/bin/ps";
 const roomy = () => ({ bavail: 90, blocks: 100, bsize: 1024 ** 3 });
 const tight = () => ({ bavail: 5, blocks: 100, bsize: 1024 ** 3 });
 const dirs = platform.devCacheDirs;
-const [npm, goBuild, swiftpm, derived] = dirs;
+const [npm, npx, preCommit, gh, goBuild, goMod, swiftpm, derived] = dirs;
+const GO = "/fake/go";
 
 /** Fill every cache again, under the test's HOME only. */
 function fill() {
@@ -30,8 +31,10 @@ function fill() {
 	}
 }
 
+const goCalls = [];
+
 function fakeExec({ cwds = [], openFiles = () => [], procs = [] } = {}) {
-	return async (cmd, args) => {
+	return async (cmd, args, opts) => {
 		if (cmd === LSOF_BIN) {
 			const list = args.includes("cwd") ? cwds : openFiles();
 			if (list === null) throw new Error("lsof failed");
@@ -39,23 +42,33 @@ function fakeExec({ cwds = [], openFiles = () => [], procs = [] } = {}) {
 		}
 		if (cmd === PS) return { stdout: procs.map((a) => `01:00 ${a}`).join("\n") };
 		if (cmd === "/usr/bin/du") return { stdout: "8\tx\n" };
+		if (cmd === GO) {
+			goCalls.push({ args, gomodcache: opts?.env?.GOMODCACHE });
+			rmSync(opts.env.GOMODCACHE, { recursive: true });
+			return { stdout: "" };
+		}
 		throw new Error(`unexpected ${cmd}`);
 	};
 }
 
-function run(exec = fakeExec(), { settings = {}, statfsImpl = tight, apply = true } = {}) {
+function run(exec = fakeExec(), { settings = {}, statfsImpl = tight, apply = true, goBin = GO } = {}) {
 	const root = realpathSync(mkdtempSync(join(tmpdir(), "dev-caches-")));
 	return runLeftoversCleanup({
 		apply,
 		only: "devcaches",
 		volume: root,
-		deps: { execImpl: exec, chromeRoots: [], vmRoots: [], registryPath: join(root, "none.json"), home: root, scratchRoot: join(root, "none"), settings: { preview: false, ...settings }, statfsImpl, uvBin: null, playwrightRoot: null },
+		deps: { execImpl: exec, chromeRoots: [], vmRoots: [], registryPath: join(root, "none.json"), home: root, scratchRoot: join(root, "none"), settings: { preview: false, ...settings }, statfsImpl, uvBin: null, goBin, playwrightRoot: null },
 	});
 }
 
-test("dev-caches: the macOS list is the four caches", () => {
+test("dev-caches: the macOS list is the eight caches", () => {
 	const at = (p) => join(process.env.HOME, p);
-	assert.deepEqual(dirs, [at(".npm/_cacache"), at("Library/Caches/go-build"), at("Library/Caches/org.swift.swiftpm"), at("Library/Developer/Xcode/DerivedData")]);
+	const want = [".npm/_cacache", ".npm/_npx", ".cache/pre-commit", ".cache/gh", "Library/Caches/go-build", "go/pkg/mod", "Library/Caches/org.swift.swiftpm", "Library/Developer/Xcode/DerivedData"];
+	assert.deepEqual(dirs, want.map(at));
+	assert.equal(platform.goModCacheDir({ GOMODCACHE: "/m" }), "/m");
+	assert.equal(platform.goModCacheDir({ GOPATH: "/g:/h" }), "/g/pkg/mod");
+	assert.equal(platform.findGo({ existsSyncImpl: (p) => p === "/usr/local/go/bin/go" }), "/usr/local/go/bin/go");
+	assert.equal(platform.findGo({ existsSyncImpl: () => false }), null);
 });
 
 test("dev-caches: under the low mark unused caches go, and nothing beside them", async () => {
@@ -66,7 +79,8 @@ test("dev-caches: under the low mark unused caches go, and nothing beside them",
 	assert.deepEqual(r.devCaches.removed.map((x) => x.path), dirs);
 	assert.ok(dirs.every((d) => !existsSync(d)));
 	assert.ok(existsSync(beside) && existsSync(join(process.env.HOME, ".npm")));
-	assert.match(summaryLine(r), /removed .*4 developer caches/);
+	assert.match(summaryLine(r), /removed .*8 developer caches/);
+	assert.deepEqual(goCalls.at(-1), { args: ["clean", "-modcache"], gomodcache: goMod }, "the Go module cache goes through go clean, pinned to the checked folder");
 });
 
 test("dev-caches: space not low, the setting off or preview keeps every cache", async () => {
@@ -76,7 +90,7 @@ test("dev-caches: space not low, the setting off or preview keeps every cache", 
 	const off = await run(fakeExec(), { settings: { devCaches: false } });
 	assert.deepEqual([off.devCaches.removed, off.devCaches.kept], [[], []]);
 	const preview = await run(fakeExec(), { apply: false });
-	assert.equal(preview.devCaches.removed.length, 4);
+	assert.equal(preview.devCaches.removed.length, dirs.length);
 	assert.ok(dirs.every((d) => existsSync(d)));
 });
 
@@ -86,6 +100,25 @@ test("dev-caches: a process inside, with a file open inside or naming it keeps t
 	assert.ok(existsSync(npm) && existsSync(goBuild) && existsSync(swiftpm));
 	assert.equal(existsSync(derived), false);
 	assert.deepEqual(r.devCaches.kept.map((k) => k.path), [npm, goBuild, swiftpm]);
+});
+
+test("dev-caches: npx, pre-commit, gh and the Go module cache each stay while a process has a file open in it", async () => {
+	for (const dir of [npx, preCommit, gh, goMod]) {
+		fill();
+		const calls = goCalls.length;
+		const r = await run(fakeExec({ openFiles: () => [join(dir, "sub", "f")] }));
+		assert.ok(existsSync(join(dir, "sub", "f")), dir);
+		assert.deepEqual(r.devCaches.kept.map((k) => [k.path, k.reason]), [[dir, "a process has a file open inside"]]);
+		assert.equal(r.devCaches.removed.length, dirs.length - 1);
+		assert.equal(goCalls.length, dir === goMod ? calls : calls + 1, "go clean runs only for an unused module cache");
+	}
+});
+
+test("dev-caches: with no go the Go module cache stays", async () => {
+	fill();
+	const r = await run(fakeExec(), { goBin: null });
+	assert.ok(existsSync(goMod));
+	assert.deepEqual(r.devCaches.kept.map((k) => [k.path, k.reason]), [[goMod, "go not found"]]);
 });
 
 test("dev-caches: a failed open-file list, a late open file or space that came back keeps", async () => {
