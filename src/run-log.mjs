@@ -9,6 +9,7 @@
  *                   reason, the owner reader that decided, and `wrongAt` once
  *                   its session shows as running again
  *   overhead.json   the always-on part's cost (ticks, hooks, the waiter) per day
+ *                   (kept by src/overhead.mjs)
  *
  * A warning is a Mac alert and one line in `trash-panda stats`. A run warns when
  * it errors, a rule that found items in the preview before it removes none,
@@ -18,11 +19,14 @@
  * shows as running.
  */
 
-import { cpus, totalmem } from "node:os";
 import { readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { CLEANUP_RULES, GB, formatSize } from "./claude-leftovers.mjs";
 import { plainReason, readRecords } from "./records.mjs";
+
+// The machine class and the always-on cost live in overhead.mjs, a leaf module,
+// so metrics.mjs can read them without an import cycle through records.mjs.
+export { addOverhead, machine, overheadOf, readOverhead } from "./overhead.mjs";
 
 export const REMOVALS_DAYS = 30;
 const DAY_MS = 86_400_000;
@@ -31,7 +35,6 @@ const USUAL_RUNS = 20;
 const USUAL_MIN = 5;
 // A fall smaller than this is other programs writing, not the run.
 const FALL_BYTES = GB;
-const OVERHEAD_DAYS = 14;
 
 const median = (xs) => {
 	const s = [...xs].sort((a, b) => a - b);
@@ -69,9 +72,6 @@ export function endCost(start, { children = { count: 0, wallMs: 0 }, items = 0 }
 		itemsPerSec: wallMs > 0 ? Math.round((items * 1000) / wallMs) : 0,
 	};
 }
-
-/** The machine class installs are compared by. */
-export const machine = () => ({ cores: cpus().length, memoryBytes: totalmem() });
 
 // ── one run explained ───────────────────────────────────────────────────────
 
@@ -207,44 +207,4 @@ export function removedLines(removals) {
 		`Removals in the last ${REMOVALS_DAYS} days: ${removals.length}${wrong ? `, ${wrong} wrong` : ""}`,
 		...removals.map((r) => `  ${r.at} ${r.kind} ${r.bytes === null ? "size not measured" : formatSize(r.bytes)} ${r.path}: ${r.reason ?? "no reason recorded"}${r.reader ? ` (decided by ${r.reader})` : ""}${r.wrongAt ? `. WRONG REMOVAL: its session showed as running at ${r.wrongAt}` : ""}`),
 	];
-}
-
-// ── the always-on part ──────────────────────────────────────────────────────
-
-const overheadPath = (dir) => join(dir, "overhead.json");
-
-/** Each day's cost of the scheduled tick, the hooks and the waiter: `{ "YYYY-MM-DD": { part: { count, wallMs, cpuMs, peakRssBytes } } }`. */
-export function readOverhead(dir) {
-	try {
-		const parsed = JSON.parse(readFileSync(overheadPath(dir), "utf8"));
-		return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {};
-	} catch {
-		return {};
-	}
-}
-
-/** Add one always-on process's cost to today's row; the last 14 days are kept. Never throws. */
-export function addOverhead(dir, part, cost, now = Date.now()) {
-	try {
-		const days = readOverhead(dir);
-		const day = new Date(now).toISOString().slice(0, 10);
-		const row = ((days[day] ??= {})[part] ??= { count: 0, wallMs: 0, cpuMs: 0, peakRssBytes: 0 });
-		row.count += 1;
-		row.wallMs += cost.wallMs;
-		row.cpuMs += cost.cpuUserMs + cost.cpuSystemMs;
-		row.peakRssBytes = Math.max(row.peakRssBytes, cost.peakRssBytes);
-		const kept = Object.fromEntries(Object.entries(days).sort(([a], [b]) => a.localeCompare(b)).slice(-OVERHEAD_DAYS));
-		const tmp = `${overheadPath(dir)}.tmp-${process.pid}`;
-		writeFileSync(tmp, JSON.stringify(kept));
-		renameSync(tmp, overheadPath(dir));
-	} catch {
-		// a record never stops a tick or a hook
-	}
-}
-
-/** One day's totals over every always-on part, or null when nothing ran that day. */
-export function overheadOf(days, day) {
-	const parts = Object.values(days[day] ?? {});
-	if (!parts.length) return null;
-	return { count: parts.reduce((n, p) => n + p.count, 0), wallMs: parts.reduce((n, p) => n + p.wallMs, 0), cpuMs: parts.reduce((n, p) => n + p.cpuMs, 0), peakRssBytes: Math.max(...parts.map((p) => p.peakRssBytes)) };
 }

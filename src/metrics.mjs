@@ -20,7 +20,7 @@ import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { CLASSES, CLEANUP_RULES } from "./claude-leftovers.mjs";
-import { machine, overheadOf, readOverhead } from "./run-log.mjs";
+import { machine, overheadOf, readOverhead } from "./overhead.mjs";
 import { rawSettings, readSettings, settingsPath, trashPandaDir, writeSetting } from "./settings.mjs";
 import { platform } from "./platform/index.mjs";
 
