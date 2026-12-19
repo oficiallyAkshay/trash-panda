@@ -1,25 +1,25 @@
-# Release workflow template. Lives in the package's own repo only.
-# Manual trigger only. No token anywhere: npm trusted publishing (OIDC) proves
-# the identity. The job runs in the GitHub environment "release" so it can be scoped
-# and audited; that environment may have no required reviewers (the dispatching login is
-# the owner's and the self-review rule would block it). The owner's approval is not in
-# GitHub: the release decision records its result and release.mjs runs its checks before
-# it dispatches this workflow.
+# Release workflow. Manual trigger only, run on a `v*` tag. No token anywhere: npm trusted
+# publishing (OIDC) proves the identity.
+# Flow: the owner pushes a `v*` tag (a tag ruleset lets only the owner create `v*` tags) and the
+# release is dispatched on it with its commit -> the check job refuses unless that commit is the one
+# the workflow runs on -> the build job refuses unless package.json version equals the tag, runs the
+# tests and builds the tarball -> the publish job publishes that exact tarball through the npm
+# trusted publisher -> the verify job proves the registry holds the built tarball (dist.integrity)
+# and that latest names this version.
+# There is no per-release hash approval: the owner removed it on 2026-12-19. The tag ruleset, the
+# trusted publisher and the verify job keep another commit or tarball from being published.
+# The jobs run in the GitHub environment "release" so they can be scoped and audited; that
+# environment may have no required reviewers (the self-review rule would block the owner).
 #
 # Setup once per package (owner): npm trusted publisher = this repo + this file;
 # GitHub environment "release" (no reviewer and no wait timer are required: promotion is immediate);
 # its deployment branch policy allows only main and `v*` tags, and a tag ruleset lets only the owner create `v*` tags.
-# Flow: the leak scan runs before release on the publisher's own machine, on the record-start
-# commit, and the release record holds its result; release.mjs refuses without it. release.mjs
-# dispatches with the record-start commit (input commit); the check job refuses unless it is the
-# commit the workflow runs on, the build job prints the tarball hash, then release.mjs dispatches
-# with that recorded hash. A different commit or a different tarball cannot publish.
 #
 # Action tags are pinned to full commit SHAs, each resolved from the action's own repo with
 # `gh api repos/<owner>/<repo>/tags` and confirmed with `.../commits/<sha>`. Re-resolve them on
 # each template update.
-# Publish goes straight to latest: no second person approves it, and the owner is the only
-# dispatcher. The publish job runs npm publish with no --tag, so npm applies latest itself. There is
+# Publish goes straight to latest: no second person approves it, and only the owner creates the tag a
+# release runs on. The publish job runs npm publish with no --tag, so npm applies latest itself. There is
 # no dist-tag step: on 2026-12-05 npm refused the promote job of a release run with E403 "This
 # trusted publisher cannot manage dist-tags", which left the version on next and latest on the
 # placeholder. After publish, the verify job proves that the registry holds the tarball the build
@@ -40,19 +40,15 @@ on:
           - release
         default: preflight
         required: false
-      artifact_sha256:
-        description: sha256 of the tarball the owner approved (needed only in release mode)
-        required: false
       commit:
-        description: full 40-character commit this release is for (the record-start commit); the run fails if it is another commit
+        description: full 40-character commit this release is for; the run fails if it is another commit
         required: true
 
 permissions:
   contents: read
 
-# Modes: a preflight (the default) runs the check and build jobs and prints the tarball hash; only a
-# dispatch with mode release reaches the publish job. The verify job waits on publish, so it is
-# skipped in a preflight.
+# Modes: a preflight (the default) runs the check and build jobs; only mode release reaches the
+# publish job. The verify job waits on publish, so it is skipped in a preflight.
 jobs:
   check:
     runs-on: ubuntu-latest
@@ -127,13 +123,6 @@ jobs:
           registry-url: https://registry.npmjs.org
       - name: Install npm 11.21.0 (trusted publishing needs 11.5.1 or later)
         run: npm install -g npm@11.21.0
-      - name: Refuse unless the tarball is the approved one
-        env:
-          APPROVED: ${{ inputs.artifact_sha256 }}
-        run: |
-          f=$(ls dist/*.tgz)
-          h=$(sha256sum "$f" | cut -d' ' -f1)
-          if [ "$h" != "$APPROVED" ]; then echo "refused: tarball sha256 differs from the approved hash"; exit 1; fi
       - name: Publish to latest with provenance
         run: npm publish ./dist/*.tgz --provenance --access public
 
