@@ -18,3 +18,14 @@ for (const name of ['app-release.yml', 'release.yml']) {
 test('app-release.yml does not say the release job holds no secret', () => {
   assert.doesNotMatch(read('app-release.yml'), /holds no secret/);
 });
+
+test('release.yml publishes a pushed v* tag with no approved-hash input or step', () => {
+  const text = read('release.yml');
+  assert.match(text, /push:\s*\n\s*tags:\s*\n\s*- 'v\*'/);
+  assert.match(text, /if: \$\{\{ github\.event_name == 'push' \|\| inputs\.mode == 'release' \}\}/);
+  assert.doesNotMatch(text, /artifact_sha256/);
+  assert.doesNotMatch(text, /approved hash|tarball is the approved one/);
+  assert.match(text, /Refuse unless the tag equals the package version/);
+  assert.match(text, /npm publish \.\/dist\/\*\.tgz --provenance/);
+  assert.match(text, /dist\.integrity/);
+});
