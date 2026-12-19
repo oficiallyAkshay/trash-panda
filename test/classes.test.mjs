@@ -216,6 +216,7 @@ test("rebuild-idle-checkout-with-unsaved-work: an idle checkout loses only node_
 		appendFileSync(join(wt, "package.json"), "\n");
 	}
 	rmSync(join(noLock, "package-lock.json"));
+	const changedPackage = readFileSync(join(idle, "package.json"));
 	const run = (now) =>
 		sweepRebuildables({ repos: r.repos(), listedPaths: [], cwds: [], openPaths: [], lowSpace: false, apply: true, execImpl: fakeExec(), now, idleDays: 7, bootMs: 0 });
 
@@ -228,7 +229,7 @@ test("rebuild-idle-checkout-with-unsaved-work: an idle checkout loses only node_
 	assert.equal(existsSync(join(idle, "node_modules")), false, "an idle checkout with unsaved work loses node_modules");
 	assert.equal(wasRemoved(later, join(idle, "node_modules")), true);
 	assert.deepEqual(readFileSync(join(idle, "draft.txt")), unsaved, "the untracked file is kept byte for byte");
-	assert.equal(readFileSync(join(idle, "package.json"), "utf8"), '{"name":"x"}\n\n', "the changed tracked file is kept");
+	assert.deepEqual(readFileSync(join(idle, "package.json")), changedPackage, "the changed tracked file is kept byte for byte");
 	assert.equal(existsSync(join(idle, "package-lock.json")), true);
 	assert.equal(existsSync(join(noLock, "node_modules", "pkg", "index.js")), true, "no lockfile keeps node_modules");
 	assert.ok(keptFor(later, noLock), "no-lockfile checkout listed as kept");
