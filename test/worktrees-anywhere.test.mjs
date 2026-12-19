@@ -211,3 +211,56 @@ test("worktrees-anywhere: repositories under repoRoots are judged too; off, prev
 	const roots = await run(fx, fakeExec(), { settings: { repoRoots: [fx.code] } });
 	assert.equal(existsSync(a), false, keptReason(roots.codeFolder, a));
 });
+
+test("worktrees-anywhere: with no repoRoots setting, a checkout beside a known repository is found and judged", async () => {
+	const fx = scene();
+	// A second checkout of the same remote beside the known one, which the registry does not name.
+	const other = join(fx.code, "other");
+	git(fx.code, "clone", "-q", join(fx.root, "remote.git"), other);
+	const wt = join(fx.root, "other-wt.noindex", "x");
+	git(other, "worktree", "add", "-q", "-b", "beside", wt);
+	writeFileSync(join(wt, "beside.txt"), "beside\n");
+	git(wt, "add", ".");
+	git(wt, "commit", "-q", "-m", "beside");
+	git(wt, "push", "-q", "origin", "beside");
+	const none = await run(fx, fakeExec(), { settings: { repoRoots: [] } });
+	assert.ok(existsSync(wt), "an empty repoRoots list still searched");
+	assert.equal(none.codeFolder.repos.length, 0);
+	const r = await run(fx);
+	assert.deepEqual(r.codeFolder.repos.map((x) => x.realRepo), [other]);
+	assert.equal(existsSync(wt), false, keptReason(r.codeFolder, wt));
+	assert.ok(existsSync(join(other, "a.txt")), "the checkout itself stays");
+});
+
+test("worktrees-anywhere: a plain copy that matches a pushed commit and is idle goes; one changed file keeps it, with its reason", async () => {
+	const fx = scene();
+	const copy = (name) => {
+		const dir = join(fx.code, name);
+		mkdirSync(join(dir, "node_modules", "dep"), { recursive: true });
+		writeFileSync(join(dir, "node_modules", "dep", "index.js"), "x\n");
+		writeFileSync(join(dir, ".gitignore"), "node_modules/\n*.log\n");
+		writeFileSync(join(dir, "a.txt"), "a\n");
+		return dir;
+	};
+	const same = copy("same-copy");
+	const changed = copy("changed-copy");
+	writeFileSync(join(changed, "a.txt"), "a, changed\n");
+	const unrelated = join(fx.code, "notes");
+	mkdirSync(unrelated);
+	writeFileSync(join(unrelated, "a.txt"), "a\n");
+	// Not idle yet: both stay.
+	const young = await run(fx, fakeExec(), { now: Date.now() });
+	assert.ok(existsSync(same));
+	assert.match(keptReason(young.codeFolder, same), /changed since the last restart and within the idle days/);
+	const preview = await run(fx, fakeExec(), { apply: false });
+	assert.ok(existsSync(same));
+	assert.deepEqual(preview.codeFolder.removed.map((x) => x.path), [same]);
+	const r = await run(fx);
+	assert.equal(existsSync(same), false, keptReason(r.codeFolder, same));
+	assert.match(r.codeFolder.removed[0].reason, /plain copy whose files all match commit/);
+	assert.ok(existsSync(join(changed, "a.txt")), "a copy with a changed file went");
+	assert.equal(keptReason(r.codeFolder, changed), "its files match no commit on the remote");
+	assert.ok(existsSync(unrelated), "a folder that is no copy went");
+	assert.equal(keptReason(r.codeFolder, unrelated), "(not kept)", "a folder that is no copy was judged");
+	assert.ok(existsSync(join(fx.repo, "a.txt")), "the known repository stays");
+});

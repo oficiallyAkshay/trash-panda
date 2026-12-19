@@ -388,13 +388,15 @@ async function sweepRepoCopies({ registryPath = CLAUDE_WORKTREE_REGISTRY, look, 
 
 /**
  * Git repositories (a `.git` directory, never a worktree's `.git` file) up to
- * two levels under each folder of `repoRoots`. A root that is missing or a
- * link is refused by name.
+ * two levels under each folder of `repoRoots`, and the folders there that hold
+ * no `.git` and are inside no checkout (`plain`, each a possible plain copy).
+ * A root that is missing or a link is refused by name.
  */
-function findCodeRepos(repoRoots = DEFAULTS.repoRoots) {
+function findCodeRepos(repoRoots = []) {
 	const found = [];
+	const plain = [];
 	const refused = [];
-	const walk = (dir, depth) => {
+	const walk = (dir, depth, inCheckout = false) => {
 		let ents;
 		try {
 			ents = readdirSync(dir, { withFileTypes: true });
@@ -404,14 +406,17 @@ function findCodeRepos(repoRoots = DEFAULTS.repoRoots) {
 		for (const ent of ents) {
 			if (!ent.isDirectory() || ent.name.startsWith(".") || ent.name === "node_modules") continue;
 			const p = join(dir, ent.name);
-			let isRepo = false;
+			let dotGit = null;
 			try {
-				isRepo = lstatSync(join(p, ".git")).isDirectory();
+				dotGit = lstatSync(join(p, ".git"));
 			} catch {
-				// not a repository
+				// not a checkout
 			}
-			if (isRepo) found.push(p);
-			else if (depth < 2) walk(p, depth + 1);
+			if (dotGit?.isDirectory()) found.push(p);
+			else {
+				if (!dotGit && !inCheckout) plain.push(p);
+				if (depth < 2) walk(p, depth + 1, inCheckout || dotGit !== null);
+			}
 		}
 	};
 	for (const root of repoRoots) {
@@ -426,26 +431,109 @@ function findCodeRepos(repoRoots = DEFAULTS.repoRoots) {
 		else if (!st.isDirectory()) refused.push(`${root} (not a folder)`);
 		else walk(root, 1);
 	}
-	return { found, refused };
+	return { found, plain, refused };
 }
 
 /**
- * The worktree rule for every repository under the settings' `repoRoots`,
- * with exactly the checks of the registry rule. A repository the registry
- * rule already visited is not visited twice. Off when the registry cannot be
- * read (it cannot tell which copies are leased).
+ * The folders that hold the user's repositories when the settings name none
+ * (`repoRoots` null): the parent folder of each known repository. The home
+ * folder itself is never one: a walk of it reaches every private folder.
  */
-async function sweepCodeFolder({ repoRoots = DEFAULTS.repoRoots, registryPath = CLAUDE_WORKTREE_REGISTRY, registryOk, visited = [], look, probe, apply = false, home = homedir(), execImpl = execFileP, anywhere, now, cache, idleDays, bootMs, scratchRoot }) {
+export function defaultRepoRoots(repos, home = homedir()) {
+	let realHome = home;
+	try {
+		realHome = realpathSync(home);
+	} catch {
+		// the literal path still counts
+	}
+	return [...new Set(repos.map((r) => dirname(r.realRepo)))].filter((d) => d !== realHome && isInside(d, realHome));
+}
+
+// The top-level names of a repository's remote default branch, read once per run.
+async function remoteTopNames(repo, execImpl) {
+	if (repo.topNames !== undefined) return repo.topNames;
+	const run = guardedGit(execImpl);
+	repo.topNames = null;
+	try {
+		const ref = (await git(["-C", repo.realRepo, "symbolic-ref", "-q", "refs/remotes/origin/HEAD"], run).catch(() => "")) || (await git(["-C", repo.realRepo, "for-each-ref", "--count=1", "--sort=-committerdate", "--format=%(refname)", "refs/remotes"], run));
+		if (ref) repo.topNames = (await git(["-C", repo.realRepo, "ls-tree", "--name-only", ref], run)).split("\n").filter(Boolean);
+	} catch {
+		// no remote branch: nothing is a copy of it
+	}
+	return repo.topNames;
+}
+
+/**
+ * The known repository a folder with no `.git` is a copy of, or null: the
+ * first whose remote default branch has every one of its top-level names in
+ * the folder. A copy with changed files is still found, and judged.
+ */
+async function copyOf(dir, repos, execImpl) {
+	let names;
+	try {
+		names = new Set(readdirSync(dir));
+	} catch {
+		return null;
+	}
+	for (const repo of repos) {
+		const top = await remoteTopNames(repo, execImpl);
+		if (top?.length && top.every((n) => names.has(n))) return repo;
+	}
+	return null;
+}
+
+/**
+ * The plain-copy rule: a folder under the roots with no `.git` that is a copy
+ * of a known repository goes when the judge proves its files are one pushed
+ * commit and nothing in it changed since the last restart or for the idle days.
+ */
+async function sweepPlainCopies(dirs, repos, out, { look, probe, apply, execImpl, now, idleDays, bootMs, scratchRoot }) {
+	const known = new Set(repos.map((r) => r.realRepo));
+	for (const dir of dirs) {
+		let real;
+		try {
+			real = realpathSync(dir);
+		} catch {
+			continue;
+		}
+		if (known.has(real)) continue;
+		const repo = await copyOf(real, repos, execImpl);
+		if (!repo) continue;
+		const item = { path: real, id: basename(real), repo, execImpl, now, idleDays, bootMs, scratchRoot };
+		try {
+			const v = await mustGo("plainCopy", { ...item, look });
+			const bytes = await duBytes(real, { execImpl });
+			if (apply) {
+				if (!(await stillGoes({ check: async () => stillRemovable("plainCopy", { ...item, look: await probe() }) }))) throw new Error(RECHECK_REASON);
+				await removeDirectChild(real, dirname(real));
+			}
+			out.removed.push({ path: real, bytes, repo: repo.realRepo, reason: v.remove });
+			out.bytes += bytes;
+		} catch (e) {
+			out.kept.push({ path: real, reason: e.message, repo: repo.realRepo });
+			if (e.code) out.errors += 1;
+		}
+	}
+}
+
+/**
+ * The worktree rule for every repository under `repoRoots` (the settings'
+ * list, or the known repositories' parent folders), with exactly the checks of
+ * the registry rule, then the plain-copy rule for the folders there with no
+ * `.git`. A repository the registry rule already visited is not visited twice.
+ * Off when the registry cannot be read (it cannot tell which copies are leased).
+ */
+async function sweepCodeFolder({ repoRoots = [], registryPath = CLAUDE_WORKTREE_REGISTRY, registryOk, known = [], look, probe, apply = false, home = homedir(), execImpl = execFileP, anywhere, now, cache, idleDays, bootMs, scratchRoot }) {
 	const out = { removed: [], kept: [], errors: 0, bytes: 0, skipped: null, repos: [], refused: [] };
 	if (!repoRoots.length) return out;
 	if (!registryOk) {
 		out.skipped = "no readable app worktree registry";
 		return out;
 	}
-	const { found, refused } = findCodeRepos(repoRoots);
+	const { found, plain, refused } = findCodeRepos(repoRoots);
 	out.refused = refused;
 	if (refused.length) out.skipped = `refused ${refused.join(", ")}`;
-	const seen = new Set(visited);
+	const seen = new Set(known.map((r) => r.realRepo));
 	for (const repoPath of found) {
 		const repo = await resolveRepo(repoPath, { home, execImpl });
 		if (!repo || seen.has(repo.realRepo)) continue;
@@ -453,6 +541,7 @@ async function sweepCodeFolder({ repoRoots = DEFAULTS.repoRoots, registryPath = 
 		out.repos.push(repo);
 		await sweepRepo(repo, out, { registryPath, look, probe, apply, home, execImpl, anywhere, now, cache, idleDays, bootMs, scratchRoot });
 	}
+	await sweepPlainCopies(plain, [...known, ...out.repos], out, { look, probe, apply, execImpl, now, idleDays, bootMs, scratchRoot });
 	return out;
 }
 
@@ -643,7 +732,9 @@ export async function runLeftoversCleanup({ apply = false, only = null, limit = 
 	const worktrees = { look, probe, home: deps.home, execImpl, anywhere: settings.worktreesAnywhere, now, cache, idleDays: settings.idleDays, bootMs, scratchRoot };
 	const chrome = want("chrome") ? await timed("chrome", () => sweepChromeCopies({ roots: deps.chromeRoots ?? chromeCopyRoots(), look, probe, apply: deletes, rootRe: deps.chromeRootRe, execImpl })) : notInOnly();
 	const repoScan = await timed("repos", () => sweepRepoCopies({ registryPath: deps.registryPath, ...worktrees, apply: deletes && want("repos") }));
-	const codeScan = await timed("codeFolder", () => sweepCodeFolder({ repoRoots: settings.repoRoots, registryPath: deps.registryPath, registryOk: repoScan.registryOk, visited: repoScan.repos.map((r) => r.realRepo), ...worktrees, apply: deletes && want("codeFolder") }));
+	// No roots in the settings: the folders that hold the known repositories.
+	const repoRoots = settings.repoRoots ?? defaultRepoRoots(repoScan.repos, deps.home);
+	const codeScan = await timed("codeFolder", () => sweepCodeFolder({ repoRoots, registryPath: deps.registryPath, registryOk: repoScan.registryOk, known: repoScan.repos, ...worktrees, apply: deletes && want("codeFolder") }));
 	const repos = want("repos") ? repoScan : notInOnly({ repos: repoScan.repos, listedPaths: repoScan.listedPaths, registryOk: repoScan.registryOk });
 	const codeFolder = want("codeFolder") ? codeScan : notInOnly({ repos: codeScan.repos });
 	const scratch = want("scratch") ? await timed("scratch", () => sweepScratch({ scratchRoot, look, probe, apply: deletes, now, idleDays: settings.idleDays, bootMs, execImpl })) : notInOnly();
@@ -668,7 +759,7 @@ export async function runLeftoversCleanup({ apply = false, only = null, limit = 
 	// The size scan runs here, only when space is low: a caller that already holds today's scan passes
 	// `measureLargest: false` and gets null.
 	const low = isLowSpace(diskAfter, settings.lowMarkPct);
-	const largest = !low ? [] : measureLargest ? await measureLeft({ repoRoots: settings.repoRoots, folders: [deps.tempRoot ?? ownTempDir(), deps.historyDir ?? platform.historyDir, deps.scratchRoot ?? ownScratchRoot()].filter(Boolean), largestFolders, execImpl }) : null;
+	const largest = !low ? [] : measureLargest ? await measureLeft({ repoRoots, folders: [deps.tempRoot ?? ownTempDir(), deps.historyDir ?? platform.historyDir, deps.scratchRoot ?? ownScratchRoot()].filter(Boolean), largestFolders, execImpl }) : null;
 	const wrongRemovals = await timed("recheck", async () => stillRunning(recheck, loadOwners({ ...owners, answers: newAnswers(), execImpl })));
 	cache.save(now);
 	const rules = { chrome, repos, codeFolder, scratch, rebuild, tests, caches, uv, playwright, records, devCaches, temp, vm };
