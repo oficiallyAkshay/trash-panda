@@ -440,6 +440,7 @@ const LIVE_CHILD = "holds the folder of a running process";
 /** The keep reasons a temp pass counts as "in use". */
 export const IN_USE = new Set([HELD_OPEN, LIVE_CHILD]);
 const TOO_YOUNG = "changed too recently";
+const OTHER_USERS_FILE = "holds a file of another user";
 
 // Names apps use for their own entries: never an unlisted leftover.
 const APP_NAME_STARTS = [".", "com.", "org.", "net.", "io.", "notion.", "group.", "claude"];
@@ -454,14 +455,14 @@ const notAnAppName = ({ name, listed }) => (!listed && isAppName(name) ? "an app
 // A bare repository holds these three; its folder is not named `.git`.
 const BARE_PARTS = ["head", "objects", "refs"];
 
-// macOS file flags the system sets on its own daemons' folders (uchg, schg, uappnd, sappnd, nounlink, sunlnk): rm fails on them.
-const NO_REMOVE_FLAGS = 0x2 | 0x4 | 0x10 | 0x20000 | 0x40000 | 0x100000;
+// macOS file flags that make rm fail (uchg, schg, uappnd, sappnd, sunlnk), by the names find(1) knows.
+const NO_REMOVE_FLAGS = "+uchg,schg,uappnd,sappnd,sunlnk";
 
-/** True when the file flags forbid removing `path` (macOS only; any failure to read them counts as not protected). */
+/** True when the file flags forbid removing `path` or anything inside it (macOS only; any failure to read them counts as not protected). */
 export function systemProtected(path) {
 	if (process.platform !== "darwin") return false;
 	try {
-		return (Number.parseInt(execFileSync("/usr/bin/stat", ["-f", "%f", path], { encoding: "utf8" }), 10) & NO_REMOVE_FLAGS) !== 0;
+		return execFileSync("/usr/bin/find", [path, "-flags", NO_REMOVE_FLAGS, "-print", "-quit"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }) !== "";
 	} catch {
 		return false;
 	}
@@ -478,7 +479,6 @@ export function inspect(path, cutoff, uid) {
 	if (!top.isDirectory() && !top.isFile()) return { keep: "a link, socket or pipe" };
 	// Windows has no uid to compare.
 	if (process.getuid && top.uid !== uid) return { keep: "owned by another user" };
-	if (systemProtected(path)) return { keep: "the system protects it from removal" };
 	const checkouts = [];
 	const bares = [];
 	const stack = [[path, top, false]];
@@ -489,6 +489,8 @@ export function inspect(path, cutoff, uid) {
 		const [at, st, inGit] = stack.pop();
 		if (Math.max(st.birthtimeMs, st.ctimeMs, st.mtimeMs) >= cutoff) return { keep: TOO_YOUNG };
 		if (st.dev !== top.dev) return { keep: "holds another volume" };
+		// An installer's root-owned file: neither read nor removed.
+		if (process.getuid && st.uid !== uid) return { keep: OTHER_USERS_FILE };
 		if (st.nlink < 2 || st.isDirectory() || !linked.has(st.ino)) bytes += st.blocks === undefined ? st.size : st.blocks * 512;
 		if (st.nlink > 1) linked.add(st.ino);
 		if (!st.isDirectory()) continue;
@@ -502,6 +504,8 @@ export function inspect(path, cutoff, uid) {
 			stack.push([child, lstatSync(child), inGit || isGit]);
 		}
 	}
+	// One look at the whole tree, only for an entry that may go: a flag that forbids rm keeps it.
+	if (systemProtected(path)) return { keep: "the system protects it from removal" };
 	return { isDir: top.isDirectory(), checkouts, bares, bytes };
 }
 

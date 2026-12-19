@@ -65,6 +65,10 @@ export const tempRoots = () => ["/tmp", "/var/tmp", "/dev/shm"];
 const NEVER = /(?!)/;
 export const CHROME_ROOT_RE = NEVER;
 export const TEMP_ROOT_RE = NEVER;
+/** The temp folder every user shares; its entries of this user are swept. */
+export const sharedTempDir = () => "/tmp";
+export const SHARED_TEMP_RE = /^\/tmp$/;
+export const FSEVENTSD = false;
 /** null: the Chrome-copy rule reports "not on this system". */
 export const chromeCopyRoots = () => null;
 export const userTempDir = () => null;
