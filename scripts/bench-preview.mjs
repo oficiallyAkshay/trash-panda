@@ -3,10 +3,10 @@
  * scripts/bench-preview.mjs — times one preview with many removals. It plants
  * about 5,000 removable items in a new folder (old temp entries: files, small
  * folders and folders that hold a git clone whose commits its remote has, and
- * session scratch folders), then runs one preview of the real cleanup against
+ * session scratch folders, beside --transcripts transcripts of other sessions), then runs one preview of the real cleanup against
  * that folder only and prints how long it took and how many items it would remove.
  *
- *   node scripts/bench-preview.mjs [--items 5000] [--max-seconds 60]
+ *   node scripts/bench-preview.mjs [--items 5000] [--transcripts 2000] [--max-seconds 60]
  *
  * Every item is made before the "last restart" the run is given, so nothing
  * waits for idle days. The real open-file and process lists are read, as in a
@@ -23,7 +23,7 @@ import { performance } from "node:perf_hooks";
 import { parseArgs } from "node:util";
 import { runLeftoversCleanup } from "../src/claude-leftovers.mjs";
 
-const { values } = parseArgs({ options: { items: { type: "string", default: "5000" }, "max-seconds": { type: "string", default: "60" } } });
+const { values } = parseArgs({ options: { items: { type: "string", default: "5000" }, transcripts: { type: "string", default: "2000" }, "max-seconds": { type: "string", default: "60" } } });
 const ITEMS = Number(values.items);
 const MAX_SECONDS = Number(values["max-seconds"]);
 
@@ -31,7 +31,7 @@ const GIT_ENV = { ...process.env, GIT_CONFIG_GLOBAL: process.platform === "win32
 const git = (...args) => execFileSync("git", ["-c", "user.email=bench@example.invalid", "-c", "user.name=bench", "-c", "commit.gpgsign=false", ...args], { env: GIT_ENV, stdio: "ignore" });
 
 /** Plants the items under `base`; returns the roots the run is pointed at. */
-function plant(base, items) {
+function plant(base, items, transcripts) {
 	const tempRoot = join(base, "T");
 	const scratchRoot = join(base, "claude-tmp", "claude-0");
 	const empty = join(base, "empty");
@@ -76,6 +76,10 @@ function plant(base, items) {
 		mkdirSync(group, { recursive: true });
 		writeFileSync(join(group, `${id}.jsonl`), `${JSON.stringify({ sessionId: id, cwd, message: `wrote ${cwd}/out/result.txt` })}\n`);
 	}
+	// Transcripts of other sessions (a person's, or helpers elsewhere), written after every item, that name none of them.
+	const others = join(historyDir, "-Users-someone-code-app");
+	mkdirSync(others, { recursive: true });
+	for (let i = 0; i < transcripts; i++) writeFileSync(join(others, `${String(i).padStart(8, "0")}-2222-4000-8000-000000000000.jsonl`), `${JSON.stringify({ message: "edited src/app.mjs" })}\n`);
 	return { tempRoot: realTemp, scratchRoot: realpathSync(scratchRoot), empty, headlessDir, historyDir, planted: items };
 }
 
@@ -83,7 +87,7 @@ const base = mkdtempSync(join(tmpdir(), "tp-bench-"));
 let code = 0;
 try {
 	const t0 = performance.now();
-	const { tempRoot, scratchRoot, empty, headlessDir, historyDir, planted } = plant(base, ITEMS);
+	const { tempRoot, scratchRoot, empty, headlessDir, historyDir, planted } = plant(base, ITEMS, Number(values.transcripts));
 	const plantSec = (performance.now() - t0) / 1000;
 	const deps = {
 		settings: { preview: true, tempUnlisted: true, tempPrefixes: [], repoRoots: [], testDirs: [], moduleCacheDirs: [], devCaches: false, ownerCommands: [] },
