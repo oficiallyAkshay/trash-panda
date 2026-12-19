@@ -5,16 +5,23 @@
  * keeps the item. The finder asks again just before it deletes. The judge
  * removes nothing.
  *
+ * A finder hands over every item of its kind and picks none out itself.
+ *
+ * "Is this item's session over?" is asked of the owner readers (src/owners/),
+ * which answer yes, no or not mine: any no keeps it, and an item no reader
+ * knows also needs 30 days idle. Nothing here names a product.
+ *
  * A check answers null to pass, a string to keep, or `{ remove }` to decide
  * early. It may leave what it found in `item.found`, which comes back with a
  * remove.
  */
 
 import { createHash } from "node:crypto";
-import { existsSync, lstatSync, readFileSync, readdirSync, readlinkSync, realpathSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync, readdirSync, readlinkSync, realpathSync, statSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
-import { commitsMissingFromLiveRemote, git, pathKeys } from "./probes.mjs";
-import { commitsBeyondMergedHead, mergedPrInfo, openPrCount, parseWorktreePorcelain } from "./worktree-git.mjs";
+import { VERDICT_MAX_AGE_MS } from "./cache.mjs";
+import { commitsMissingFromLiveRemote, git } from "./probes.mjs";
+import { parseWorktreePorcelain } from "./worktree-git.mjs";
 import { dirHasLiveCwd } from "./worktree-liveness.mjs";
 import { platform, within } from "./platform/index.mjs";
 
@@ -92,7 +99,7 @@ const CACHE_SEGMENTS = new Set(["node_modules", "coverage", ".nyc_output", "grap
 const STATUS_ARGS = ["status", "--porcelain", "-z", "--ignored=matching", "--untracked-files=all"];
 
 /** One copy's status lines; throws when git could not say. */
-const readStatus = async (path, execImpl) => (await git(["-C", path, ...STATUS_ARGS], execImpl)).split("\0").filter(Boolean);
+const readStatus = async (path, execImpl) => (await git(["--no-optional-locks", "-C", path, ...STATUS_ARGS], execImpl)).split("\0").filter(Boolean);
 /** The same, or null when git could not say. */
 const statusLines = (path, execImpl) => readStatus(path, execImpl).catch(() => null);
 
@@ -134,20 +141,6 @@ function nestedRepoOrLinkOut(dir, { links = true } = {}) {
 	} catch {
 		return "files unreadable";
 	}
-}
-
-/** Every git copy at or under `dir` (a folder holding `.git`), never following a link. */
-function gitCopiesIn(dir) {
-	const out = [];
-	const stack = [dir];
-	while (stack.length) {
-		const cur = stack.pop();
-		for (const ent of readdirSync(cur, { withFileTypes: true })) {
-			if (ent.name === ".git") out.push(cur);
-			else if (ent.isDirectory()) stack.push(join(cur, ent.name));
-		}
-	}
-	return out;
 }
 
 // ── idle ────────────────────────────────────────────────────────────────────
@@ -257,149 +250,158 @@ const openKnown = ({ open }) => (Array.isArray(open) ? null : OPEN_FILES_FAILED)
 const noPlaywrightNeeds = ({ name, needed }) => (needed.has(name) ? "needed by an installed playwright" : null);
 const buildNotInUse = ({ path, open }) => (open.some((o) => within(o, path)) ? "in use" : unreadableInside(path, open));
 
+// ── owners ──────────────────────────────────────────────────────────────────
+
+const sessionsReadable = ({ look }) => (Array.isArray(look.owners) ? null : "session records unreadable");
+
+/** `yes`, `no` with its reason, or `not mine`, over every owner reader: one no is enough. */
+async function askOwners(owners, item) {
+	let answer = "not mine";
+	for (const ask of owners) {
+		const [said, why] = [await ask(item)].flat();
+		if (said === "yes") answer = "yes";
+		else if (said !== "not mine") return { answer: "no", why: why ?? "its session is not over" };
+	}
+	return { answer };
+}
+
+/** Keeps an item whose session is not over; `memo.over` says whether a reader knew it. */
+async function sessionOver(it) {
+	const { answer, why } = await askOwners(it.look.owners, { path: it.path, id: it.id, shortScratch: it.shortScratch });
+	if (answer === "no") return why;
+	it.memo.over = answer === "yes";
+	return null;
+}
+
 // ── owner done: worktrees ───────────────────────────────────────────────────
 
 const PROTECTED_BRANCHES = ["main", "master"];
 export const protectedBranches = (defaultBranch) => new Set([...PROTECTED_BRANCHES, defaultBranch].filter(Boolean));
 
-const sessionsReadable = ({ look }) => (Array.isArray(look.sessions) ? null : "app session records unreadable");
-const notListed = ({ rec, listed }) => (pathKeys(rec.path).some((k) => listed.has(k)) ? "the app's registry names it" : null);
 const gitAllows = ({ rec }) => (rec.locked ? "locked" : rec.prunable ? "registration only" : null);
-const copyNotInUse = ({ rec, look }) => inUse(rec.path, look);
+const copyNotInUse = ({ path, look }) => inUse(path, look);
+const notDefaultBranch = ({ rec, repo }) => (!rec.detached && repo.protectedBranches.has(rec.branch) ? "default branch" : null);
 
-/** The session records that name exactly this copy. */
-const ownersOf = ({ rec, look }) => {
-	const keys = pathKeys(rec.path);
-	return look.sessions.filter((s) => s.paths.some((p) => pathKeys(p).some((k) => keys.includes(k))));
-};
-const ownersArchived = (it) => (ownersOf(it).some((s) => !s.archived) ? "an unarchived app session names it" : null);
-
-// Each status scan and pull request lookup runs at most once per judgement, whichever check asks first.
-const ghIn = ({ gh, repo, execImpl }) => (_bin, args) => execImpl(gh, args, { cwd: repo.realRepo, timeout: 60_000 });
-const scan = (it) => (it.memo.scan ??= statusLines(it.rec.path, it.execImpl));
-const openPrs = (it) => (it.memo.open ??= openPrCount(it.rec.branch, { execGh: ghIn(it) }));
-const mergedPr = (it) => (it.memo.merged ??= mergedCarriesAll(it.rec.branch, { repo: it.repo.realRepo, gh: it.gh, execImpl: it.execImpl }));
-
-/** `{ ok:true, prNumber }` when exactly one merged PR carries every commit on `branch`; `count` when gh answered. */
-async function mergedCarriesAll(branch, { repo, gh, execImpl }) {
-	const info = await mergedPrInfo(branch, { execGh: (_bin, args) => execImpl(gh, args, { cwd: repo, timeout: 60_000 }) });
-	if (info === null) return { ok: false, reason: "gh failed" };
-	if (info.count !== 1) return { ok: false, count: info.count, reason: `${info.count} merged pull requests` };
-	const beyond = await commitsBeyondMergedHead(branch, info.headRefOid, { execImpl, repoRoot: repo });
-	if (beyond !== 0) return { ok: false, count: 1, reason: "commits beyond the merged pull request" };
-	return { ok: true, prNumber: info.prNumber };
-}
-
-/** True when the copy's HEAD is in the local record of the remote's default branch. */
-async function inDefaultBranch(path, defaultBranch, execImpl) {
-	if (!defaultBranch) return false;
+function isLinked({ path }) {
 	try {
-		await git(["-C", path, "merge-base", "--is-ancestor", "HEAD", `refs/remotes/origin/${defaultBranch}`], execImpl);
-		return true;
-	} catch {
-		return false;
-	}
-}
-
-/**
- * Under the low mark only: a merged copy goes even when the registry names it,
- * it is detached, or it holds untracked files. Merged means its HEAD is in the
- * default branch, or one merged pull request carries every commit. It still
- * needs no unarchived app session, no lock, nothing in use, no change to a
- * tracked file, no nested repository and, on the pull request way, no open
- * pull request and a clean answer from gh. `force` is set when untracked files
- * are left, since `git worktree remove` refuses those without it. Null lets
- * the usual checks decide.
- */
-async function lowSpaceMerged(it) {
-	const { rec, repo, look, gh, execImpl } = it;
-	if (!look.lowSpace) return null;
-	if (!Array.isArray(look.sessions) || ownersArchived(it)) return null;
-	if (gitAllows(it) || inUse(rec.path, look)) return null;
-	const lines = await scan(it);
-	if (lines === null || lines.some((l) => !l.startsWith("?? ") && !l.startsWith("!! "))) return null;
-	if (nestedRepoOrLinkOut(rec.path, { links: false })) return null;
-	const force = lines.some((l) => l.startsWith("?? "));
-	if (await inDefaultBranch(rec.path, repo.defaultBranch, execImpl)) return { remove: "its head is in the default branch, and space is low", force };
-	if (rec.detached || !rec.branch || !gh) return null;
-	if ((await openPrs(it)) !== 0) return null;
-	const merged = await mergedPr(it);
-	return merged.ok ? { remove: `merged in pull request ${merged.prNumber}, and space is low`, force } : null;
-}
-
-const onABranch = ({ rec, repo }) => (rec.detached || !rec.branch ? "detached HEAD" : repo.protectedBranches.has(rec.branch) ? "default branch" : null);
-const cleanCopy = async (it) => filesThatKeep(await scan(it)) ?? nestedRepoOrLinkOut(it.rec.path);
-
-async function noOpenPr(it) {
-	if (!it.gh) return "gh unavailable";
-	const n = await openPrs(it);
-	return n === null ? "gh failed" : n > 0 ? "an open pull request" : null;
-}
-
-/** The ways a `.claude/worktrees/` copy's work is safe elsewhere. */
-async function workLanded(it) {
-	const { rec, look, execImpl } = it;
-	const carried = await mergedPr(it);
-	if (carried.ok) return { remove: `merged in pull request ${carried.prNumber}` };
-	if (carried.reason === "gh failed") return "gh failed";
-	const owners = ownersOf(it);
-	if (owners.length) {
-		return (await commitsMissingFromLiveRemote(rec.path, execImpl)) === 0
-			? { remove: "its session is archived and the live remote has every commit" }
-			: "its session is archived, but the live remote lacks commits or could not be read";
-	}
-	if (carried.count !== 0) return carried.reason;
-	if ((await commitsMissingFromLiveRemote(rec.path, execImpl)) !== 0) return "no merged pull request, and the live remote lacks commits or could not be read";
-	if (!look.lowSpace) return "no merged pull request, and space is not low";
-	return { remove: "pushed, and space is low" };
-}
-
-// A linked worktree outside `.claude/worktrees/`: a person may have made it by
-// hand, so it must also have been idle for 30 days, and no low-space rule eases
-// any check or forces the removal.
-function isLinked({ real }) {
-	try {
-		return lstatSync(join(real, ".git")).isFile() ? null : "not a linked worktree";
+		return lstatSync(join(path, ".git")).isFile() ? null : "not a linked worktree";
 	} catch {
 		return "not a linked worktree";
 	}
 }
-// A session working in a folder inside the worktree names it too.
-function noSessionInside({ rec, look }) {
-	const keys = pathKeys(rec.path);
-	return look.sessions.some((s) => !s.archived && s.paths.some((p) => pathKeys(p).some((x) => keys.some((k) => within(x, k))))) ? "an unarchived app session names it" : null;
+
+const unownedIdle = async ({ memo, path, now, execImpl }) =>
+	memo.over || (await idleLongEnough(path, now, execImpl)) ? null : `no session owns it, and it changed in the last ${OUTSIDE_IDLE_DAYS} days, or that could not be checked`;
+
+// What a half-done operation keeps only in the worktree's own git folder.
+const HALF_DONE = ["rebase-merge", "rebase-apply", "MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "BISECT_LOG"];
+
+/** A detached HEAD goes with its worktree, so a branch, tag or remote ref must hold it. */
+const headHeld = async (dir, sha, execImpl) => (await git(["-C", dir, "for-each-ref", "--count=1", "--contains", sha, "refs/heads", "refs/tags", "refs/remotes"], execImpl)) !== "";
+
+async function nothingOnlyHere({ rec, path, execImpl }) {
+	const gitDir = await git(["-C", path, "rev-parse", "--absolute-git-dir"], execImpl);
+	if (HALF_DONE.some((n) => existsSync(join(gitDir, n)))) return "a git operation is half done";
+	return rec.detached && !(await headHeld(path, "HEAD", execImpl)) ? "detached HEAD that no ref holds" : null;
 }
-const outsideIdle = async ({ real, now, execImpl }) => ((await idleLongEnough(real, now, execImpl)) ? null : `changed in the last ${OUTSIDE_IDLE_DAYS} days, or that could not be checked`);
-const pushed = async ({ rec, real, execImpl }) => ((await commitsMissingFromLiveRemote(rec.path, execImpl, { doomed: real })) === 0 ? null : "the live remote lacks commits or could not be read");
-// A detached HEAD has no branch to ask about.
-async function noOpenPrOnBranch(it) {
-	if (!it.gh || !it.rec.branch) return null;
-	return noOpenPr(it);
+
+/**
+ * What of a linked worktree's git state changes when a commit, checkout or
+ * staging happens there, and its top folder; null when any part cannot be read.
+ */
+function fingerprint(path) {
+	try {
+		const gitDir = resolve(path, /^gitdir: (.+)$/m.exec(readFileSync(join(path, ".git"), "utf8"))[1].trim());
+		const stamp = (p) => {
+			const st = statSync(p);
+			return `${st.mtimeMs}:${st.size}`;
+		};
+		const log = join(gitDir, "logs", "HEAD");
+		return [readFileSync(join(gitDir, "HEAD"), "utf8").trim(), stamp(join(gitDir, "HEAD")), stamp(join(gitDir, "index")), existsSync(log) ? stamp(log) : "", statSync(path).mtimeMs].join("|");
+	} catch {
+		return null;
+	}
+}
+
+/**
+ * The one git status scan of a copy. A keep it found is reused while the
+ * fingerprint holds, for a day at most; the check before a delete passes no
+ * cache, so it always looks again.
+ */
+async function cleanCopy({ path, execImpl, cache, now }) {
+	const before = cache && fingerprint(path);
+	const hit = before ? cache.data.verdicts[path] : undefined;
+	if (hit?.print === before && now - hit.at < VERDICT_MAX_AGE_MS) return hit.keep;
+	const lines = await statusLines(path, execImpl);
+	const why = filesThatKeep(lines) ?? nestedRepoOrLinkOut(path);
+	if (cache) {
+		delete cache.data.verdicts[path];
+		if (why && lines !== null && before && fingerprint(path) === before) cache.data.verdicts[path] = { print: before, keep: why, at: now };
+	}
+	return why;
+}
+
+const worktreeGoes = ({ memo }) => ({ remove: `${memo.over ? "its session is over" : `no session owns it and it was idle for ${OUTSIDE_IDLE_DAYS} days`}, it is clean, and the repository keeps its commits` });
+
+// ── rebuildable folders ─────────────────────────────────────────────────────
+
+async function rebuildable({ wt, name, rec, owned, lowSpace, cwds, open, execImpl }) {
+	if (!Array.isArray(cwds) || !Array.isArray(open)) return OPEN_FILES_FAILED;
+	const st = lstatSync(join(wt, name));
+	if (st.isSymbolicLink()) return "a link";
+	if (!st.isDirectory()) return "not a directory";
+	if (rec.locked) return "locked";
+	if (rec.prunable) return "registration only";
+	if (dirHasLiveCwd(cwds, wt) !== false || open.some((o) => within(o, wt))) return "in use";
+	// Before any git run: an unowned worktree on a disk with room never goes.
+	if (!lowSpace && !owned) return "no owner and space is not low";
+	try {
+		if (await git(["--no-optional-locks", "-C", wt, "status", "--porcelain", "--untracked-files=all"], execImpl)) return "unfinished: local changes";
+	} catch {
+		return "unfinished: local changes";
+	}
+	try {
+		await git(["-C", wt, "check-ignore", "-q", name], execImpl);
+	} catch {
+		return "not ignored by git";
+	}
+	try {
+		if (await git(["-C", wt, "ls-files", "--", name], execImpl)) return "git tracks files in it";
+	} catch {
+		return "git tracks files in it";
+	}
+	const files = name === "node_modules" ? ["package.json", LOCKFILES.find((f) => existsSync(join(wt, f))) ?? "no-lockfile"] : ["Package.swift", "Package.resolved"];
+	for (const f of files) {
+		try {
+			await git(["-C", wt, "ls-files", "--error-unmatch", "--", f], execImpl);
+			if (await git(["--no-optional-locks", "-C", wt, "status", "--porcelain", "--", f], execImpl)) throw new Error("changed");
+		} catch {
+			return "package file or lockfile not committed and unchanged";
+		}
+	}
+	return null;
+}
+
+// ── test folders ────────────────────────────────────────────────────────────
+
+function testFolderDone({ path, pid, alive, open }) {
+	if (!Array.isArray(open)) return OPEN_FILES_FAILED;
+	if (alive(pid)) return `process ${pid} is running`;
+	if (open.some((o) => within(o, path))) return "a process has a file open inside";
+	return unreadableInside(path, open);
 }
 
 // ── scratch ─────────────────────────────────────────────────────────────────
 
-/** The folder name Claude derives from a working directory. */
-export const claudeScratchName = (p) => String(p).replace(/[^a-zA-Z0-9]/g, "-");
-
-/** The app session records that name the copy a scratch folder belongs to. */
-export const sessionsNaming = (look, name) => look.sessions.filter((s) => s.paths.some((p) => platform.pathKey(claudeScratchName(p)) === name));
-
-const historyReadable = ({ look }) => (look.history ? null : "Claude history unreadable");
-function sessionOver({ name, look }) {
-	const named = sessionsNaming(look, name);
-	if (named.some((s) => !s.archived)) return "an unarchived app session names it";
-	return !named.length && look.history.has(name) ? "its session can still resume" : null;
-}
-async function copiesSaved({ path, execImpl }) {
-	for (const copy of gitCopiesIn(path)) {
-		const files = filesThatKeep(await statusLines(copy, execImpl));
-		if (files) return files === DIRTY_REASON ? "a git copy inside has a local change" : `a git copy inside has ${files}`;
-		// Every branch and the stash go with the folder, not only HEAD.
-		if ((await commitsMissingFromLiveRemote(copy, execImpl, { revs: ["--all"], doomed: dirname(path) })) !== 0) return "a git copy inside has commits its live remote lacks";
-	}
+/** Nothing inside changed for 30 days; what the walk saw serves the checkout checks. */
+function scratchIdle(it) {
+	const seen = inspect(it.path, it.now - OUTSIDE_IDLE_MS, it.uid);
+	if (seen.keep) return seen.keep;
+	it.memo.seen = seen;
 	return null;
 }
+
+const scratchGoes = ({ memo }) => ({ remove: `${memo.over ? "its session is over" : "no session owns it"}, it was idle for ${OUTSIDE_IDLE_DAYS} days, nothing uses it, and no git copy inside holds unsaved work` });
 
 // ── temp entries ────────────────────────────────────────────────────────────
 
@@ -514,25 +516,37 @@ async function checkoutsSaved(it) {
 		if (unsafe) return "git settings that run a command or point elsewhere";
 	}
 	const worktrees = [];
+	// Full clones ask their remotes, after every check that needs no network.
+	const remote = [];
 	for (const dir of checkouts) {
 		if (realpathSync(await git(["-C", dir, "rev-parse", "--show-toplevel"], run)) !== realpathSync(dir)) return UNCHECKED;
 		const files = filesThatKeep(await readStatus(dir, run));
 		if (files) return files === DIRTY_REASON ? "a git checkout with local changes" : `a git checkout with ${files}`;
-		if (!(await git(["-C", dir, "remote"], run))) return "a git checkout with no remote";
 		const [gitDir, commonDir] = (await git(["-C", dir, "rev-parse", "--git-dir", "--git-common-dir"], run)).split("\n").map((p) => realpathSync(resolve(dir, p)));
 		const linked = gitDir !== commonDir && lstatSync(join(dir, ".git")).isFile();
-		if (linked) worktrees.push({ dir, commonDir });
-		else if (await worktreeOutside(dir, entry, run)) return "a git checkout with a worktree outside it";
+		if (linked) {
+			if (existsSync(join(gitDir, "locked"))) return "a locked git worktree";
+			if (HALF_DONE.some((n) => existsSync(join(gitDir, n)))) return "a git checkout with a half-done operation";
+			worktrees.push({ dir, commonDir });
+			// Its repository stays outside the entry, and a branch stays in it.
+			if (!within(commonDir, realpathSync(entry))) {
+				const onBranch = await git(["-C", dir, "symbolic-ref", "-q", "HEAD"], run).catch(() => "");
+				if (!onBranch && !(await headHeld(dir, "HEAD", run))) return "a git checkout with a detached HEAD that no ref holds";
+				continue;
+			}
+		} else if (await worktreeOutside(dir, entry, run)) return "a git checkout with a worktree outside it";
 		// A linked worktree's branch stays; a clone takes every branch and stash with it.
-		// A remote anywhere in the temp folder may go in the same pass, so it holds nothing.
-		const missing = await commitsMissingFromLiveRemote(dir, run, { revs: linked ? ["HEAD"] : ["--all", "HEAD"], doomed: realRoot });
-		if (missing !== 0) return "a git checkout with commits its live remote lacks, or an unread remote";
+		remote.push({ dir, revs: linked ? ["HEAD"] : ["--all", "HEAD"] });
 	}
 	for (const dir of bares) {
 		if (realpathSync(await git(["-C", dir, "rev-parse", "--absolute-git-dir"], run)) !== realpathSync(dir)) return UNCHECKED;
-		if (!(await git(["-C", dir, "remote"], run))) return "a git checkout with no remote";
 		if (await worktreeOutside(dir, entry, run)) return "a git checkout with a worktree outside it";
-		if ((await commitsMissingFromLiveRemote(dir, run, { revs: ["--all", "HEAD"], doomed: realRoot })) !== 0) return "a git checkout with commits its live remote lacks, or an unread remote";
+		remote.push({ dir, revs: ["--all", "HEAD"] });
+	}
+	for (const { dir } of remote) if (!(await git(["-C", dir, "remote"], run))) return "a git checkout with no remote";
+	for (const { dir, revs } of remote) {
+		// A remote anywhere in the swept folder may go in the same pass, so it holds nothing.
+		if ((await commitsMissingFromLiveRemote(dir, run, { revs, doomed: realRoot })) !== 0) return "a git checkout with commits its live remote lacks, or an unread remote";
 	}
 	// Deepest first, so no worktree is removed from under another.
 	it.found.worktrees = worktrees.sort((a, b) => b.dir.length - a.dir.length);
@@ -550,9 +564,10 @@ const KINDS = {
 	devCache: [spaceIsLow, plainDir, notInUse, ({ path, look }) => unreadableInside(path, look.openPaths)],
 	moduleCache: [moduleListsKnown, noRepoLinks, noLockfileNeeds, noInstallRuns],
 	playwright: [openKnown, noPlaywrightNeeds, buildNotInUse],
-	sessionCopy: [lowSpaceMerged, notListed, sessionsReadable, ownersArchived, gitAllows, copyNotInUse, onABranch, cleanCopy, noOpenPr, workLanded],
-	outsideCopy: [isLinked, notListed, sessionsReadable, noSessionInside, gitAllows, copyNotInUse, outsideIdle, cleanCopy, pushed, noOpenPrOnBranch, () => ({ remove: `idle for ${OUTSIDE_IDLE_DAYS} days, clean, and the live remote has every commit` })],
-	scratch: [sessionsReadable, historyReadable, sessionOver, notInUse, copiesSaved],
+	rebuildable: [rebuildable],
+	testFolder: [testFolderDone],
+	worktree: [sessionsReadable, isLinked, gitAllows, sessionOver, notDefaultBranch, copyNotInUse, nothingOnlyHere, unownedIdle, cleanCopy, worktreeGoes],
+	scratch: [plainDir, sessionsReadable, sessionOver, scratchIdle, notInUse, ({ path, look }) => unreadableInside(path, look.openPaths), checkoutsSaved, scratchGoes],
 	listedTemp: [listedOld, listedNotHeld],
 	temp: [notAnAppName, looseAndFree, checkoutsSaved, stillLooseAfterGit],
 };

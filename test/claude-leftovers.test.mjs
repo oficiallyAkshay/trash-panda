@@ -6,30 +6,21 @@
  *
  * Real files, real git: every case builds its fixture in a temp dir, runs the
  * cleanup with --apply semantics, and checks what is still on disk. Only lsof
- * and gh are faked, through the injected exec.
+ * and ps are faked, through the injected exec.
  *
  * Covered — each keep case must still be on disk after the run:
  *   - Chrome: unopened copies go, old or young; a copy with a file open
  *     inside, a symlink escaping the root, a non-matching name, a root
  *     resolving outside the pattern and the root itself stay; lsof failing
  *     keeps every copy
- *   - repo copies: merged copies with only cache files ignored go, old or
- *     young, their branches kept; registry-listed (leased and pooled), locked,
- *     dirty, untracked, other ignored files, detached HEAD, the default branch,
- *     commits beyond the PR head, gh failure, zero or two merged PRs, one
- *     merged PR with no usable merge time, a live process inside and the main
- *     checkout stay; a missing or unknown-schema registry or unknown liveness
- *     keeps everything; with status.showUntrackedFiles=no the untracked and
- *     ignored copies still stay, each copy runs one git status, and a failed
- *     status keeps the copy
- *   - repo roots: on low space a clean pushed copy goes with no merged pull
- *     request; dirty, unpushed and app-owned copies stay; the summary counts
- *     per repository
- *   - scratch: a gone copy's folders go, old or young; a live copy's, a live
- *     copy's subfolder's, an unrelated one and a symlink stay
+ *   - repo copies: clean copies with only cache files ignored go once idle,
+ *     their branches kept; registry-listed, locked, dirty, untracked, other
+ *     ignored files, a detached HEAD no ref holds, the default branch, a live
+ *     process inside and the main checkout stay; a missing or unknown-schema
+ *     registry or unknown liveness keeps everything
+ *   - scratch: an idle session folder goes; a running or paused session's, a
+ *     fresh one and a symlink stay
  * Every other keep reason, preview and the settings: rules-proof.test.mjs.
- *   - the run lock (dead or unreadable reclaimed, live respected at any age),
- *     the hook's start, and the low-space lines (in percent of the disk)
  *
  * Usage:
  *   node test/claude-leftovers.test.mjs
@@ -44,7 +35,7 @@ import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { CHROME_ROOT_RE, PS_BIN, chromeCopyRoots, claudeScratchName, findGh, largestFolders, runLeftoversCleanup, summaryLine, sweepScratch } from "../src/claude-leftovers.mjs";
+import { CHROME_ROOT_RE, PS_BIN, chromeCopyRoots, claudeScratchName, largestFolders, runLeftoversCleanup, summaryLine, sweepScratch } from "../src/claude-leftovers.mjs";
 import { LSOF_BIN } from "../src/worktree-liveness.mjs";
 import { appendStepSummary } from "./_lib/step-summary.mjs";
 
@@ -61,21 +52,8 @@ function assert(cond, msg) {
 }
 
 const HOUR = 60 * 60 * 1000;
-// Every fixture file is "now" in real time; the cleanup runs three days later,
-// so a file is young only when a case dates it forward on purpose.
-const NOW = Date.now() + 72 * HOUR;
-const makeYoung = (p) => utimesSync(p, new Date(NOW - HOUR), new Date(NOW - HOUR));
-// Dates a whole tree back past the 7-day scratch floor.
-function makeAncient(dir) {
-	const t = new Date(NOW - 10 * 24 * HOUR);
-	for (const ent of readdirSync(dir, { withFileTypes: true })) {
-		const p = join(dir, ent.name);
-		if (ent.isDirectory()) makeAncient(p);
-		if (!ent.isSymbolicLink()) utimesSync(p, t, t);
-	}
-	utimesSync(dir, t, t);
-}
-const FAKE_GH = "/fake/bin/gh";
+// Every fixture file is "now" in real time; the cleanup runs after the idle time.
+const NOW = Date.now() + 31 * 24 * HOUR;
 // Live settings and empty, readable app-session and history folders, so the
 // rules may delete; rules-proof.test.mjs covers preview and the records.
 const LIVE = { preview: false, lowMarkPct: 20, repoRoots: [] };
@@ -92,26 +70,16 @@ const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 /**
  * The injected exec: lsof answers from `cwds` / `openFiles` (or throws when
- * set to null), ps with no process, gh from `prs[branch]` for merged pull
- * requests (an array, or "fail") and with none open unless it fails, and git
- * and du run for real.
+ * set to null), ps from `ps`, and git and du run for real.
  */
-function fakeExec({ cwds = [], openFiles = [], prs = {}, ps = "" } = {}) {
+function fakeExec({ cwds = [], openFiles = [], ps = "" } = {}) {
 	return async (cmd, args, opts) => {
 		if (cmd === LSOF_BIN) {
-			const cwdPass = args.includes("cwd");
-			const list = cwdPass ? cwds : openFiles;
+			const list = args.includes("cwd") ? cwds : openFiles;
 			if (list === null) throw new Error("lsof failed");
 			return { stdout: list.map((p, i) => `p${100 + i}\nn${p}`).join("\n") };
 		}
 		if (cmd === PS_BIN) return { stdout: ps };
-		if (cmd === FAKE_GH) {
-			const branch = args[args.indexOf("--head") + 1];
-			const isOpen = args[args.indexOf("--state") + 1] === "open";
-			const rows = isOpen && prs[branch] !== "fail" ? [] : prs[branch];
-			if (rows === "fail" || rows === undefined) throw new Error("gh: not logged in");
-			return { stdout: JSON.stringify(rows) };
-		}
 		return execFileP(cmd, args, opts);
 	};
 }
@@ -162,19 +130,16 @@ function repoFixture(home) {
 	sh(repo, "commit", "-q", "-m", "init");
 	const wtRoot = join(repo, ".claude", "worktrees");
 	mkdirSync(wtRoot, { recursive: true });
-	const prs = {};
-	const wt = (name, { branch = `claude/${name}`, merged = true, detached = false } = {}) => {
+	const wt = (name, { branch = `claude/${name}`, detached = false } = {}) => {
 		const path = join(wtRoot, name);
 		if (detached) sh(repo, "worktree", "add", "-q", "--detach", path, "trunk");
 		else sh(repo, "worktree", "add", "-q", "-b", branch, path, "trunk");
 		writeFileSync(join(path, `${name}.txt`), `${name}\n`);
 		sh(path, "add", ".");
 		sh(path, "commit", "-q", "-m", name);
-		const head = sh(path, "rev-parse", "HEAD");
-		if (merged && !detached) prs[branch] = [{ number: 1000 + Object.keys(prs).length, mergedAt: "2026-10-01T00:00:00Z", headRefOid: head }];
-		return { path, branch, head };
+		return { path, branch };
 	};
-	const fx = { repo, wtRoot, prs };
+	const fx = { repo, wtRoot };
 	fx.done = wt("done");
 	// Merged into the local default branch too, so `git branch -d` may take it.
 	sh(repo, "merge", "-q", "--ff-only", fx.done.branch);
@@ -201,20 +166,9 @@ function repoFixture(home) {
 	writeFileSync(join(fx.ignoredDeep.path, "pkg", "coverage", "keep.log"), "keep me\n");
 	fx.detached = wt("detached", { detached: true });
 	fx.defaultBranch = wt("default-branch", { branch: "main" });
-	fx.beyond = wt("beyond");
-	prs[fx.beyond.branch][0].headRefOid = sh(fx.beyond.path, "rev-parse", "HEAD~1");
-	fx.ghFail = wt("gh-fail");
-	prs[fx.ghFail.branch] = "fail";
-	fx.twoPrs = wt("two-prs");
-	prs[fx.twoPrs.branch].push({ ...prs[fx.twoPrs.branch][0], number: 9 });
-	fx.noPrs = wt("no-prs");
-	prs[fx.noPrs.branch] = [];
-	fx.noMergedAt = wt("no-merged-at");
-	prs[fx.noMergedAt.branch][0].mergedAt = null;
 	fx.live = wt("live");
 	fx.young = wt("young");
 	makeYoung(join(fx.young.path, "young.txt"));
-	makeAncient(fx.leased.path);
 	fx.registry = join(home, "git-worktrees.json");
 	writeFileSync(
 		fx.registry,
@@ -229,27 +183,19 @@ function repoFixture(home) {
 	return fx;
 }
 
+// Session folders under one project folder: idle ones, a running and a paused session's, a fresh one and a link.
 function scratchFixture(root, fx) {
 	const scratch = join(root, "claude-scratch");
-	mkdirSync(scratch);
+	const project = join(scratch, claudeScratchName(fx.repo));
+	mkdirSync(project, { recursive: true });
 	const dir = (name) => {
-		const p = join(scratch, name);
+		const p = join(project, name);
 		mkdirSync(join(p, "tasks"), { recursive: true });
 		writeFileSync(join(p, "tasks", "out.txt"), "x");
 		return p;
 	};
-	const s = {
-		scratch,
-		gone: dir(claudeScratchName(join(fx.wtRoot, "long-gone-1a2b3c"))),
-		goneYoung: dir(claudeScratchName(join(fx.wtRoot, "recently-gone"))),
-		liveCopy: dir(claudeScratchName(fx.leased.path)),
-		liveSub: dir(claudeScratchName(join(fx.locked.path, "subfolder"))),
-		unrelated: dir(claudeScratchName(join(root, "somewhere-else"))),
-		doneCopy: dir(claudeScratchName(fx.done.path)),
-		link: join(scratch, claudeScratchName(join(fx.wtRoot, "linked-gone"))),
-	};
-	for (const k of ["gone", "liveCopy", "liveSub", "unrelated", "doneCopy"]) makeAncient(s[k]);
-	makeYoung(join(s.goneYoung, "tasks", "out.txt"));
+	const s = { scratch, gone: dir("gone"), archived: dir("archived"), running: dir("running"), paused: dir("paused"), fresh: dir("fresh"), link: join(project, "linked") };
+	makeYoung(join(s.fresh, "tasks", "out.txt"));
 	symlinkSync(fx.repo, s.link);
 	return s;
 }
@@ -261,11 +207,16 @@ async function fullRun({ lsofCwds, lsofOpen, registry, gitConfig, setup, ps, wra
 	if (gitConfig) sh(repo.repo, "config", ...gitConfig);
 	setup?.(repo);
 	const scratch = scratchFixture(root, repo);
+	const records = recordDirs(root);
+	writeFileSync(join(records.sessionsDir, "a.json"), JSON.stringify({ cliSessionId: "archived", cwd: join(root, "a"), isArchived: true }));
+	writeFileSync(join(records.sessionsDir, "p.json"), JSON.stringify({ cliSessionId: "paused", cwd: join(root, "p"), isArchived: false }));
+	const headlessDir = join(root, "headless");
+	mkdirSync(headlessDir);
+	writeFileSync(join(headlessDir, "1.json"), JSON.stringify({ pid: process.pid, sessionId: "running", cwd: join(root, "r"), entrypoint: "sdk-cli" }));
 	const exec = wrap(
 		fakeExec({
 			cwds: lsofCwds === undefined ? [repo.live.path] : lsofCwds,
 			openFiles: lsofOpen === undefined ? [join(chrome.open, "Google Chrome.app.bundle", "binary"), "/usr/lib/dyld"] : lsofOpen,
-			prs: repo.prs,
 			ps,
 		}),
 	);
@@ -279,7 +230,6 @@ async function fullRun({ lsofCwds, lsofOpen, registry, gitConfig, setup, ps, wra
 			vmRoots: [],
 			chromeRootRe: chrome.rootRe,
 			registryPath: registry ?? repo.registry,
-			gh: FAKE_GH,
 			home: root,
 			scratchRoot: scratch.scratch,
 			settings: LIVE,
@@ -287,81 +237,12 @@ async function fullRun({ lsofCwds, lsofOpen, registry, gitConfig, setup, ps, wra
 			statfsImpl: () => ({ bavail: 90, blocks: 100, bsize: 1024 ** 3 }),
 			uvBin: null,
 			playwrightRoot: null,
-			...recordDirs(root),
+			headlessDir,
+			cacheDir: join(root, "cache"),
+			...records,
 		},
 	});
 	return { root, chrome, repo, scratch, result };
-}
-
-// Two repositories under a code folder, neither named by the app registry: the
-// first holds a clean pushed copy, a dirty one, one with an unpushed commit and
-// one the app owns; the second (a level deeper) holds one clean pushed copy.
-function codeFolderFixture(root) {
-	const codeRoot = join(root, "code");
-	const makeRepo = (rel, names) => {
-		const repo = join(codeRoot, rel);
-		mkdirSync(repo, { recursive: true });
-		const remote = join(root, "remotes", `${rel.replace(/\//g, "-")}.git`);
-		mkdirSync(remote, { recursive: true });
-		execFileSync("git", ["init", "-q", "--bare", remote]);
-		sh(repo, "init", "-q", "-b", "trunk");
-		writeFileSync(join(repo, "a.txt"), "a\n");
-		sh(repo, "add", ".");
-		sh(repo, "commit", "-q", "-m", "init");
-		sh(repo, "remote", "add", "origin", remote);
-		sh(repo, "push", "-q", "origin", "trunk");
-		const wtRoot = join(repo, ".claude", "worktrees");
-		mkdirSync(wtRoot, { recursive: true });
-		const out = { repo };
-		for (const name of names) {
-			const path = join(wtRoot, name);
-			sh(repo, "worktree", "add", "-q", "-b", `claude/${name}`, path, "trunk");
-			writeFileSync(join(path, `${name}.txt`), `${name}\n`);
-			sh(path, "add", ".");
-			sh(path, "commit", "-q", "-m", name);
-			if (name !== "unpushed") sh(repo, "push", "-q", "origin", `claude/${name}`);
-			out[name] = { path, branch: `claude/${name}` };
-		}
-		if (out.dirty) writeFileSync(join(out.dirty.path, "a.txt"), "changed\n");
-		return out;
-	};
-	const app = makeRepo("app", ["clean", "dirty", "unpushed", "owned"]);
-	const other = makeRepo("group/other", ["clean"]);
-	const registry = join(root, "code-registry.json");
-	writeFileSync(registry, JSON.stringify({ schemaVersion: 2, worktrees: { owned: { name: "owned", path: app.owned.path, leasedBy: "local_1", baseRepo: app.repo } } }));
-	return { codeRoot, app, other, registry };
-}
-
-// Space is low and gh finds no merged pull request for any copy, so a clean
-// copy with every commit on its live remote goes by the low-space rule.
-async function codeFolderRun({ registry, ghCalls = [] } = {}) {
-	const root = base();
-	const fx = codeFolderFixture(root);
-	const prs = Object.fromEntries(["clean", "dirty", "unpushed", "owned"].map((n) => [`claude/${n}`, []]));
-	const inner = fakeExec({ prs });
-	const result = await runLeftoversCleanup({
-		apply: true,
-		now: NOW,
-		volume: root,
-		deps: {
-			execImpl: (cmd, args, opts) => {
-				if (cmd === FAKE_GH) ghCalls.push(`${opts?.cwd} ${args[args.indexOf("--head") + 1]} ${args[args.indexOf("--state") + 1]}`);
-				return inner(cmd, args, opts);
-			},
-			chromeRoots: [],
-			vmRoots: [],
-			registryPath: registry ?? fx.registry,
-			gh: FAKE_GH,
-			home: root,
-			scratchRoot: join(root, "no-scratch"),
-			settings: { ...LIVE, repoRoots: [fx.codeRoot] },
-			statfsImpl: () => ({ bavail: 5, blocks: 100, bsize: 1024 ** 3 }),
-			uvBin: null,
-			playwrightRoot: null,
-			...recordDirs(root),
-		},
-	});
-	return { root, fx, result };
 }
 
 const branchExists = (repo, branch) => {
@@ -409,18 +290,19 @@ test("Chrome: the real pattern accepts a macOS temp root and refuses others", ()
 	}
 });
 
-test("repo: a merged, clean, unowned copy with only caches ignored is removed, however young, and its branch kept", () => {
+test("repo: a clean, unowned, idle copy with only caches ignored is removed and its branch kept", () => {
 	assert(!existsSync(main.repo.done.path), "done copy still on disk");
 	assert(!existsSync(main.repo.young.path), "young copy still on disk");
 	assert(branchExists(main.repo.repo, main.repo.done.branch), "branch deleted");
 	assert(main.result.repos.removed.length === 2, `removed ${main.result.repos.removed.map((r) => r.path)}`);
 });
-for (const k of ["leased", "pooled", "locked", "dirty", "untracked", "ignored", "ignoredBuild", "detached", "defaultBranch", "beyond", "ghFail", "twoPrs", "live"]) {
+for (const k of ["leased", "pooled", "locked", "dirty", "untracked", "ignored", "ignoredBuild", "ignoredDeep", "defaultBranch", "live"]) {
 	test(`repo: keeps ${k}`, () => {
 		assert(existsSync(join(main.repo[k].path, ".git")), `${k} copy removed`);
-		if (k !== "detached") assert(branchExists(main.repo.repo, main.repo[k].branch), `${k} branch deleted`);
+		assert(branchExists(main.repo.repo, main.repo[k].branch), `${k} branch deleted`);
 	});
 }
+test("repo: a detached copy no ref holds stays", () => assert(existsSync(join(main.repo.detached.path, ".git")), "detached copy removed"));
 // Every import the session-start script reaches must be a Node built-in or a
 // repo file: it runs from session copies that have no packages installed yet,
 // where one bare package import crashed it before it could do anything.
@@ -441,22 +323,13 @@ test("the session-start script loads with no installed packages", () => {
 	walk(realpathSync(fileURLToPath(new URL("../scripts/claude-leftovers-cleanup.mjs", import.meta.url))));
 	assert(bare.length === 0, bare.join("; "));
 });
-const keptReason = (k) => main.result.repos.kept.find((c) => c.path === main.repo[k].path)?.reason;
-test("repo: zero merged pull requests keeps an unpushed copy, and the reason says so", () => {
-	assert(existsSync(join(main.repo.noPrs.path, ".git")) && branchExists(main.repo.repo, main.repo.noPrs.branch), "no-prs copy removed");
-	assert(/^no merged pull request/.test(keptReason("noPrs")), String(keptReason("noPrs")));
-});
-test("repo: one merged pull request with no usable merge time keeps the copy", () => {
-	assert(existsSync(join(main.repo.noMergedAt.path, ".git")) && branchExists(main.repo.repo, main.repo.noMergedAt.branch), "no-merged-at copy removed");
-	assert(keptReason("noMergedAt") === "commits beyond the merged pull request", String(keptReason("noMergedAt")));
-});
 test("repo: the main checkout stays", () => assert(existsSync(join(main.repo.repo, ".git")), "main checkout gone"));
-test("repo: a gh failure is named in the summary", () => assert(/gh failed/.test(summaryLine(main.result)), summaryLine(main.result)));
 
-test("scratch: a gone copy's old folder is removed", () => assert(!existsSync(main.scratch.gone), "gone scratch still on disk"));
-test("scratch: the just-removed copy's folder is removed too", () => assert(!existsSync(main.scratch.doneCopy), "doneCopy still on disk"));
-test("scratch: a gone copy's young folder is removed", () => assert(!existsSync(main.scratch.goneYoung), "goneYoung still on disk"));
-for (const k of ["liveCopy", "liveSub", "unrelated", "link"]) {
+test("scratch: an idle folder no session owns, and an archived session's, are removed", () => {
+	assert(!existsSync(main.scratch.gone), "unowned scratch still on disk");
+	assert(!existsSync(main.scratch.archived), "archived scratch still on disk");
+});
+for (const k of ["running", "paused", "fresh", "link"]) {
 	test(`scratch: keeps ${k}`, () => assert(existsSync(main.scratch[k]), `${k} removed`));
 }
 test("scratch: a symlink's target is untouched", () => assert(existsSync(join(main.repo.repo, ".git")), "symlink target touched"));
@@ -478,10 +351,9 @@ test("lsof failing for working directories keeps every repo copy", async () => {
 	const r = await fullRun({ lsofCwds: null });
 	assert(existsSync(r.repo.done.path), "done copy removed without liveness");
 });
-test("a missing registry turns the repo and scratch rules off", async () => {
+test("a missing registry turns the repo rules off", async () => {
 	const r = await fullRun({ registry: "/nonexistent/git-worktrees.json" });
 	assert(existsSync(r.repo.done.path), "done copy removed with no registry");
-	assert(existsSync(r.scratch.gone), "scratch removed with no registry");
 	assert(/no readable app worktree registry/.test(r.result.repos.skipped), r.result.repos.skipped);
 });
 test("an unknown registry schema turns the repo rule off", async () => {
@@ -489,7 +361,7 @@ test("an unknown registry schema turns the repo rule off", async () => {
 	const reg = join(root, "reg.json");
 	writeFileSync(reg, JSON.stringify({ schemaVersion: 3, worktrees: {} }));
 	const r = await fullRun({ registry: reg });
-	assert(existsSync(r.repo.done.path), "done copy removed under unknown schema");
+	assert(existsSync(r.repo.done.path) && existsSync(r.scratch.gone), "removed under unknown schema");
 });
 
 // ─── one git status per copy, on any git config ─────────────────────────────
@@ -546,41 +418,7 @@ test("a done copy whose only ignored entries are caches under folder names with 
 	assert(!existsSync(r.repo.done.path), `done copy kept: ${JSON.stringify(r.result.repos.kept.filter((k) => k.path === r.repo.done.path))}`);
 });
 
-// ─── code-folder sweep ──────────────────────────────────────────────────────
-
-const codeGhCalls = [];
-const code = await codeFolderRun({ ghCalls: codeGhCalls });
-
-test("code folder: each copy's pull requests are looked up once per look, though the low-space and usual rules both ask", () => {
-	const count = (branch, state) => codeGhCalls.filter((c) => c.endsWith(` ${branch} ${state}`) && /[\\/]code[\\/]app $/.test(c.slice(0, -`${branch} ${state}`.length))).length;
-	// A kept copy reaches both rules and is looked up once; a removed copy once more in the fresh look before its delete.
-	assert(count("claude/unpushed", "open") === 1 && count("claude/unpushed", "merged") === 1, codeGhCalls.join("\n"));
-	assert(count("claude/clean", "open") === 2 && count("claude/clean", "merged") === 2, codeGhCalls.join("\n"));
-});
-
-test("code folder: a clean, pushed copy is removed with no merged pull request when space is low", () => {
-	assert(!existsSync(code.fx.app.clean.path), "clean pushed copy still on disk");
-	assert(!existsSync(code.fx.other.clean.path), "clean pushed copy two levels down still on disk");
-});
-for (const k of ["dirty", "unpushed", "owned"]) {
-	test(`code folder: keeps ${k}`, () => {
-		assert(existsSync(join(code.fx.app[k].path, ".git")), `${k} copy removed`);
-		assert(branchExists(code.fx.app.repo, code.fx.app[k].branch), `${k} branch deleted`);
-	});
-}
-test("code folder: the summary line counts removed and kept per repository and lists the dirty copies", () => {
-	const line = summaryLine(code.result);
-	assert(line.includes("app 1 removed, 3 kept (dirty: dirty)"), line);
-	assert(line.includes("other 1 removed, 0 kept"), line);
-	assert(!line.includes("\n"), "summary is not one line");
-});
-test("code folder: an unreadable app registry keeps every copy", async () => {
-	const r = await codeFolderRun({ registry: "/nonexistent/git-worktrees.json" });
-	assert(existsSync(r.fx.app.clean.path), "clean copy removed without the registry check");
-	assert(/registry/.test(r.result.codeFolder.skipped), String(r.result.codeFolder.skipped));
-});
-
-// ─── Chrome roots, gh, scratch, largest folders ─────────────────────────────
+// ─── Chrome roots, scratch, largest folders ─────────────────────────────
 
 test("the Chrome roots come from the user temp folder's parent", () => {
 	const roots = chromeCopyRoots({ execFileSyncImpl: () => "/private/var/folders/ab/xyz/T/\n" });
@@ -588,12 +426,8 @@ test("the Chrome roots come from the user temp folder's parent", () => {
 	assert(roots.join("|") === `${join(x, "com.google.Chrome.code_sign_clone")}|${join(x, "org.chromium.Chromium.code_sign_clone")}`, roots.join("|"));
 	assert(chromeCopyRoots({ execFileSyncImpl: () => { throw new Error("no getconf"); } }).length === 0, "getconf failure must give no roots");
 });
-test("gh is found by absolute path only", () => {
-	assert(findGh({ existsSyncImpl: (p) => p === "/usr/local/bin/gh" }) === "/usr/local/bin/gh", "gh not found");
-	assert(findGh({ existsSyncImpl: () => false }) === null, "gh invented");
-});
 test("a missing scratch folder skips the scratch rule", async () => {
-	const r = await sweepScratch({ scratchRoot: "/nonexistent/claude-0", repos: [] });
+	const r = await sweepScratch({ scratchRoot: "/nonexistent/claude-0" });
 	assert(r.skipped === "no scratch folder" && r.removed.length === 0, JSON.stringify(r));
 });
 test("the largest-folders scan returns the top three of a code folder's top level", async () => {

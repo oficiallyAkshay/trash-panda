@@ -27,7 +27,7 @@ import { linkSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } 
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { CLASSES, CLEANUP_RULES, diskSpace, formatGb, GB, formatSize, isCriticalSpace, isLowSpace, runLeftoversCleanup, SPOTLIGHT_ADVICE, summaryLine } from "./claude-leftovers.mjs";
+import { CLASSES, CLEANUP_RULES, diskSpace, formatGb, GB, formatSize, isCriticalSpace, isLowSpace, runLeftoversCleanup, summaryLine } from "./claude-leftovers.mjs";
 import { afterRun } from "./metrics.mjs";
 import { isAlive as isProcessAlive } from "./rebuildables.mjs";
 import { appendRecord, recordCrossings, recordError, runDetails, skippedRules } from "./records.mjs";
@@ -81,11 +81,6 @@ export function lowSpaceNote({ disk, freedBytes, preview, largest, home = homedi
 
 // A folder name loses its control characters, and the home folder's path is `~`.
 const shortName = (p, home) => (isInside(p, home) ? `~${p.slice(home.length)}` : p).replace(/\p{Cc}+/gu, " ").slice(-60);
-
-/** The notification for a folder of `repoRoots` whose code Spotlight indexes. */
-export function spotlightNote({ path, count, home = homedir() }) {
-	return { title: "Spotlight is indexing your code", body: `${shortName(path, home)}: ${count} code files indexed; ${SPOTLIGHT_ADVICE}.` };
-}
 
 // ── state ───────────────────────────────────────────────────────────────────
 
@@ -470,9 +465,7 @@ async function runLocked({ dir, by, only, limit, session, report, runImpl, now, 
 	// The largest folders are sized at most once a day; the last sizes outlive a recovery.
 	const { sized } = state;
 	const measureLargest = !(Array.isArray(sized?.folders) && now() - Date.parse(sized.at) < DAY_MS);
-	// Spotlight is asked at most once a day, whatever the free space. A run limited to one class does not ask.
-	const checkSpotlight = only === null && settings.spotlightCheck && settings.repoRoots.length > 0 && !(now() - Date.parse(state.spotlightAt) < DAY_MS);
-	const result = await runImpl(withLimit({ apply, only, lowMarkPct: settings.lowMarkPct, measureLargest, ...(checkSpotlight ? { checkSpotlight } : {}) }, limit));
+	const result = await runImpl(withLimit({ apply, only, lowMarkPct: settings.lowMarkPct, measureLargest }, limit));
 	const disk = diskImpl();
 	recordCrossings(dir, { disk, settings, now: now() });
 	const critical = isCriticalSpace(disk, settings.criticalMarkPct);
@@ -501,11 +494,8 @@ async function runLocked({ dir, by, only, limit, session, report, runImpl, now, 
 	if (!low) delete state.notifiedAt;
 	const alert = low && only === null && settings.notify && !(now() - Date.parse(state.notifiedAt) < DAY_MS);
 	if (alert) state.notifiedAt = new Date(now()).toISOString();
-	if (checkSpotlight) state.spotlightAt = startedAt;
 	writeState(dir, state);
 	const notes = alert ? [lowSpaceNote({ disk, freedBytes: last.freedBytes, preview: settings.preview, largest })] : [];
-	// The answer is asked once a day, so each folder is told at most once a day.
-	if (checkSpotlight && settings.notify) notes.push(...(result.spotlight ?? []).map((f) => spotlightNote(f)));
 	for (const note of notes) {
 		try {
 			await notifyImpl(note);

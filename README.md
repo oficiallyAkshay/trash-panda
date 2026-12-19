@@ -14,17 +14,16 @@ first and deletes nothing until you tell it to.
 
 ## What it clears
 
-- **Finished worktrees.** Claude's repo copies under a repository's `.claude/worktrees/`, once
-  their work is safe elsewhere, and git's records of those copies once their folder is gone (a repository with any
-  other dead record is left alone).
-- **Other idle worktrees.** A linked worktree of those repositories anywhere else, once nothing in it
-  changed for 30 days, it is clean, unused and unlocked, and the live remote has every commit.
+- **Finished worktrees.** A linked worktree, once its session is over, or no session owns it and nothing in
+  it changed for 30 days, and it is clean, unused and unlocked. The repository keeps its branch and commits,
+  so no network is needed. Also git's records of Claude's repo copies once their folder is gone (a repository
+  with any other dead record is left alone).
 - **Developer caches**, only under the low mark: npm's, Go's build cache, SwiftPM's and Xcode's
   DerivedData, when nothing uses them. They download or build again.
 - **Rebuildable folders.** `node_modules` and Swift `.build` inside a linked worktree, when git
   ignores them and the package file and lockfile are committed and unchanged.
-- **Ended sessions' scratch.** A session's scratch folder once its repo copy is gone and nothing
-  uses it, and only after its session is archived or its history is gone.
+- **Ended sessions' scratch.** A session's scratch folder once the session is over or no session owns it,
+  nothing in it changed for 30 days, nothing uses it and no git checkout inside holds unsaved work.
 - **Test folders and package caches**, only inside the folders you list (`testDirs` and
   `moduleCacheDirs`). Nothing is listed by default.
 - **Chrome's temporary copies**, which Chrome leaves in the macOS temporary folder.
@@ -38,23 +37,19 @@ first and deletes nothing until you tell it to.
 
 ## How it stays safe
 
-- **Proof, not age.** No rule waits for something to get old. An item goes only when a check
-  proves it is finished, and something made a minute ago can go once it is proven. There are two
-  exceptions, where time is one more guard: the temp folder (6 hours old for the entries you list,
-  30 days idle for others), because a name cannot prove that an entry is finished, and worktrees
-  outside `.claude/worktrees/` (30 days idle), because you may have made one by hand.
+- **Proof first.** An item goes only when a check proves it is finished. Time is one more guard where proof
+  is weaker: the temp folder (6 hours old for the entries you list, 30 days idle for others), scratch folders
+  (30 days idle) and worktrees no session owns (30 days idle).
+- **Over, not only quiet.** A desktop app session that is not archived is paused, so its folders stay. A
+  headless session is over when its process is gone. Another tool can answer for its own sessions with a
+  command in `ownerCommands`.
 - **When in doubt, it keeps.** It keeps anything in use, unfinished, locked or unclear: a folder a
-  process works in or has a file open in, uncommitted or unpushed work, an open pull request, a
-  locked worktree. A check that fails, or a record it cannot read, keeps every item it could name.
-- **It checks again just before each delete**, GitHub included. Any change keeps the item.
+  process works in or has a file open in, uncommitted work, a commit nothing else holds, a locked worktree.
+  A check that fails, or a record it cannot read, keeps every item it could name.
+- **It checks again just before each delete.** Any change keeps the item.
 - **What it never deletes:** a branch, a main checkout, Docker data, a backup, a live browser
   profile, a model, an archive, app data or session history. A worktree goes only through git's
-  own worktree removal: never unlocked, and its branch stays. It is forced only under the low mark,
-  for a merged worktree with no change to a tracked file, to drop its untracked files.
-- **Low disk frees merged worktrees.** Under the low mark, a worktree whose work is in the default
-  branch or in one merged pull request goes even when it has untracked files, is detached or the
-  app's registry names it. A process inside, a change to a tracked file, a lock, an open session
-  or a nested repository still keeps it.
+  own worktree removal: never forced, never unlocked, and its branch stays.
 
 ## Preview first
 
@@ -65,7 +60,7 @@ preview back on and is named in the summary.
 
 ## How it runs
 
-- **Three triggers**, each with its own switch: low disk, a schedule (once an hour by default) and
+- **Three triggers**, each with its own switch: low disk, a schedule (every 15 minutes by default) and
   the start of a Claude session. With one off, the others still work. Each starts a cleanup every
   time it fires, whatever the last run freed. Only one cleanup runs at a time.
 - **Two marks.** Free space under the low mark (20% by default) starts a cleanup. Under the
@@ -73,8 +68,6 @@ preview back on and is named in the summary.
   script of yours runs once for each fall, with a time limit.
 - **Safe Claude settings.** Setup lets new Claude worktrees share a repository's `node_modules`,
   only where every safety check passes, and never changes a value you set.
-- **Spotlight and your code.** On macOS, once a day, it says when Spotlight indexes code under your
-  `repoRoots`, and where to exclude it. It never changes the setting. `spotlightCheck` turns it off.
 - **It tells you when it is stuck.** When a run leaves free space under the low mark, you get one
   notification with the biggest folders left, then at most one a day. `notify` turns it off.
 - **A screen.** `trash-panda watch` shows free space against both marks, the cleanup in progress,
@@ -138,7 +131,7 @@ setting, it deletes transcripts, tool results, plans, shell snapshots and simila
 work. When a `--worktree` session ends with nothing in its worktree, it removes the worktree or
 asks first.
 
-Its sweep leaves a worktree that holds commits, even after a merged pull request carries them,
+Its sweep leaves a worktree that holds commits, even once its session is over,
 and it does not clear the `node_modules` and `.build` inside a kept worktree, git's records of
 deleted worktrees, test folders, package caches, Chrome's copies, `uv` downloads or old
 Playwright builds. trash-panda clears those, by proof, on low disk, a schedule and session start.

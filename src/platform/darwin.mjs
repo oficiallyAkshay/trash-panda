@@ -28,7 +28,6 @@ export const TOP_BIN = "/usr/bin/top";
 const DU_BIN = "/usr/bin/du";
 const NICE_BIN = "/usr/bin/nice";
 const OSASCRIPT_BIN = "/usr/bin/osascript";
-const MDFIND_BIN = "/usr/bin/mdfind";
 const GETCONF_BIN = "/usr/bin/getconf";
 const LAUNCHCTL_BIN = "/bin/launchctl";
 const SW_VERS_BIN = "/usr/bin/sw_vers";
@@ -51,13 +50,14 @@ export const worktreeRegistryPath = (home = homedir()) => join(home, APP_SUPPORT
 // Claude's history folders, one per working directory.
 export const appSessionsDir = join(homedir(), APP_SUPPORT, "Claude/claude-code-sessions");
 export const historyDir = join(homedir(), ".claude/projects");
+export const headlessSessionsDir = join(homedir(), ".claude/sessions");
 export const playwrightRoot = join(homedir(), "Library/Caches/ms-playwright");
 /** Caches that download or build again (the developer-cache rule). */
 export const devCacheDirs = [".npm/_cacache", "Library/Caches/go-build", "Library/Caches/org.swift.swiftpm", "Library/Developer/Xcode/DerivedData"].map((p) => join(homedir(), p));
 /** Where the Mac app may be installed. */
 export const appDirs = (home = homedir()) => ["/Applications", join(home, "Applications")];
-/** Claude's scratch root for this user. */
-export const scratchRoot = () => `/private/tmp/claude-${userId()}`;
+/** Claude's scratch root for this user: `claude-<uid>` in CLAUDE_CODE_TMPDIR, else in /private/tmp. */
+export const scratchRoot = (env = process.env) => `${env.CLAUDE_CODE_TMPDIR || "/private/tmp"}/claude-${userId()}`;
 // Folders the system or npx empties; a job that points into one stops when it is cleaned.
 export const tempRoots = () => ["/tmp", "/private/tmp", "/var/folders", "/private/var/folders"];
 
@@ -82,12 +82,7 @@ export function killGroup(pid, killImpl = process.kill) {
 }
 
 // Absolute, because a detached session-start process may have no PATH to it.
-const GH_CANDIDATES = [join(homedir(), ".local/bin/gh"), "/opt/homebrew/bin/gh", "/usr/local/bin/gh", "/usr/bin/gh"];
 const UV_CANDIDATES = [join(homedir(), ".local/bin/uv"), join(homedir(), ".cargo/bin/uv"), "/opt/homebrew/bin/uv", "/usr/local/bin/uv"];
-
-export function findGh({ existsSyncImpl = existsSync } = {}) {
-	return GH_CANDIDATES.find((p) => existsSyncImpl(p)) ?? null;
-}
 
 export function findUv({ existsSyncImpl = existsSync } = {}) {
 	return UV_CANDIDATES.find((p) => existsSyncImpl(p)) ?? null;
@@ -274,21 +269,6 @@ export async function fseventsdMb({ execImpl = execFileP } = {}) {
 export function osVersion({ execImpl = execFileSync, timeout } = {}) {
 	try {
 		return String(execImpl(SW_VERS_BIN, ["-productVersion"], { encoding: "utf8", timeout, stdio: ["ignore", "pipe", "ignore"] })).trim();
-	} catch {
-		return null;
-	}
-}
-
-// ── Spotlight ───────────────────────────────────────────────────────────────
-
-const CODE_QUERY = ["mjs", "ts", "py", "js", "swift"].map((e) => `kMDItemFSName == "*.${e}"`).join(" || ");
-
-/** How many code files under `dir` Spotlight holds in its index, or null when mdfind cannot say. Reads only, at low priority. */
-export async function indexedCodeFiles(dir, { execImpl = execFileP } = {}) {
-	try {
-		const { stdout } = await execImpl(NICE_BIN, ["-n", "19", MDFIND_BIN, "-count", "-onlyin", dir, CODE_QUERY], { timeout: 60_000 });
-		const n = Number.parseInt(String(stdout).trim(), 10);
-		return Number.isInteger(n) && n >= 0 ? n : null;
 	} catch {
 		return null;
 	}

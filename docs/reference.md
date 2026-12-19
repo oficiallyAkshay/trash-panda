@@ -35,8 +35,8 @@ On a system trash-panda does not support (any but macOS, Linux and Windows), eve
 | Class | What it cleans |
 |---|---|
 | `chrome` | Copies of Chrome left in the macOS temporary folder |
-| `worktrees` | Finished Claude repo copies, git records of those copies whose folder is gone, and [other idle worktrees](#worktrees-outside-claudeworktrees) |
-| `scratch` | Claude scratch folders of copies that are gone |
+| `worktrees` | [Linked worktrees](#worktrees) whose session is over, or that no session owns and are idle, and git records of Claude repo copies whose folder is gone |
+| `scratch` | [Scratch folders](#scratch-folders) of sessions that are over, or that no session owns |
 | `rebuildables` | `node_modules` and Swift `.build` folders in linked worktrees that can be rebuilt |
 | `tests` | Test folders in the folders `testDirs` lists |
 | `caches` | Unused shared package caches in the folders `moduleCacheDirs` lists |
@@ -49,20 +49,42 @@ On a system trash-panda does not support (any but macOS, Linux and Windows), eve
 A folder that holds a mounted disk or share is not removed. Repo copies are not checked for this:
 `git worktree remove` deletes them.
 
-A scratch folder stays when a git copy inside it has a local change, an ignored file outside the
-caches, or a commit on any ref (stash included) that no remote outside the scratch folders holds.
-
 A run with `--only` never moves the schedule.
 
-### Worktrees outside `.claude/worktrees`
+### Sessions and owner readers
 
-In the repositories the worktree rules visit (those the app's registry names and those under `repoRoots`,
-each with a `.claude/worktrees` folder), every other linked worktree that `git worktree list` names is judged
-too, wherever it is; the main checkout never is. It goes only when nothing inside it changed for 30 days, the
-app's registry and no unarchived session names it, git does not lock it, nothing uses it, it has no changed,
-untracked or unknown ignored file, no nested repository and no link out, a live remote has every commit (a
-detached HEAD is fine then) and, when `gh` is there, its branch has no open pull request. It goes with `git
-worktree remove`, never forced, and its branch stays. `worktreesAnywhere: false` turns this off.
+Whether a worktree's or a scratch folder's session is over is asked of owner readers. Each answers `yes`,
+`no` or `not mine` for one folder. One `no` keeps it. A reader that fails, or a record it cannot read, keeps
+it too. A folder every reader calls `not mine` also needs 30 days with nothing changed inside.
+
+| Reader | Over (`yes`) | Not over (`no`) |
+|---|---|---|
+| The Claude desktop app's session records | the session is archived or deleted | it is not archived (also when no process runs: it is paused), or the app's worktree registry names the folder |
+| Headless sessions (`~/.claude/sessions/<pid>.json`) | a headless session's process is gone | the process of any session in the folder runs |
+| `ownerCommands` | the command prints `yes` | the command prints `no` |
+
+An owner command gets the folder's path as its last argument and the session id, when known, in
+`TRASH_PANDA_SESSION_ID`, has 10 seconds, and prints `yes`, `no` or `not mine`. Anything else keeps the folder.
+
+### Worktrees
+
+The worktree rules visit the repositories the app's registry names and those under `repoRoots`, and judge
+every linked worktree that `git worktree list` names, wherever it is; the main checkout never is. A worktree
+goes when its session is over, or no session owns it and nothing inside changed for 30 days, and: git does not
+lock it; nothing uses it; it is not on the default branch; no git operation is half done; it has no changed,
+untracked or unknown ignored file, no nested repository and no link out. A detached HEAD must be held by a
+branch, a tag or a remote-tracking ref. The repository keeps the branch and its commits, so no remote is asked
+and nothing needs the network. It goes with `git worktree remove`, never forced.
+`worktreesAnywhere: false` limits the rules to `.claude/worktrees`.
+
+### Scratch folders
+
+Each session folder under Claude's scratch folder (`claude-<uid>`, in `/private/tmp` or `CLAUDE_CODE_TMPDIR`)
+is judged by its session, with or without a repo copy inside. It goes when the session is over or no session
+owns it, nothing inside changed for 30 days, nothing uses it, and no git checkout inside holds unsaved work: a
+local change, an ignored file outside the caches, a stash, a half-done operation, or, for a full clone, a
+commit on any ref that its remote lacks. The remote is asked with plain `git`, last, and only for a folder that
+would otherwise go. Other files in the scratch folder are left alone.
 
 ### `--by`
 
@@ -82,6 +104,7 @@ All files are in `~/.trash-panda/`.
 | `events.jsonl` | trash-panda, one line each time free space goes under a mark or comes back | [each crossing](#historyjsonl-and-eventsjsonl) |
 | `errors.jsonl` | trash-panda, one line each time a tick, a start or a cleanup failed | `at`, `command`, `message` |
 | `tick.log` | launchd | what Node itself printed when a tick could not run; empty when all is well |
+| `cache.json` | trash-panda, for itself | what saves the next run work: from each session record only its paths, ids and archived flag, keyed by the file's change time and size; and the verdicts of checkouts that stayed, kept while `HEAD`, the index and the reflog do not change, for at most a day. Every item is checked in full again just before its delete. It can be deleted at any time |
 | `state.json` | trash-panda, for itself | the last finished run's lines and lists: `removed` (in preview, what would go) holds `path`, `reason` and `bytes` (null when not measured) for each item, `kept` at least `path` and `reason`, `skipped` the `rule` and `reason` of each rule left out |
 | `in-charge.json` | another tool only; trash-panda never writes it | the signal that a tool is in charge |
 | `setup.json` | `setup` and `remove` only | the saved command and the values setup changed |
@@ -102,13 +125,14 @@ and preview turns on. Nothing is deleted because of a bad file.
 | `criticalMarkPct` | `10` | Free space below this percent is critical. Always under `lowMarkPct`. |
 | `triggers.lowDisk.on` | `true` | Start when free space is below the low mark. |
 | `triggers.schedule.on` | `true` | Start on a schedule. |
-| `triggers.schedule.everySec` | `3600` | Seconds between scheduled starts (60 to 604800). |
+| `triggers.schedule.everySec` | `900` | Seconds between scheduled starts (60 to 604800). |
 | `triggers.sessionStart.on` | `true` | Start when a new Claude session starts. |
 | `tickSec` | `300` | Seconds between ticks of the launchd job (60 to 86400). |
 | `onCritical` | `null` | A command list, first a full path, to run when space is still critical after a cleanup. |
 | `onCriticalTimeoutSec` | `60` | The script is stopped after this many seconds (1 to 3600). |
 | `repoRoots` | `[]` | Full paths of folders whose repositories are searched for worktrees. |
-| `worktreesAnywhere` | `true` | Also judge [worktrees outside `.claude/worktrees`](#worktrees-outside-claudeworktrees). |
+| `worktreesAnywhere` | `true` | Also judge [worktrees outside `.claude/worktrees`](#worktrees). |
+| `ownerCommands` | `[]` | [Owner commands](#sessions-and-owner-readers): a list of command lists, each starting with a full path. |
 | `devCaches` | `true` | Under the low mark, remove the developer caches of the `devcaches` class. |
 | `testDirs` | `[]` | Folders whose `<pid>-*` children are test folders. |
 | `moduleCacheDirs` | `[]` | Folders whose hash-named children are shared package caches. |
@@ -123,7 +147,6 @@ and preview turns on. Nothing is deleted because of a bad file.
 | `autoUpdate` | `false` | Update by itself, at most once a day. Only the person turns it on. |
 | `metrics` | `false` | Share anonymous metrics, as [telemetry.md](telemetry.md) lists. Only the person turns it on. |
 | `notify` | `true` | Show a notification when a cleanup leaves space low, as [below](#when-space-stays-low). |
-| `spotlightCheck` | `true` | On macOS, once a day, say when Spotlight indexes code files under `repoRoots`, as [below](#spotlight). |
 
 Temp entries run last in a cleanup. An entry stays while a process has a file open in it or it holds a
 `<pid>-*` child of a running process; open files are read once just before each batch, and a failed read stops
@@ -171,14 +194,6 @@ user temp folder. Sizing only reads, one folder at a time, for at most two minut
 hit the limit has `partial: true` and the bytes counted by then. On macOS it runs under `nice`. The list
 (`largest`, each `path` and `bytes`) is in `state.json`, `live.json` and the run's `history.jsonl` line,
 is named in the lines the session-start hook prints, and the report prints it.
-
-### Spotlight
-
-On macOS, at most once a day and whatever the free space, a run without `--only` asks `mdfind` (under `nice`)
-how many code files (`.mjs`, `.ts`, `.py`, `.js`, `.swift`) under each of `repoRoots` Spotlight has indexed. For
-each folder with any, the run summary names it with the count and, unless `notify` is off, one notification says
-to add it under System Settings > Spotlight > Search Privacy. It only reads and changes no system setting.
-`trash-panda config spotlightCheck off` turns it off.
 
 ### `history.jsonl` and `events.jsonl`
 

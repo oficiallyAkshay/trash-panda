@@ -171,7 +171,7 @@ test("only-worktrees-does-not-move-the-schedule", async () => {
 
 	// The cleanup itself skips what is not in the class, whichever class it is.
 	const root = tmp();
-	const base = { apply: false, now: NOW, volume: root, deps: { execImpl: async () => ({ stdout: "" }), chromeRoots: [], vmRoots: [], registryPath: join(root, "none.json"), gh: null, home: root, scratchRoot: join(root, "no-scratch"), settingsPath: join(root, "no-settings.json"), sessionsDir: join(root, "no-sessions"), historyDir: join(root, "no-history"), playwrightRoot: null, uvBin: null } };
+	const base = { apply: false, now: NOW, volume: root, deps: { execImpl: async () => ({ stdout: "" }), chromeRoots: [], vmRoots: [], registryPath: join(root, "none.json"), home: root, scratchRoot: join(root, "no-scratch"), settingsPath: join(root, "no-settings.json"), sessionsDir: join(root, "no-sessions"), historyDir: join(root, "no-history"), playwrightRoot: null, uvBin: null } };
 	const skipped = (r) => ["chrome", "repos", "codeFolder", "scratch"].filter((k) => r[k].skipped === "not in --only");
 	assert.deepEqual(skipped(await L.runLeftoversCleanup({ ...base, only: "chrome" })), ["repos", "codeFolder", "scratch"]);
 	assert.deepEqual(skipped(await L.runLeftoversCleanup({ ...base, only: "worktrees" })), ["chrome", "scratch"]);
@@ -758,7 +758,7 @@ test("largest-folders-measured-once-per-low-space-stretch", async () => {
 		return { stdout: "" };
 	};
 	const lowFs = () => ({ bavail: 1n, bsize: 4096n, blocks: 100n });
-	const base = { apply: false, now: NOW, volume: root, deps: { execImpl, statfsImpl: lowFs, settings: { repoRoots: [root] }, tempRoot: join(root, "no-temp"), chromeRoots: [], vmRoots: [], registryPath: join(root, "none.json"), gh: null, home: root, scratchRoot: join(root, "no-scratch"), sessionsDir: join(root, "no-sessions"), historyDir: join(root, "no-history"), playwrightRoot: null, uvBin: null } };
+	const base = { apply: false, now: NOW, volume: root, deps: { execImpl, statfsImpl: lowFs, settings: { repoRoots: [root] }, tempRoot: join(root, "no-temp"), chromeRoots: [], vmRoots: [], registryPath: join(root, "none.json"), home: root, scratchRoot: join(root, "no-scratch"), sessionsDir: join(root, "no-sessions"), historyDir: join(root, "no-history"), playwrightRoot: null, uvBin: null } };
 	assert.deepEqual((await L.runLeftoversCleanup(base)).largest, []);
 	assert.deepEqual(duDepth, [root]);
 	assert.equal((await L.runLeftoversCleanup({ ...base, measureLargest: false })).largest, null);

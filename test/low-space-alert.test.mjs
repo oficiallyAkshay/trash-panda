@@ -121,7 +121,7 @@ test("low-space-alert: temp, history and scratch folders are sized whole, at low
 test("low-space-alert: a low run with no repo roots still sizes what is left", async () => {
 	const root = realpathSync(mkdtempSync(join(tmpdir(), "tp-left-")));
 	const execImpl = async (cmd, args) => ({ stdout: cmd === "/usr/bin/nice" ? `5\t${args.at(-1)}\n` : "" });
-	const deps = { execImpl, statfsImpl: () => ({ bavail: 1n, bsize: 4096n, blocks: 100n }), settings: { repoRoots: [] }, tempRoot: root, historyDir: join(root, "none"), scratchRoot: join(root, "none"), chromeRoots: [], vmRoots: [], registryPath: join(root, "none.json"), gh: null, home: root, sessionsDir: join(root, "none"), playwrightRoot: null, uvBin: null };
+	const deps = { execImpl, statfsImpl: () => ({ bavail: 1n, bsize: 4096n, blocks: 100n }), settings: { repoRoots: [] }, tempRoot: root, historyDir: join(root, "none"), scratchRoot: join(root, "none"), chromeRoots: [], vmRoots: [], registryPath: join(root, "none.json"), home: root, sessionsDir: join(root, "none"), playwrightRoot: null, uvBin: null };
 	assert.deepEqual((await runLeftoversCleanup({ apply: false, now: NOW, volume: root, deps })).largest, [{ path: root, bytes: 5120 }]);
 });
 

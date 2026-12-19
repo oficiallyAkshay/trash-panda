@@ -48,6 +48,7 @@ const appDir = (home) => join(configDir(home), "Claude");
 export const worktreeRegistryPath = (home = homedir()) => (existsSync(appDir(home)) ? join(appDir(home), "git-worktrees.json") : null);
 export const appSessionsDir = join(appDir(), "claude-code-sessions");
 export const historyDir = join(homedir(), ".claude/projects");
+export const headlessSessionsDir = join(homedir(), ".claude/sessions");
 const browsersPath = process.env.PLAYWRIGHT_BROWSERS_PATH;
 export const playwrightRoot = browsersPath && browsersPath !== "0" ? browsersPath : join(process.env.XDG_CACHE_HOME || join(homedir(), ".cache"), "ms-playwright");
 const cacheHome = process.env.XDG_CACHE_HOME || join(homedir(), ".cache");
@@ -81,14 +82,10 @@ function findBin(name, extra, { existsSyncImpl = existsSync, env = process.env }
 	return dirs.map((d) => join(d, name)).find((p) => existsSyncImpl(p)) ?? null;
 }
 
-export const findGh = (opts) => findBin("gh", [join(homedir(), ".local/bin"), "/usr/local/bin", "/usr/bin"], opts);
 export const findUv = (opts) => findBin("uv", [join(homedir(), ".local/bin"), join(homedir(), ".cargo/bin"), "/usr/local/bin", "/usr/bin"], opts);
 
 // The body may be read as markup by the notification server.
 const markup = (s) => String(s).replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
-
-/** Spotlight is macOS only. */
-export const indexedCodeFiles = async () => null;
 
 /** Show one notification with notify-send; false when there is none or it failed. */
 export async function notify({ title, body }, { execImpl = promisify(execFile), ...find } = {}) {

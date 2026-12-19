@@ -23,7 +23,7 @@ export const DEFAULTS = Object.freeze({
 	criticalMarkPct: 10,
 	triggers: {
 		lowDisk: { on: true },
-		schedule: { on: true, everySec: 3600 },
+		schedule: { on: true, everySec: 900 },
 		sessionStart: { on: true },
 	},
 	tickSec: 300,
@@ -59,8 +59,8 @@ export const DEFAULTS = Object.freeze({
 	metrics: false,
 	// Show a notification when a cleanup leaves space low.
 	notify: true,
-	// Once a day, say when Spotlight indexes code files under `repoRoots` (macOS; reads only).
-	spotlightCheck: true,
+	// Commands that say whether an item's session is over (src/owners/command.mjs).
+	ownerCommands: [],
 });
 
 /** The trash-panda folder, read at call time so a changed HOME is honoured. */
@@ -103,15 +103,19 @@ const LEAVES = {
 	autoUpdate: [isBool, "true or false"],
 	metrics: [isBool, "true or false"],
 	notify: [isBool, "true or false"],
-	spotlightCheck: [isBool, "true or false"],
+	ownerCommands: [(v) => Array.isArray(v) && v.every((c) => c !== null && isCommand(c)), "a list of commands, each a list of strings that starts with a full path"],
 };
 
 const isObject = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
+
+// Keys an older version wrote: ignored, so they never turn preview on.
+const RETIRED = new Set(["spotlightCheck"]);
 
 /** Copy each known key of `from` into `into`, refusing unknown keys and bad values by name. */
 function merge(from, into, prefix, problems) {
 	for (const [key, value] of Object.entries(from)) {
 		const name = prefix ? `${prefix}.${key}` : key;
+		if (RETIRED.has(name)) continue;
 		if (Object.hasOwn(LEAVES, name)) {
 			const [ok, want] = LEAVES[name];
 			if (ok(value)) into[key] = Array.isArray(value) ? [...value] : value;

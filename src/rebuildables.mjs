@@ -26,18 +26,15 @@ import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync, renameS
 import { dirname, isAbsolute, join } from "node:path";
 import { promisify } from "node:util";
 import { LOCKFILES, judge, stillRemovable } from "./judge.mjs";
-import { commitsMissingFromLiveRemote, diskSpace, duBytes, git, openFilePaths, pathKeys, removeDirectChild, stillGoes } from "./probes.mjs";
-import { dirHasLiveCwd, liveCwds } from "./worktree-liveness.mjs";
-import { platform, within } from "./platform/index.mjs";
+import { diskSpace, duBytes, openFilePaths, pathKeys, removeDirectChild, stillGoes } from "./probes.mjs";
+import { liveCwds } from "./worktree-liveness.mjs";
+import { platform } from "./platform/index.mjs";
 
 const execFileP = promisify(execFile);
 
 const empty = () => ({ removed: [], kept: [], errors: 0, bytes: 0, skipped: null });
-const inside = within;
 export { LOCKFILES };
 const ASIDE = ".trash-panda-aside-";
-// A process whose open files could not be read may be inside (src/platform/linux.mjs).
-const UNREADABLE_INSIDE = "a process that could not be read may be inside";
 
 export const { findUv } = platform;
 const { OPEN_FILES_FAILED } = platform;
@@ -93,44 +90,9 @@ async function take(out, item, { realRoot, apply, execImpl, ...extra }) {
 
 const isOwned = (wt, owned) => pathKeys(wt).some((k) => owned.has(k));
 
-async function rebuildVerdict({ wt, name, rec, owned, lowSpace, cwds, open, execImpl }) {
-	if (!Array.isArray(cwds) || !Array.isArray(open)) return OPEN_FILES_FAILED;
-	const folder = join(wt, name);
-	const st = lstatSync(folder);
-	if (st.isSymbolicLink()) return "a link";
-	if (!st.isDirectory()) return "not a directory";
-	if (rec.locked) return "locked";
-	if (rec.prunable) return "registration only";
-	if (dirHasLiveCwd(cwds, wt) !== false || open.some((o) => inside(o, wt))) return "in use";
-	// Before any git run: an unowned worktree on a disk with room never goes.
-	if (!lowSpace && !isOwned(wt, owned)) return "no owner and space is not low";
-	try {
-		if (await git(["-C", wt, "status", "--porcelain", "--untracked-files=all"], execImpl)) return "unfinished: local changes";
-	} catch {
-		return "unfinished: local changes";
-	}
-	// The worktree rule's own check: the live remotes, never the local copy of them.
-	if ((await commitsMissingFromLiveRemote(wt, execImpl)) !== 0) return "unfinished: commits on no remote";
-	try {
-		await git(["-C", wt, "check-ignore", "-q", name], execImpl);
-	} catch {
-		return "not ignored by git";
-	}
-	try {
-		if (await git(["-C", wt, "ls-files", "--", name], execImpl)) return "git tracks files in it";
-	} catch {
-		return "git tracks files in it";
-	}
-	const files = name === "node_modules" ? ["package.json", LOCKFILES.find((f) => existsSync(join(wt, f))) ?? "no-lockfile"] : ["Package.swift", "Package.resolved"];
-	for (const f of files) {
-		try {
-			await git(["-C", wt, "ls-files", "--error-unmatch", "--", f], execImpl);
-			if (await git(["-C", wt, "status", "--porcelain", "--", f], execImpl)) throw new Error("changed");
-		} catch {
-			return "package file or lockfile not committed and unchanged";
-		}
-	}
-	return true;
+async function rebuildVerdict(item) {
+	const v = await judge("rebuildable", item);
+	return v.keep ?? true;
 }
 
 export async function sweepRebuildables({ repos, listedPaths = [], cwds, openPaths, lowSpace = false, apply = false, execImpl = execFileP }) {
@@ -156,7 +118,7 @@ export async function sweepRebuildables({ repos, listedPaths = [], cwds, openPat
 				} catch {
 					continue;
 				}
-				const verdict = (c, o) => rebuildVerdict({ wt, name, rec, owned, lowSpace, cwds: c, open: o, execImpl });
+				const verdict = (c, o) => rebuildVerdict({ path, wt, name, rec, owned: isOwned(wt, owned), lowSpace, cwds: c, open: o, execImpl });
 				const first = await verdict(cwds, openPaths);
 				if (first !== true) {
 					out.kept.push({ path, reason: first, repo: repo.realRepo });
@@ -173,11 +135,9 @@ export async function sweepRebuildables({ repos, listedPaths = [], cwds, openPat
 
 // ── test folders ────────────────────────────────────────────────────────────
 
-function testVerdict(path, pid, alive, open) {
-	if (!Array.isArray(open)) return OPEN_FILES_FAILED;
-	if (alive(pid)) return `process ${pid} is running`;
-	if (open.some((o) => inside(o, path))) return "a process has a file open inside";
-	return open.unreadableMayBeIn?.(path) ? UNREADABLE_INSIDE : true;
+async function testVerdict(path, pid, alive, open) {
+	const v = await judge("testFolder", { path, pid, alive, open });
+	return v.keep ?? true;
 }
 
 export async function sweepTestFolders({ dirs, openPaths, apply = false, limit = Number.POSITIVE_INFINITY, alive = isAlive, execImpl = execFileP }) {
@@ -199,7 +159,7 @@ export async function sweepTestFolders({ dirs, openPaths, apply = false, limit =
 			if (!m) continue;
 			const path = join(realDir, ent.name);
 			const pid = Number(m[1]);
-			const verdict = refuseChild(ent) ?? testVerdict(path, pid, alive, openPaths);
+			const verdict = refuseChild(ent) ?? (await testVerdict(path, pid, alive, openPaths));
 			if (verdict !== true) {
 				out.kept.push({ path, reason: verdict });
 			} else if (out.removed.length >= limit) {

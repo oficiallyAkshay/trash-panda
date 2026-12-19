@@ -49,7 +49,7 @@ function run(exec = fakeExec(), { settings = {}, statfsImpl = tight, apply = tru
 		apply,
 		only: "devcaches",
 		volume: root,
-		deps: { execImpl: exec, chromeRoots: [], vmRoots: [], registryPath: join(root, "none.json"), gh: null, home: root, scratchRoot: join(root, "none"), settings: { preview: false, ...settings }, statfsImpl, uvBin: null, playwrightRoot: null },
+		deps: { execImpl: exec, chromeRoots: [], vmRoots: [], registryPath: join(root, "none.json"), home: root, scratchRoot: join(root, "none"), settings: { preview: false, ...settings }, statfsImpl, uvBin: null, playwrightRoot: null },
 	});
 }
 
@@ -71,10 +71,10 @@ test("dev-caches: under the low mark unused caches go, and nothing beside them",
 
 test("dev-caches: space not low, the setting off or preview keeps every cache", async () => {
 	fill();
-	for (const opts of [{ statfsImpl: roomy }, { settings: { devCaches: false } }]) {
-		const r = await run(fakeExec(), opts);
-		assert.deepEqual([r.devCaches.removed, r.devCaches.kept], [[], []]);
-	}
+	const spare = await run(fakeExec(), { statfsImpl: roomy });
+	assert.deepEqual([spare.devCaches.removed, spare.devCaches.kept.map((k) => k.reason)], [[], dirs.map(() => "space is not low")]);
+	const off = await run(fakeExec(), { settings: { devCaches: false } });
+	assert.deepEqual([off.devCaches.removed, off.devCaches.kept], [[], []]);
 	const preview = await run(fakeExec(), { apply: false });
 	assert.equal(preview.devCaches.removed.length, 4);
 	assert.ok(dirs.every((d) => existsSync(d)));

@@ -276,7 +276,7 @@ test("preview deletes nothing, and both runs report counts, entries and memory w
 			deps: {
 				execImpl: async (cmd, args, opts) => (cmd === LSOF_BIN || cmd === TOP_BIN ? execImpl(cmd, args, opts) : { stdout: "" }),
 				settings: { preview, tempPrefixes: ["job-", "log-"], tempUnlisted: false, tempBatchSize: 2 },
-				registryPath: none, gh: null, home, scratchRoot: none, sessionsDir: none, historyDir: none, chromeRoots: [], vmRoots: [], playwrightRoot: null, uvBin: null,
+				registryPath: none, home, scratchRoot: none, sessionsDir: none, historyDir: none, chromeRoots: [], vmRoots: [], playwrightRoot: null, uvBin: null,
 				tempRoot: root, tempRootRe: /./, alive: () => false, sleep: async () => {},
 			},
 		});

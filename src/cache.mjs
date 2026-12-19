@@ -1,0 +1,49 @@
+/**
+ * src/cache.mjs — what one run may reuse from the last: `cache.json` in the
+ * trash-panda folder. It holds only paths, ids, flags and keep reasons, never
+ * anything a session said. A missing or broken file is an empty cache, and a
+ * failed write costs only the time to look again.
+ */
+
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+
+const FORMAT = 1;
+// Sessions that are gone are remembered up to this many, newest last.
+const REMEMBERED = 5000;
+export const VERDICT_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+
+const empty = () => ({ format: FORMAT, records: {}, gone: {}, seen: {}, short: {}, verdicts: {} });
+const newest = (o) => Object.fromEntries(Object.entries(o).slice(-REMEMBERED));
+
+export function openCache(dir) {
+	const file = join(dir, "cache.json");
+	let data = empty();
+	let text = "";
+	try {
+		text = readFileSync(file, "utf8");
+		const parsed = JSON.parse(text);
+		if (parsed?.format === FORMAT) data = { ...data, ...parsed };
+	} catch {
+		// no cache yet, or not one of ours
+	}
+	return {
+		data,
+		save(now = Date.now()) {
+			data.gone = newest(data.gone);
+			data.seen = newest(data.seen);
+			data.verdicts = Object.fromEntries(Object.entries(data.verdicts).filter(([, v]) => now - v.at < VERDICT_MAX_AGE_MS));
+			const next = JSON.stringify(data);
+			if (next === text) return;
+			try {
+				mkdirSync(dir, { recursive: true });
+				const tmp = `${file}.tmp-${process.pid}`;
+				writeFileSync(tmp, next, { mode: 0o600 });
+				renameSync(tmp, file);
+				text = next;
+			} catch {
+				// the next run looks again
+			}
+		},
+	};
+}

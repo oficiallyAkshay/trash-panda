@@ -1,7 +1,7 @@
 /**
  * test/worktrees-anywhere.test.mjs — linked worktrees outside
  * `.claude/worktrees/`: what goes after 30 days idle, and every reason one stays.
- * Real git with a bare repository as the live remote; lsof, ps and gh are faked.
+ * Real git with a bare repository as the live remote; lsof and ps are faked.
  * The run's clock is set ahead, so fixtures made now count as idle.
  */
 
@@ -18,24 +18,17 @@ import { runLeftoversCleanup } from "../src/claude-leftovers.mjs";
 import { LSOF_BIN } from "../src/worktree-liveness.mjs";
 
 const execFileP = promisify(execFile);
-const GH = "/fake/bin/gh";
 const PS = "/bin/ps";
 const DAY = 24 * 60 * 60 * 1000;
 const LATER = Date.now() + 31 * DAY;
 const roomy = () => ({ bavail: 90, blocks: 100, bsize: 1024 ** 3 });
 const tight = () => ({ bavail: 5, blocks: 100, bsize: 1024 ** 3 });
 
-/** lsof from `cwds` / `openFiles`, ps from `procs`, open pull requests from `open` by branch; git runs for real. */
-function fakeExec({ cwds = () => [], openFiles = [], procs = [], open = {} } = {}) {
+/** lsof from `cwds` / `openFiles`, ps from `procs`; git runs for real. */
+function fakeExec({ cwds = () => [], openFiles = [], procs = [] } = {}) {
 	return async (cmd, args, opts) => {
 		if (cmd === LSOF_BIN) return { stdout: (args.includes("cwd") ? cwds() : openFiles).map((p, i) => `p${100 + i}\nn${p}`).join("\n") };
 		if (cmd === PS) return { stdout: procs.map((a) => `01:00 ${a}`).join("\n") };
-		if (cmd === GH) {
-			const branch = args[args.indexOf("--head") + 1];
-			const rows = args[args.indexOf("--state") + 1] === "open" ? (open[branch] ?? []) : [];
-			if (rows === "fail") throw new Error("gh: not logged in");
-			return { stdout: JSON.stringify(rows) };
-		}
 		return execFileP(cmd, args, opts);
 	};
 }
@@ -79,7 +72,7 @@ function scene() {
 	return fx;
 }
 
-function run(fx, exec = fakeExec(), { settings = {}, statfsImpl = roomy, gh = GH, apply = true, now = LATER, only = "worktrees" } = {}) {
+function run(fx, exec = fakeExec(), { settings = {}, statfsImpl = roomy, apply = true, now = LATER, only = "worktrees" } = {}) {
 	return runLeftoversCleanup({
 		apply,
 		only,
@@ -90,7 +83,6 @@ function run(fx, exec = fakeExec(), { settings = {}, statfsImpl = roomy, gh = GH
 			chromeRoots: [],
 			vmRoots: [],
 			registryPath: fx.registry,
-			gh,
 			home: fx.root,
 			scratchRoot: join(fx.root, "no-scratch"),
 			settings: { preview: false, ...settings },
@@ -138,8 +130,8 @@ test("worktrees-anywhere: a worktree changed in the last 30 days stays", async (
 test("worktrees-anywhere: each keep reason keeps its worktree while the twin goes", async () => {
 	const fx = scene();
 	const k = {};
-	for (const n of ["changed", "untracked", "ignored", "nested", "locked", "cwd", "open-file", "named-by-process", "session", "registry", "open-pr", "gh-fails", "twin"]) k[n] = fx.wt(n);
-	k.unpushed = fx.wt("unpushed", { push: false });
+	for (const n of ["changed", "untracked", "ignored", "nested", "locked", "cwd", "open-file", "named-by-process", "session", "registry", "twin"]) k[n] = fx.wt(n);
+	const unpushed = fx.wt("unpushed", { push: false });
 	k["unpushed-detached"] = fx.wt("unpushed-detached", { push: false, detached: true });
 	writeFileSync(join(k.changed, "a.txt"), "changed\n");
 	writeFileSync(join(k.untracked, "new.txt"), "new\n");
@@ -153,7 +145,6 @@ test("worktrees-anywhere: each keep reason keeps its worktree while the twin goe
 		cwds: () => [k.cwd],
 		openFiles: [join(k["open-file"], "a.txt")],
 		procs: [`node ${k["named-by-process"]}/server.js`],
-		open: { "open-pr": [{ number: 7 }], "gh-fails": "fail" },
 	});
 	// Low space eases nothing here and forces nothing.
 	const r = await run(fx, exec, { statfsImpl: tight });
@@ -168,23 +159,22 @@ test("worktrees-anywhere: each keep reason keeps its worktree while the twin goe
 		"named-by-process": /names it/,
 		session: /unarchived app session/,
 		registry: /registry/,
-		"open-pr": /open pull request/,
-		"gh-fails": /gh failed/,
-		unpushed: /live remote lacks/,
-		"unpushed-detached": /live remote lacks/,
+		"unpushed-detached": /no ref holds/,
 	};
 	for (const [name, pattern] of Object.entries(why)) {
 		assert.ok(existsSync(k[name]), `${name} removed`);
 		assert.match(keptReason(r.repos, k[name]), pattern, name);
 	}
 	assert.equal(existsSync(k.twin), false, keptReason(r.repos, k.twin));
+	assert.equal(existsSync(unpushed), false, "its branch stays in the repository, so no remote is needed");
+	assert.ok(branchExists(fx.repo, "unpushed"));
 });
 
-test("worktrees-anywhere: with no gh there is no pull request check, and an archived session does not keep", async () => {
+test("worktrees-anywhere: an archived session's worktree goes with no idle wait", async () => {
 	const fx = scene();
 	const a = fx.wt("a");
 	fx.session(a, true);
-	const r = await run(fx, fakeExec(), { gh: null });
+	const r = await run(fx, fakeExec(), { now: Date.now() });
 	assert.equal(existsSync(a), false, keptReason(r.repos, a));
 });
 

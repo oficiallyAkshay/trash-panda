@@ -54,6 +54,7 @@ const appDir = (home) => join(roaming(home), "Claude");
 export const worktreeRegistryPath = (home = homedir()) => (existsSync(appDir(home)) ? join(appDir(home), "git-worktrees.json") : null);
 export const appSessionsDir = join(appDir(), "claude-code-sessions");
 export const historyDir = join(homedir(), ".claude", "projects");
+export const headlessSessionsDir = join(homedir(), ".claude", "sessions");
 const browsersPath = process.env.PLAYWRIGHT_BROWSERS_PATH;
 export const playwrightRoot = browsersPath && browsersPath !== "0" ? browsersPath : join(local(), "ms-playwright");
 /** Caches that download or build again (the developer-cache rule): npm's and Go's. */
@@ -78,8 +79,6 @@ export const chromeCopyRoots = () => null;
 export const userTempDir = () => null;
 export const fseventsdMb = async () => null;
 export const osVersion = () => null;
-/** Spotlight is macOS only. */
-export const indexedCodeFiles = async () => null;
 /** Windows shows no notification. */
 export const notify = async () => false;
 
@@ -109,7 +108,6 @@ export function findBin(name, extra, { existsSyncImpl = existsSync, env = proces
 }
 
 const userBin = () => join(homedir(), ".local", "bin");
-export const findGh = (opts) => findBin("gh", [userBin(), join(process.env.ProgramFiles || "C:\\Program Files", "GitHub CLI")], opts);
 export const findUv = (opts) => findBin("uv", [userBin(), join(homedir(), ".cargo", "bin")], opts);
 
 /** The folder `npm install --global --prefix <prefix>` puts packages in: no lib folder on Windows. */
