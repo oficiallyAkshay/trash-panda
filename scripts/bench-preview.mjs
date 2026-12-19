@@ -35,7 +35,9 @@ function plant(base, items) {
 	const tempRoot = join(base, "T");
 	const scratchRoot = join(base, "claude-tmp", "claude-0");
 	const empty = join(base, "empty");
-	for (const d of [tempRoot, scratchRoot, empty]) mkdirSync(d, { recursive: true });
+	const headlessDir = join(base, "sessions");
+	const historyDir = join(base, "projects");
+	for (const d of [tempRoot, scratchRoot, empty, headlessDir, historyDir]) mkdirSync(d, { recursive: true });
 	// One repository the clones come from, outside the swept folder, so each clone's commits are on its remote.
 	const origin = join(base, "origin");
 	mkdirSync(origin);
@@ -45,8 +47,9 @@ function plant(base, items) {
 	git("-C", origin, "commit", "-q", "-m", "start");
 	const clones = Math.round(items * 0.02);
 	const scratch = Math.round(items * 0.1);
-	const folders = Math.round(items * 0.3);
-	const files = items - clones - scratch - folders;
+	const folders = Math.round(items * 0.2);
+	const headless = Math.round(items * 0.2);
+	const files = items - clones - scratch - folders - headless;
 	for (let i = 0; i < files; i++) writeFileSync(join(tempRoot, `leftover-${i}.txt`), "x");
 	for (let i = 0; i < folders; i++) {
 		const dir = join(tempRoot, `test-run-${i}`, "sub");
@@ -60,14 +63,27 @@ function plant(base, items) {
 		mkdirSync(dir, { recursive: true });
 		writeFileSync(join(dir, "notes.md"), "notes\n");
 	}
-	return { tempRoot: realpathSync(tempRoot), scratchRoot: realpathSync(scratchRoot), empty, planted: items };
+	// A headless session whose process is gone ran in each of these; its transcript names its own folder.
+	const realTemp = realpathSync(tempRoot);
+	for (let i = 0; i < headless; i++) {
+		const cwd = join(realTemp, `headless-run-${i}`);
+		mkdirSync(join(cwd, "out"), { recursive: true });
+		writeFileSync(join(cwd, "out", "result.txt"), "done\n");
+		const id = `${String(i).padStart(8, "0")}-1111-4000-8000-000000000000`;
+		// No process has a number this high, so every session is over.
+		writeFileSync(join(headlessDir, `${2 ** 30 + i}.json`), JSON.stringify({ pid: 2 ** 30 + i, sessionId: id, cwd, entrypoint: "sdk-cli" }));
+		const group = join(historyDir, cwd.replace(/[^a-zA-Z0-9]/g, "-"));
+		mkdirSync(group, { recursive: true });
+		writeFileSync(join(group, `${id}.jsonl`), `${JSON.stringify({ sessionId: id, cwd, message: `wrote ${cwd}/out/result.txt` })}\n`);
+	}
+	return { tempRoot: realTemp, scratchRoot: realpathSync(scratchRoot), empty, headlessDir, historyDir, planted: items };
 }
 
 const base = mkdtempSync(join(tmpdir(), "tp-bench-"));
 let code = 0;
 try {
 	const t0 = performance.now();
-	const { tempRoot, scratchRoot, empty, planted } = plant(base, ITEMS);
+	const { tempRoot, scratchRoot, empty, headlessDir, historyDir, planted } = plant(base, ITEMS);
 	const plantSec = (performance.now() - t0) / 1000;
 	const deps = {
 		settings: { preview: true, tempUnlisted: true, tempPrefixes: [], repoRoots: [], testDirs: [], moduleCacheDirs: [], devCaches: false, ownerCommands: [] },
@@ -77,8 +93,8 @@ try {
 		scratchRoot,
 		registryPath: null,
 		sessionsDir: join(empty, "sessions"),
-		headlessDir: join(empty, "headless"),
-		historyDir: join(empty, "history"),
+		headlessDir,
+		historyDir,
 		cacheDir: join(base, "state"),
 		chromeRoots: [],
 		vmRoots: [],
