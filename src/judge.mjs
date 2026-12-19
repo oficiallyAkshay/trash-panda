@@ -183,7 +183,7 @@ function changedSince(path, since) {
  * files, and no checkout or commit in its git folder. The index is left out,
  * since a `git status`, ours included, rewrites it.
  */
-async function idleLongEnough(path, since, execImpl) {
+export async function idleLongEnough(path, since, execImpl) {
 	if (changedSince(path, since)) return false;
 	try {
 		const admin = await git(["-C", path, "rev-parse", "--absolute-git-dir"], execImpl);
@@ -191,17 +191,6 @@ async function idleLongEnough(path, since, execImpl) {
 	} catch {
 		return false;
 	}
-}
-
-/**
- * True when the birth and last change of the entry, and of everything inside it,
- * are all before `cutoff`: a write deep in a folder does not touch the folder's
- * own times. No link is followed; a folder that cannot be read throws.
- */
-export function isOld(path, cutoff) {
-	const st = lstatSync(path);
-	if (Math.max(st.birthtimeMs, st.ctimeMs, st.mtimeMs) >= cutoff) return false;
-	return !st.isDirectory() || readdirSync(path).every((n) => isOld(join(path, n), cutoff));
 }
 
 // ── Chrome copies ───────────────────────────────────────────────────────────

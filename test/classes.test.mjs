@@ -295,6 +295,17 @@ test("limit-reaches-the-run: a good --limit is passed on, session start runs alo
 	assert.equal(runs.length, 1, "session start started no run in process");
 });
 
+test("session-end: the hook starts the waiter for its session, and the waiter runs once", async () => {
+	const ended = [];
+	const waited = [];
+	const deps = { sessionEnd: (o) => ended.push(o), endingSessionPid: ({ input }) => input.pid, readHookInput: async () => ({ pid: 12 }), sessionEndWait: async (o) => waited.push(o), err: () => {}, scriptPath: "/x.mjs" };
+	assert.equal(await main(["session-end"], deps), 0);
+	assert.deepEqual(ended, [{ pid: 12, scriptPath: "/x.mjs" }]);
+	assert.equal(await main(["session-end-wait", "77"], deps), 0);
+	assert.equal(await main(["session-end-wait"], deps), 0);
+	assert.deepEqual(waited, [{ pid: 77, scriptPath: "/x.mjs" }, { pid: 0, scriptPath: "/x.mjs" }]);
+});
+
 // ─── module caches ──────────────────────────────────────────────────────────
 
 test("linked-or-used-cache-stays: linked, lockfile-needed or open caches stay; an unused one goes", async () => {

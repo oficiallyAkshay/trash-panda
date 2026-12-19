@@ -70,12 +70,9 @@ function transcriptFiles(dir, depth = 3) {
 		const p = join(dir, e.name);
 		if (e.isDirectory() && depth > 0) out.push(...transcriptFiles(p, depth - 1));
 		else if (e.isFile() && e.name.endsWith(".jsonl")) {
-			try {
-				const st = statSync(p);
-				out.push({ file: p, mtimeMs: st.mtimeMs, size: st.size });
-			} catch {
-				// gone since the listing
-			}
+			// gone since the listing: nothing to list
+			const st = statSync(p, { throwIfNoEntry: false });
+			if (st) out.push({ file: p, mtimeMs: st.mtimeMs, size: st.size });
 		}
 	}
 	return out;

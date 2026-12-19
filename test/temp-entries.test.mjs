@@ -192,6 +192,13 @@ test("a pass stops when fseventsd is above tempStopFseventsdMb", async () => {
 	assert.deepEqual(readdirSync(root), []);
 });
 
+test("open files that cannot be read before the deletes stop the pass and keep the batch", async () => {
+	const { root } = scene(["job-a", "job-b"]);
+	const { out } = await sweep(root, { exec: { open: (n) => (n === 1 ? [] : null) } });
+	assert.equal(out.skipped, "stopped: open files could not be checked");
+	assert.equal(readdirSync(root).length, 2);
+});
+
 test("a pass ends after tempMaxBatches batches and pauses between batches only", async () => {
 	const { root } = scene(["job-a", "job-b", "job-c", "job-d", "job-e"]);
 	const { out, pauses } = await sweep(root, { settings: { tempBatchSize: 2, tempBatchPauseSec: 5, tempMaxBatches: 2 } });
