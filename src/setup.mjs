@@ -1,5 +1,5 @@
 /**
- * src/setup.mjs — the one-time wiring: a scheduled job, a session-start hook,
+ * src/setup.mjs — the one-time wiring: a scheduled job, a session-start hook and a session-end hook,
  * and shared dependency folders for repos that can safely use them; and,
  * apart from them, the Mac app's login item (`app on|off`).
  *
@@ -23,7 +23,12 @@ import { platform, within } from "./platform/index.mjs";
 
 // The background job: its names, files and loader are the platform's.
 export const { APP_LABEL, LABEL, appPlistPath, defaultLaunchctl, jobPlist, plistPath } = platform;
-const HOOK_TAIL = " session-start; exit 0";
+// The two hooks: Claude's event, our command, and the matcher (the end hook runs for every reason).
+const HOOKS = [
+	{ event: "SessionStart", command: "session-start", matcher: "startup", created: "sessionStart" },
+	{ event: "SessionEnd", command: "session-end", matcher: undefined, created: "sessionEnd" },
+];
+const tailOf = (hook) => ` ${hook.command}; exit 0`;
 const OUR_SCRIPT_RE = /claude-leftovers-cleanup\.mjs'$/;
 const WANTED = ["node_modules"];
 
@@ -76,10 +81,11 @@ function writeIfDifferent(path, text) {
 	return true;
 }
 
-/** The session-start hook command; ends quietly (exit 0) when node or the script is gone. */
-export const hookCommand = (nodePath, scriptPath) => `[ -x ${quote(nodePath)} ] && [ -f ${quote(scriptPath)} ] && ${quote(nodePath)} ${quote(scriptPath)}${HOOK_TAIL}`;
+/** A hook command (the session-start one by default); ends quietly (exit 0) when node or the script is gone. */
+export const hookCommand = (nodePath, scriptPath, hook = HOOKS[0]) => `[ -x ${quote(nodePath)} ] && [ -f ${quote(scriptPath)} ] && ${quote(nodePath)} ${quote(scriptPath)}${tailOf(hook)}`;
 
-const isOurs = (h) => isObject(h) && typeof h.command === "string" && h.command.endsWith(HOOK_TAIL) && OUR_SCRIPT_RE.test(h.command.slice(0, -HOOK_TAIL.length));
+const isOurs = (h, hook = HOOKS[0]) => isObject(h) && typeof h.command === "string" && h.command.endsWith(tailOf(hook)) && OUR_SCRIPT_RE.test(h.command.slice(0, -tailOf(hook).length));
+const hooksOf = (obj, hook) => (obj?.hooks?.[hook.event] ?? []).flatMap((entry) => (isObject(entry) && Array.isArray(entry.hooks) ? entry.hooks : []));
 
 /** Rebuild the live file through src/triggers.mjs; a failure there never fails setup. */
 export async function defaultRefreshLive(opts, importImpl = () => import("./triggers.mjs")) {
@@ -101,51 +107,62 @@ function readClaude(path) {
 	} catch {
 		return { problem: `${path} is not valid JSON; left alone` };
 	}
-	if (!isObject(obj) || (obj.hooks !== undefined && !isObject(obj.hooks)) || (obj.hooks?.SessionStart !== undefined && !Array.isArray(obj.hooks.SessionStart))) {
+	if (!isObject(obj) || (obj.hooks !== undefined && !isObject(obj.hooks)) || HOOKS.some((h) => obj.hooks?.[h.event] !== undefined && !Array.isArray(obj.hooks[h.event]))) {
 		return { problem: `${path} has an unexpected shape; left alone` };
 	}
 	return { obj };
 }
 
-/** Add or refresh our SessionStart entry in `obj`, for new sessions only; `{ changed, created }` says what was made. */
-function addHook(obj, command) {
-	const created = { hooks: false, sessionStart: false };
+/** Add or refresh our entry for each hook in `obj`; `{ changed, created }` says what was made. */
+function addHook(obj, nodePath, scriptPath) {
+	const created = { hooks: false, sessionStart: false, sessionEnd: false };
+	let changed = false;
 	if (obj.hooks === undefined) {
 		obj.hooks = {};
 		created.hooks = true;
 	}
-	if (obj.hooks.SessionStart === undefined) {
-		obj.hooks.SessionStart = [];
-		created.sessionStart = true;
+	for (const hook of HOOKS) {
+		const command = hookCommand(nodePath, scriptPath, hook);
+		if (obj.hooks[hook.event] === undefined) {
+			obj.hooks[hook.event] = [];
+			created[hook.created] = true;
+		}
+		const list = obj.hooks[hook.event];
+		const ours = hooksOf(obj, hook).filter((h) => isOurs(h, hook));
+		if (!ours.length) {
+			list.push({ ...(hook.matcher ? { matcher: hook.matcher } : {}), hooks: [{ type: "command", command }] });
+			changed = true;
+			continue;
+		}
+		const stale = ours.filter((h) => h.command !== command);
+		for (const h of stale) h.command = command;
+		// An entry an older version wrote has no matcher. One that also holds the person's hook is left as it is.
+		const open = hook.matcher ? list.filter((entry) => isObject(entry) && entry.matcher === undefined && Array.isArray(entry.hooks) && entry.hooks.length && entry.hooks.every((h) => isOurs(h, hook))) : [];
+		for (const entry of open) entry.matcher = hook.matcher;
+		changed ||= stale.length + open.length > 0;
 	}
-	const ours = obj.hooks.SessionStart.flatMap((entry) => (isObject(entry) && Array.isArray(entry.hooks) ? entry.hooks : [])).filter(isOurs);
-	if (!ours.length) {
-		obj.hooks.SessionStart.push({ matcher: "startup", hooks: [{ type: "command", command }] });
-		return { changed: true, created };
-	}
-	const stale = ours.filter((h) => h.command !== command);
-	for (const h of stale) h.command = command;
-	// An entry an older version wrote has no matcher. One that also holds the person's hook is left as it is.
-	const open = obj.hooks.SessionStart.filter((entry) => isObject(entry) && entry.matcher === undefined && Array.isArray(entry.hooks) && entry.hooks.length && entry.hooks.every(isOurs));
-	for (const entry of open) entry.matcher = "startup";
-	return { changed: stale.length + open.length > 0, created };
+	return { changed, created };
 }
 
-/** Take our entry out of `obj`, and the keys setup made when now empty; true when anything went. */
+/** Take our entries out of `obj`, and the keys setup made when now empty; true when anything went. */
 function removeHook(obj, created) {
-	const list = obj.hooks?.SessionStart;
-	if (!Array.isArray(list)) return false;
 	let changed = false;
-	for (let i = list.length - 1; i >= 0; i--) {
-		const entry = list[i];
-		if (!isObject(entry) || !Array.isArray(entry.hooks)) continue;
-		const keep = entry.hooks.filter((h) => !isOurs(h));
-		if (keep.length === entry.hooks.length) continue;
-		changed = true;
-		if (keep.length) entry.hooks = keep;
-		else list.splice(i, 1);
+	for (const hook of HOOKS) {
+		const list = obj.hooks?.[hook.event];
+		if (!Array.isArray(list)) continue;
+		let here = false;
+		for (let i = list.length - 1; i >= 0; i--) {
+			const entry = list[i];
+			if (!isObject(entry) || !Array.isArray(entry.hooks)) continue;
+			const keep = entry.hooks.filter((h) => !isOurs(h, hook));
+			if (keep.length === entry.hooks.length) continue;
+			here = true;
+			if (keep.length) entry.hooks = keep;
+			else list.splice(i, 1);
+		}
+		if (here && !list.length && created[hook.created]) delete obj.hooks[hook.event];
+		changed ||= here;
 	}
-	if (changed && !list.length && created.sessionStart) delete obj.hooks.SessionStart;
 	if (changed && !Object.keys(obj.hooks).length && created.hooks) delete obj.hooks;
 	return changed;
 }
@@ -281,7 +298,7 @@ export async function setup({ home, dir, nodePath = process.execPath, scriptPath
 	if (!existsSync(settingsPath(dir))) changed = writeIfDifferent(settingsPath(dir), '{"preview": true}\n') || changed;
 
 	const obj = claude.obj ?? {};
-	const hook = addHook(obj, hookCommand(nodePath, scriptPath));
+	const hook = addHook(obj, nodePath, scriptPath);
 	if (hook.changed) {
 		writeIfDifferent(claudePath, jsonText(obj));
 		changed = true;
@@ -301,6 +318,7 @@ export async function setup({ home, dir, nodePath = process.execPath, scriptPath
 			file: Boolean(was.file) || claude.obj === null,
 			hooks: Boolean(was.hooks) || hook.created.hooks,
 			sessionStart: Boolean(was.sessionStart) || hook.created.sessionStart,
+			sessionEnd: Boolean(was.sessionEnd) || hook.created.sessionEnd,
 		},
 		sharedPackages: [...kept, ...shared.set.filter((s) => !kept.some((k) => k.repo === s.repo))],
 	};
@@ -317,12 +335,12 @@ export async function resetup({ dir, ...options }) {
 	return setup({ ...options, dir, nodePath: command[0], scriptPath: command[1] });
 }
 
-/** Whether the job and the hook are there: `{ job: { installed, loaded }, hook: { installed } }`. Reads only. */
+/** Whether the job and the hooks are there: `{ job: { installed, loaded }, hook: { installed }, endHook: { installed } }`. Reads only. */
 export function wiring({ home, ...job }) {
 	const loaded = platform.jobLoaded(job);
 	const { obj } = readClaude(join(home, ".claude", "settings.json"));
-	const entries = (obj?.hooks?.SessionStart ?? []).flatMap((entry) => (isObject(entry) && Array.isArray(entry.hooks) ? entry.hooks : []));
-	return { job: { installed: existsSync(plistPath(home)), loaded }, hook: { installed: entries.some(isOurs) } };
+	const has = (hook) => hooksOf(obj, hook).some((h) => isOurs(h, hook));
+	return { job: { installed: existsSync(plistPath(home)), loaded }, hook: { installed: has(HOOKS[0]) }, endHook: { installed: has(HOOKS[1]) } };
 }
 
 /**

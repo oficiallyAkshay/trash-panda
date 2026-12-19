@@ -74,7 +74,6 @@ test("win32-binaries: PATH then the usual folders, programs only (a .cmd needs a
 	assert.equal(win32.findBin("gh", [], { existsSyncImpl, env }), "C:\\tools\\gh.exe");
 	assert.equal(win32.findBin("uv", ["C:\\Users\\me\\.local\\bin"], { existsSyncImpl, env }), "C:\\Users\\me\\.local\\bin\\uv.exe");
 	assert.equal(win32.findBin("gh", [], { existsSyncImpl, env: { Path: "C:\\tools" } }), "C:\\tools\\gh.exe", "Path and no PATHEXT");
-	assert.equal(win32.findGh({ existsSyncImpl: () => false, env: {} }), null);
 	assert.equal(win32.findUv({ existsSyncImpl: () => false, env: {} }), null);
 });
 
@@ -304,7 +303,7 @@ test("win32-rules: Chrome copies and temp entries are not on this system, and wi
 	const home = tmp();
 	const out = asWindows(
 		`import { runLeftoversCleanup } from "./src/claude-leftovers.mjs";
-		const r = await runLeftoversCleanup({ deps: { settings: {}, gh: null, uvBin: null, execImpl: async () => { throw new Error("no exec"); } } });
+		const r = await runLeftoversCleanup({ deps: { settings: {}, uvBin: null, execImpl: async () => { throw new Error("no exec"); } } });
 		console.log(JSON.stringify({ chrome: r.chrome.skipped, repos: r.repos.skipped }));`,
 		{ HOME: home, USERPROFILE: home, APPDATA: join(home, "AppData", "Roaming") },
 	);

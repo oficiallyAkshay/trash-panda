@@ -23,21 +23,26 @@ test("every-setting-has-a-default-and-bad-values-are-refused", () => {
 		preview: true,
 		lowMarkPct: 20,
 		criticalMarkPct: 10,
-		triggers: { lowDisk: { on: true }, schedule: { on: true, everySec: 3600 }, sessionStart: { on: true } },
+		triggers: { lowDisk: { on: true }, schedule: { on: true, everySec: 900 }, sessionStart: { on: true }, sessionEnd: { on: true } },
 		tickSec: 300,
 		onCritical: null,
 		onCriticalTimeoutSec: 60,
 		repoRoots: [],
+		worktreesAnywhere: true,
+		idleDays: 7,
+		ownerCommands: [],
+		devCaches: true,
 		testDirs: [],
 		moduleCacheDirs: [],
 		tempPrefixes: [],
-		tempMinAgeHours: 6,
+		tempUnlisted: true,
 		tempBatchSize: 2000,
 		tempBatchPauseSec: 30,
 		tempMaxBatches: 20,
 		tempStopFseventsdMb: 300,
 		autoUpdate: false,
 		metrics: false,
+		notify: true,
 	});
 	// No file: every default, no problem.
 	const none = readSettings(join(tmpdir(), "tp-no-such-dir", "settings.json"));
@@ -50,7 +55,7 @@ test("every-setting-has-a-default-and-bad-values-are-refused", () => {
 	assert.equal(good.settings.lowMarkPct, 30);
 	assert.equal(good.settings.criticalMarkPct, 10);
 	assert.equal(good.settings.triggers.schedule.on, false);
-	assert.equal(good.settings.triggers.schedule.everySec, 3600);
+	assert.equal(good.settings.triggers.schedule.everySec, 900);
 	assert.equal(good.settings.triggers.lowDisk.on, true);
 	assert.deepEqual(good.settings.onCritical, ["/bin/echo", "low"]);
 
@@ -148,4 +153,12 @@ test("config-sets-each-panel-setting-and-the-cli-reads-it", async () => {
 	writeFileSync(settingsPath(dir), "{broken");
 	assert.equal((await go("preview", "on")).code, 1);
 	assert.equal(readFileSync(settingsPath(dir), "utf8"), "{broken");
+});
+
+test("a retired key is ignored, and an owner command must start with a full path", () => {
+	const old = readSettings(write({ preview: false, spotlightCheck: true }));
+	assert.deepEqual(old.problems, []);
+	assert.equal(old.settings.preview, false);
+	assert.deepEqual(readSettings(write({ ownerCommands: [["/usr/local/bin/owner", "--check"]] })).problems, []);
+	assert.equal(readSettings(write({ ownerCommands: [["owner"]] })).settings.preview, true);
 });

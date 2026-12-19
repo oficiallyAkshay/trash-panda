@@ -61,7 +61,7 @@
   function render() {
     if (st.view === 'settings') {
       panel.innerHTML = '<div class="phead"><button class="back" data-act="back">‹ Back</button><span style="margin-left:auto;font-weight:650">Settings</span></div>' +
-        '<div class="blk inset set"><div class="khead">Run</div>' + sw('low', 'When free space is low') + sw('hour', 'Every hour') + sw('start', 'When a Claude session starts') + '</div>' +
+        '<div class="blk inset set"><div class="khead">Run</div>' + sw('low', 'When free space is low') + sw('hour', 'Every 15 minutes') + sw('start', 'When a Claude session starts') + '</div>' +
         '<div class="blk inset set"><div class="khead">Marks</div><div class="r"><span>Low below</span><b>20%</b></div><div class="r"><span>Critical below</span><b>10%</b></div></div>' +
         '<div class="blk inset set"><div class="khead">App</div>' + sw('login', 'Open at login') + sw('update', 'Update automatically') + '</div>';
       return;
@@ -72,7 +72,7 @@
       (low ? '<span class="pill">Low</span>' : '<span class="pill">OK</span>') + '<button class="gear" data-act="gear" aria-label="Settings"><svg><use href="#cog"/></svg></button></div>' +
       '<div class="track"><i style="width:' + ((DISK - st.free) / DISK * 100).toFixed(1) + '%"></i></div>' +
       '<div class="blk inset chart"><div class="khead"><span>Free space</span><span class="tabs2">' + ['Today', 'Week', 'Month'].map(function (r) { return '<span data-range="' + r + '"' + (r === st.range ? ' class="on"' : '') + '>' + r + '</span>'; }).join('') + '</span></div>' + chart() + '</div>' +
-      '<div class="blk inset"><div class="run next"><span class="nm">Next run<small>4:42 PM · hourly</small></span><span class="gb none">in 52 min</span></div>' +
+      '<div class="blk inset"><div class="run next"><span class="nm">Next run<small>4:42 PM · every 15 min</small></span><span class="gb none">in 12 min</span></div>' +
       st.runs.slice(0, 2).map(function (r, i) { return '<div class="run' + (i === 0 && st.fresh ? ' fresh' : '') + '"><span class="nm">' + r[1] + '<small>' + r[0] + '</small></span><span class="gb' + (r[2] ? '' : ' none') + '">' + (r[2] ? MINUS + fmt(r[2]) + ' GB' : 'nothing to clear') + '</span></div>'; }).join('') + '</div>' +
       '<button class="pbtn" data-act="clean"' + (st.busy ? ' disabled' : '') + '>' + (st.busy ? 'Cleaning…' : 'Clean now') + '</button><div class="pfoot"><span>Up to date</span><span>v0.4.2</span></div>';
     st.fresh = false;

@@ -76,6 +76,9 @@ test("setup-and-remove-keep-the-persons-settings", async () => {
 	assert.equal(after.model, "opus");
 	assert.deepEqual(after.permissions, original.permissions);
 	assert.equal(after.hooks.SessionStart[1].hooks[0].command, hookCommand(NODE, e.opts.scriptPath));
+	assert.equal(after.hooks.SessionEnd.length, 1);
+	assert.match(after.hooks.SessionEnd[0].hooks[0].command, /session-end/);
+	assert.equal(after.hooks.SessionEnd[0].matcher, undefined);
 	assert.deepEqual(readJson(join(e.dir, "settings.json")), { preview: true });
 	assert.deepEqual(readJson(join(e.dir, "setup.json")).command, [NODE, e.opts.scriptPath]);
 	assert.deepEqual(e.calls, [`bootout gui/501/${LABEL}`, `bootstrap gui/501 ${e.plist}`]);

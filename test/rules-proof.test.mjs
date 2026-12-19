@@ -1,11 +1,10 @@
 /**
- * test/rules-proof.test.mjs — every cleanup rule decides by proof, never by
- * age, and every keep reason has a named test.
+ * test/rules-proof.test.mjs — every cleanup rule decides by proof, and every
+ * keep reason has a named test.
  *
  * Real files and real git (a bare repository stands in for the live remote);
- * only lsof, ps and gh are faked, through the injected exec. Every fixture is
- * made just now, so a rule that still waited on age would keep everything.
- * Each keep test also checks that a twin copy without that reason goes, so
+ * only lsof and ps are faked, through the injected exec. The run's clock is set
+ * past the idle days that anything nothing can prove either way waits for. Each keep test also checks that a twin copy without that reason goes, so
  * the reason named is what keeps the item.
  */
 
@@ -25,7 +24,6 @@ import { DEFAULTS, readSettings } from "../src/settings.mjs";
 import { LSOF_BIN } from "../src/worktree-liveness.mjs";
 
 const execFileP = promisify(execFile);
-const FAKE_GH = "/fake/bin/gh";
 const PS_BIN = "/bin/ps";
 const LIVE = { preview: false, lowMarkPct: 20, repoRoots: [] };
 const GB = 1024 ** 3;
@@ -45,12 +43,11 @@ const branchExists = (repo, branch) => {
 };
 
 /**
- * lsof answers from `cwds` / `openFiles`, ps from `procs`, gh from `merged` /
- * `open` (by branch; "fail" throws). Each may be a function of its call number,
- * so an answer can change between the first look and the recheck. Every other
- * command runs for real and is logged.
+ * lsof answers from `cwds` / `openFiles`, ps from `procs`. Each may be a
+ * function of its call number, so an answer can change between the first look
+ * and the recheck. Every other command runs for real and is logged.
  */
-function fakeExec({ cwds = [], openFiles = [], procs = [], merged = {}, open = {}, log = [] } = {}) {
+function fakeExec({ cwds = [], openFiles = [], procs = [], log = [] } = {}) {
 	const calls = {};
 	const next = (key) => {
 		calls[key] = (calls[key] ?? -1) + 1;
@@ -68,13 +65,6 @@ function fakeExec({ cwds = [], openFiles = [], procs = [], merged = {}, open = {
 			const list = pick(procs, "ps");
 			if (list === null) throw new Error("ps failed");
 			return { stdout: list.map((p) => `${p.etime} ${p.args}`).join("\n") };
-		}
-		if (cmd === FAKE_GH) {
-			const branch = args[args.indexOf("--head") + 1];
-			const isOpen = args[args.indexOf("--state") + 1] === "open";
-			const rows = isOpen ? (pick(open[branch], `open:${branch}`) ?? []) : pick(merged[branch], `merged:${branch}`);
-			if (rows === "fail" || rows === undefined) throw new Error("gh: not logged in");
-			return { stdout: JSON.stringify(rows) };
 		}
 		return execFileP(cmd, args, opts);
 	};
@@ -98,10 +88,10 @@ function scene(prefix) {
 	git(repo, "push", "-q", "origin", "trunk");
 	const wtRoot = join(repo, ".claude", "worktrees");
 	mkdirSync(wtRoot, { recursive: true });
-	const fx = { root, repo, remote, wtRoot, merged: {}, open: {}, sessions: join(root, "sessions"), history: join(root, "history"), registry: join(root, "git-worktrees.json"), listed: {}, sessionCount: 0 };
+	const fx = { root, repo, remote, wtRoot, sessions: join(root, "sessions"), history: join(root, "history"), registry: join(root, "git-worktrees.json"), listed: {}, sessionCount: 0 };
 	mkdirSync(fx.sessions);
 	mkdirSync(fx.history);
-	fx.wt = (name, { branch = `claude/${name}`, push = true, merged = true, detached = false } = {}) => {
+	fx.wt = (name, { branch = `claude/${name}`, push = true, detached = false } = {}) => {
 		const path = join(wtRoot, name);
 		if (detached) git(repo, "worktree", "add", "-q", "--detach", path, "trunk");
 		else git(repo, "worktree", "add", "-q", "-b", branch, path, "trunk");
@@ -110,13 +100,12 @@ function scene(prefix) {
 		git(path, "commit", "-q", "-m", name);
 		const head = git(path, "rev-parse", "HEAD");
 		if (push && !detached) git(path, "push", "-q", "origin", branch);
-		if (!detached) fx.merged[branch] = merged ? [{ number: 100 + Object.keys(fx.merged).length, mergedAt: "2026-10-01T00:00:00Z", headRefOid: head }] : [];
 		return { path, branch, head };
 	};
-	fx.session = (cwd, isArchived) => {
+	fx.session = (cwd, isArchived, cliSessionId) => {
 		const dir = join(fx.sessions, "account", "org");
 		mkdirSync(dir, { recursive: true });
-		writeFileSync(join(dir, `local_${fx.sessionCount++}.json`), JSON.stringify({ cwd, isArchived }));
+		writeFileSync(join(dir, `local_${fx.sessionCount++}.json`), JSON.stringify({ cwd, isArchived, cliSessionId }));
 	};
 	fx.list = (name, path) => {
 		fx.listed[name] = { name, path, leasedBy: "local_1", baseRepo: repo };
@@ -146,20 +135,24 @@ function chromeCopies(fx, names) {
 
 function scratchDirs(fx, names) {
 	fx.scratch = join(fx.root, "scratch");
-	mkdirSync(fx.scratch, { recursive: true });
+	const project = join(fx.scratch, claudeScratchName(fx.repo));
+	mkdirSync(project, { recursive: true });
 	const out = {};
 	for (const n of names) {
-		const gonePath = join(fx.wtRoot, n);
-		out[n] = { gonePath, dir: join(fx.scratch, claudeScratchName(gonePath)) };
+		out[n] = { id: n, dir: join(project, n) };
 		mkdirSync(join(out[n].dir, "tasks"), { recursive: true });
 		writeFileSync(join(out[n].dir, "tasks", "out.txt"), "x");
 	}
 	return out;
 }
 
-function run(fx, exec, { settings = LIVE, statfsImpl = roomy, gh = FAKE_GH, apply = true, deps = {} } = {}) {
+// The run's clock is set past the idle time, so fixtures made now count as idle.
+const LATER = Date.now() + 31 * 24 * 60 * 60 * 1000;
+
+function run(fx, exec, { settings = LIVE, statfsImpl = roomy, apply = true, now = LATER, deps = {} } = {}) {
 	return runLeftoversCleanup({
 		apply,
+		now,
 		volume: fx.root,
 		deps: {
 			execImpl: exec,
@@ -167,12 +160,13 @@ function run(fx, exec, { settings = LIVE, statfsImpl = roomy, gh = FAKE_GH, appl
 			vmRoots: [],
 			chromeRootRe: fx.rootRe,
 			registryPath: fx.registry,
-			gh,
 			home: fx.root,
 			scratchRoot: fx.scratch ?? join(fx.root, "no-scratch"),
 			settings,
 			sessionsDir: fx.sessions,
+			headlessDir: join(fx.root, "headless"),
 			historyDir: fx.history,
+			cacheDir: join(fx.root, "cache"),
 			statfsImpl,
 			uvBin: null,
 			playwrightRoot: null,
@@ -184,9 +178,9 @@ function run(fx, exec, { settings = LIVE, statfsImpl = roomy, gh = FAKE_GH, appl
 const keptReason = (rule, path) => rule.kept.find((k) => k.path === path)?.reason ?? "(not kept)";
 const gone = (p) => !existsSync(p);
 
-// ─── no-age-limit-in-any-rule ───────────────────────────────────────────────
+// ─── proof-first ────────────────────────────────────────────────────────────
 
-test("no-age-limit-in-any-rule: no rule names an age limit, and copies made just now go once proven", async () => {
+test("proof-first: the finders name no age limit, and proven copies go", async () => {
 	const src = readFileSync(new URL("../src/claude-leftovers.mjs", import.meta.url), "utf8");
 	assert.doesNotMatch(src, /MIN_AGE_MS|younger than|newestMtimeMs/);
 	const fx = scene();
@@ -194,7 +188,7 @@ test("no-age-limit-in-any-rule: no rule names an age limit, and copies made just
 	fx.writeRegistry();
 	const chrome = chromeCopies(fx, ["NEW"]);
 	const scratch = scratchDirs(fx, ["gone-a"]);
-	const r = await run(fx, fakeExec({ merged: fx.merged, open: fx.open }));
+	const r = await run(fx, fakeExec());
 	assert.ok(gone(chrome.NEW), keptReason(r.chrome, chrome.NEW));
 	assert.ok(gone(done.path), keptReason(r.repos, done.path));
 	assert.ok(gone(scratch["gone-a"].dir), keptReason(r.scratch, scratch["gone-a"].dir));
@@ -240,7 +234,7 @@ test("chrome-keep-reasons: a process list that cannot be read keeps every copy",
 const worktreeKeeps = (async () => {
 	const fx = scene();
 	const k = {};
-	for (const n of ["registry", "live-session", "app-session", "locked", "cwd", "open-file", "changed", "untracked", "ignored", "nested-repo", "link-out", "dangling-link", "unreadable", "open-pr", "twin"]) k[n] = fx.wt(n);
+	for (const n of ["registry", "live-session", "app-session", "locked", "cwd", "open-file", "changed", "untracked", "ignored", "nested-repo", "link-out", "dangling-link", "unreadable", "twin"]) k[n] = fx.wt(n);
 	k.detached = fx.wt("detached", { detached: true });
 	k["default-branch"] = fx.wt("default-branch", { branch: "main" });
 	fx.list("registry", k.registry.path);
@@ -259,13 +253,10 @@ const worktreeKeeps = (async () => {
 	symlinkSync(join(fx.root, "nothing-here"), join(k["dangling-link"].path, "node_modules", "broken"));
 	mkdirSync(join(k.unreadable.path, "node_modules", "locked-away"), { recursive: true });
 	chmodSync(join(k.unreadable.path, "node_modules", "locked-away"), 0o000);
-	fx.open[k["open-pr"].branch] = [{ number: 7 }];
 	const exec = fakeExec({
 		cwds: [k.cwd.path],
 		openFiles: [join(k["open-file"].path, "open-file.txt")],
 		procs: [{ etime: "01:00", args: `claude --add-dir ${k["live-session"].path}` }],
-		merged: fx.merged,
-		open: fx.open,
 	});
 	return { fx, k, r: await run(fx, exec) };
 })();
@@ -277,7 +268,7 @@ for (const [name, why] of [
 	["locked", /locked/],
 	["cwd", /process is inside/],
 	["open-file", /file open/],
-	["detached", /detached/],
+	["detached", /no ref holds/],
 	["default-branch", /default branch/],
 	["changed", /uncommitted/],
 	["untracked", /untracked/],
@@ -285,8 +276,7 @@ for (const [name, why] of [
 	["nested-repo", /nested repository/],
 	["link-out", /link out/],
 	["dangling-link", /link out/],
-	["unreadable", /unreadable/],
-	["open-pr", /open pull request/],
+	["unreadable", /could not be checked/],
 ]) {
 	// Windows keeps no POSIX mode bits, so a folder cannot be shut to its owner there.
 	const opts = { skip: name === "unreadable" && process.platform === "win32" && "Windows keeps no POSIX mode bits" };
@@ -302,125 +292,57 @@ test("worktree-keep-reasons: unreadable app session records keep every worktree"
 	const fx = scene();
 	const a = fx.wt("a");
 	fx.writeRegistry();
-	const r = await run(fx, fakeExec({ merged: fx.merged }), { deps: { sessionsDir: join(fx.root, "missing") } });
+	const r = (fx.session(a.path, true), writeFileSync(join(fx.sessions, "bad.json"), "{"), await run(fx, fakeExec()));
 	assert.ok(existsSync(a.path));
 	assert.match(keptReason(r.repos, a.path), /session records/);
 });
 
-// ─── step 4: the three ways a worktree goes ─────────────────────────────────
+// ─── step 4: what lets a worktree go ────────────────────────────────────────
 
-test("worktree-low-space-only-without-merged-pr", async () => {
-	const build = () => {
-		const fx = scene();
-		const w = { pushed: fx.wt("pushed", { merged: false }), unpushed: fx.wt("unpushed", { merged: false, push: false }), twoPrs: fx.wt("two-prs") };
-		fx.merged[w.twoPrs.branch].push({ ...fx.merged[w.twoPrs.branch][0], number: 9 });
-		fx.writeRegistry();
-		return { fx, w };
-	};
-	const roomyRun = build();
-	const r1 = await run(roomyRun.fx, fakeExec({ merged: roomyRun.fx.merged }), { statfsImpl: roomy });
-	assert.ok(existsSync(roomyRun.w.pushed.path), "a pushed copy with no pull request went while space was fine");
-	assert.match(keptReason(r1.repos, roomyRun.w.pushed.path), /space is not low/);
-	const tightRun = build();
-	const r2 = await run(tightRun.fx, fakeExec({ merged: tightRun.fx.merged }), { statfsImpl: tight });
-	assert.ok(gone(tightRun.w.pushed.path), keptReason(r2.repos, tightRun.w.pushed.path));
-	assert.ok(existsSync(tightRun.w.unpushed.path), "an unpushed copy went on low space");
-	assert.ok(existsSync(tightRun.w.twoPrs.path), "a copy with merged pull requests went by the low-space rule");
-	const unknownRun = build();
-	const r3 = await run(unknownRun.fx, fakeExec({ merged: unknownRun.fx.merged }), {
-		statfsImpl: () => {
-			throw new Error("statfs failed");
-		},
-	});
-	assert.ok(existsSync(unknownRun.w.pushed.path), "a pushed copy went while free space could not be read");
-	assert.match(keptReason(r3.repos, unknownRun.w.pushed.path), /space is not low/);
-});
-
-test("worktree-low-space-merged-goes: under the low mark a merged copy goes though the registry names it, it is detached or has untracked files", async () => {
-	const build = () => {
-		const fx = scene();
-		git(fx.repo, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/trunk");
-		// A copy with no commit of its own: its HEAD is the default branch's tip.
-		const atTrunk = (name, { detached = false } = {}) => {
-			const path = join(fx.wtRoot, name);
-			git(fx.repo, "worktree", "add", "-q", ...(detached ? ["--detach"] : ["-b", `claude/${name}`]), path, "trunk");
-			fx.merged[`claude/${name}`] = [];
-			return { path, branch: `claude/${name}` };
-		};
-		const w = {};
-		for (const n of ["reg-merged", "changed", "cwd", "nested", "app-session"]) w[n] = fx.wt(n);
-		w["in-main"] = atTrunk("in-main");
-		w["detached-in-main"] = atTrunk("detached-in-main", { detached: true });
-		w["detached-ahead"] = fx.wt("detached-ahead", { detached: true });
-		w["unmerged-untracked"] = fx.wt("unmerged-untracked", { merged: false });
-		for (const n of ["reg-merged", "detached-in-main", "unmerged-untracked", "app-session", "nested"]) writeFileSync(join(w[n].path, "scratch.txt"), "untracked\n");
-		writeFileSync(join(w.changed.path, "a.txt"), "changed\n");
-		mkdirSync(join(w.nested.path, "inner"));
-		git(join(w.nested.path, "inner"), "init", "-q");
-		fx.list("reg-merged", w["reg-merged"].path);
-		fx.list("in-main", w["in-main"].path);
-		fx.writeRegistry();
-		fx.session(w["app-session"].path, false);
-		return { fx, w };
-	};
-	const tightRun = build();
-	const log = [];
-	const r = await run(tightRun.fx, fakeExec({ cwds: [tightRun.w.cwd.path], merged: tightRun.fx.merged, log }), { statfsImpl: tight });
-	for (const n of ["reg-merged", "in-main", "detached-in-main"]) assert.ok(gone(tightRun.w[n].path), `${n}: ${keptReason(r.repos, tightRun.w[n].path)}`);
-	for (const n of ["changed", "cwd", "nested", "app-session", "detached-ahead", "unmerged-untracked"]) assert.ok(existsSync(join(tightRun.w[n].path, ".git")), `${n} removed on low space`);
-	assert.match(r.repos.removed.find((x) => x.path === tightRun.w["reg-merged"].path).reason, /merged in pull request \d+, and space is low/);
-	assert.match(r.repos.removed.find((x) => x.path === tightRun.w["in-main"].path).reason, /head is in the default branch/);
-	const removals = log.filter((argv) => argv.includes("worktree") && argv.includes("remove"));
-	const forced = (p) => removals.some((argv) => argv.includes(p) && argv.includes("--force"));
-	assert.ok(forced(tightRun.w["reg-merged"].path) && forced(tightRun.w["detached-in-main"].path), "untracked files were removed without --force");
-	assert.ok(!forced(tightRun.w["in-main"].path), "a copy with no untracked file was forced");
-	for (const w of Object.values(tightRun.w)) if (w.branch && !w.branch.includes("detached")) assert.ok(branchExists(tightRun.fx.repo, w.branch), `${w.branch} deleted`);
-	// Over the low mark, the usual rules keep all three.
-	const roomyRun = build();
-	const r2 = await run(roomyRun.fx, fakeExec({ cwds: [roomyRun.w.cwd.path], merged: roomyRun.fx.merged }), { statfsImpl: roomy });
-	assert.match(keptReason(r2.repos, roomyRun.w["reg-merged"].path), /registry/);
-	assert.match(keptReason(r2.repos, roomyRun.w["in-main"].path), /registry/);
-	assert.match(keptReason(r2.repos, roomyRun.w["detached-in-main"].path), /detached/);
-});
-
-test("worktree-owner-archived-needs-live-remote", async () => {
+test("worktree-over-or-idle: an archived session's copy goes at once, an unowned one after the restart or idle days, pushed or not", async () => {
 	const fx = scene();
-	const pushed = fx.wt("pushed", { merged: false });
-	const unpushed = fx.wt("unpushed", { merged: false, push: false });
-	const stale = fx.wt("stale", { merged: false });
-	// The live remote loses the branch; the local copy of the remote still holds it.
-	execFileSync("git", ["--git-dir", fx.remote, "branch", "-D", stale.branch], { stdio: "ignore" });
-	const unarchived = fx.wt("unarchived", { merged: false });
-	for (const w of [pushed, unpushed, stale]) fx.session(w.path, true);
+	const archived = fx.wt("archived", { push: false });
+	const unowned = fx.wt("unowned", { push: false });
+	const unarchived = fx.wt("unarchived");
+	fx.session(archived.path, true);
 	fx.session(unarchived.path, false);
 	fx.writeRegistry();
-	const r = await run(fx, fakeExec({ merged: fx.merged }));
-	assert.ok(gone(pushed.path), keptReason(r.repos, pushed.path));
-	assert.ok(existsSync(unpushed.path), "archived but unpushed went");
-	assert.ok(existsSync(stale.path), "archived, on the local remote copy only, went");
-	assert.match(keptReason(r.repos, stale.path), /live remote/);
-	assert.ok(existsSync(unarchived.path), "an unarchived owner's copy went");
+	const now = await run(fx, fakeExec(), { now: Date.now() });
+	assert.ok(gone(archived.path), keptReason(now.repos, archived.path));
+	assert.match(keptReason(now.repos, unowned.path), /changed since the last restart and within the idle days/);
+	const later = await run(fx, fakeExec(), { statfsImpl: tight });
+	assert.ok(gone(unowned.path), keptReason(later.repos, unowned.path));
+	assert.ok(existsSync(unarchived.path), "a paused session's copy went");
+	assert.ok(branchExists(fx.repo, archived.branch) && branchExists(fx.repo, unowned.branch));
 });
 
-test("github-failure-keeps", async () => {
+test("worktree-asks-no-remote-and-is-never-forced: untracked files stay under the low mark too", async () => {
 	const fx = scene();
-	const mergedFails = fx.wt("merged-fails");
-	const openFails = fx.wt("open-fails");
-	const twin = fx.wt("twin");
-	fx.merged[mergedFails.branch] = "fail";
-	fx.open[openFails.branch] = "fail";
+	const clean = fx.wt("clean");
+	const untracked = fx.wt("untracked");
+	writeFileSync(join(untracked.path, "new.txt"), "new\n");
 	fx.writeRegistry();
-	const r = await run(fx, fakeExec({ merged: fx.merged, open: fx.open }), { statfsImpl: tight });
-	assert.ok(existsSync(mergedFails.path) && existsSync(openFails.path), "a gh failure let a copy go");
-	assert.match(keptReason(r.repos, mergedFails.path), /gh failed/);
-	assert.match(keptReason(r.repos, openFails.path), /gh failed/);
-	assert.ok(gone(twin.path), keptReason(r.repos, twin.path));
-	const fx2 = scene();
-	const a = fx2.wt("a");
-	fx2.writeRegistry();
-	const r2 = await run(fx2, fakeExec({ merged: fx2.merged }), { gh: null, statfsImpl: tight });
-	assert.ok(existsSync(a.path), "a copy went with no gh");
-	assert.match(keptReason(r2.repos, a.path), /gh unavailable/);
+	const log = [];
+	await run(fx, fakeExec({ log }), { statfsImpl: tight });
+	assert.ok(gone(clean.path) && existsSync(untracked.path));
+	assert.deepEqual(log.filter((argv) => argv.includes("ls-remote") || argv.includes("--force")), []);
+});
+
+test("worktree-verdict-cache: a kept dirty copy is not scanned again until its checkout changes", async () => {
+	const fx = scene();
+	const a = fx.wt("a");
+	writeFileSync(join(a.path, "new.txt"), "new\n");
+	fx.writeRegistry();
+	const scans = async () => {
+		const log = [];
+		const r = await run(fx, fakeExec({ log }));
+		assert.equal(keptReason(r.repos, a.path), "uncommitted or untracked files");
+		return log.filter((argv) => argv.includes("status")).length;
+	};
+	assert.equal(await scans(), 1);
+	assert.equal(await scans(), 0);
+	git(a.path, "add", "new.txt");
+	assert.equal(await scans(), 1);
 });
 
 // ─── step 5: branches and locks ─────────────────────────────────────────────
@@ -438,7 +360,7 @@ async function lockScene(prefix) {
 	git(fx.repo, "worktree", "lock", locked.path);
 	fx.writeRegistry();
 	const log = [];
-	await run(fx, fakeExec({ merged: fx.merged, log }), { statfsImpl: tight });
+	await run(fx, fakeExec({ log }), { statfsImpl: tight });
 	assert.ok(gone(done.path), "the proven copy stayed");
 	assert.ok(branchExists(fx.repo, done.branch), "the removed copy's branch was deleted");
 	assert.ok(existsSync(join(locked.path, ".git")), "the locked copy was removed");
@@ -467,15 +389,14 @@ test("force-check-reads-arguments-not-path-text", async () => {
 const scratchKeeps = (async () => {
 	const fx = scene();
 	fx.writeRegistry();
-	const s = scratchDirs(fx, ["resumable", "app-session", "cwd", "open-file", "git-change", "git-unpushed", "git-broken", "git-no-remote", "git-ignored", "git-other-branch", "git-stash", "git-inner-remote", "archived", "twin"]);
-	// Claude history still holds these, so they can resume.
-	for (const n of ["resumable", "archived"]) mkdirSync(join(fx.history, claudeScratchName(s[n].gonePath)));
-	fx.session(s["app-session"].gonePath, false);
-	fx.session(s.archived.gonePath, true);
+	const s = scratchDirs(fx, ["app-session", "cwd", "open-file", "git-change", "git-unpushed", "git-broken", "git-no-remote", "git-ignored", "git-other-branch", "git-stash", "git-inner-remote", "archived", "twin"]);
+	fx.session(join(fx.root, "a"), false, s["app-session"].id);
+	fx.session(join(fx.root, "b"), true, s.archived.id);
 	const sub = join(s["git-change"].dir, "copy");
 	mkdirSync(sub);
 	git(sub, "init", "-q", "-b", "trunk");
 	writeFileSync(join(sub, "work.txt"), "unsaved\n");
+	git(sub, "remote", "add", "origin", fx.remote);
 	const sub2 = join(s["git-unpushed"].dir, "copy");
 	git(fx.root, "clone", "-q", fx.remote, sub2);
 	writeFileSync(join(sub2, "b.txt"), "b\n");
@@ -510,18 +431,17 @@ const scratchKeeps = (async () => {
 	const inner = join(s["git-inner-remote"].dir, "remote.git");
 	git(fx.root, "clone", "-q", "--bare", fx.remote, inner);
 	git(sub7, "remote", "set-url", "origin", inner);
-	const exec = fakeExec({ cwds: [s.cwd.dir], openFiles: [join(s["open-file"].dir, "tasks", "out.txt")], merged: fx.merged });
+	const exec = fakeExec({ cwds: [s.cwd.dir], openFiles: [join(s["open-file"].dir, "tasks", "out.txt")] });
 	return { fx, s, r: await run(fx, exec) };
 })();
 
 for (const [name, why] of [
-	["resumable", /can still resume/],
 	["app-session", /unarchived app session/],
 	["cwd", /process is inside/],
 	["open-file", /file open/],
 	["git-change", /local change/],
 	["git-unpushed", /live remote lacks/],
-	["git-broken", /local change/],
+	["git-broken", /Command failed|not a git repository/],
 	["git-no-remote", /live remote lacks/],
 	["git-ignored", /ignored files outside caches/],
 	["git-other-branch", /live remote lacks/],
@@ -553,19 +473,18 @@ test("scratch-keep-reasons: only a remote outside the doomed folder counts, by p
 	assert.equal(await asked("."), false);
 });
 
-test("scratch-keep-reasons: an archived app session lets the folder go though its history remains", async () => {
+test("scratch-keep-reasons: an archived app session lets the folder go", async () => {
 	const { s, r } = await scratchKeeps;
 	assert.ok(gone(s.archived.dir), keptReason(r.scratch, s.archived.dir));
 });
 
-test("scratch-keep-reasons: unreadable history or session records keep every folder", async () => {
-	for (const deps of [{ historyDir: "/nonexistent/history" }, { sessionsDir: "/nonexistent/sessions" }]) {
-		const fx = scene();
-		fx.writeRegistry();
-		const s = scratchDirs(fx, ["a"]);
-		await run(fx, fakeExec(), { deps });
-		assert.ok(existsSync(s.a.dir), `removed with ${JSON.stringify(deps)}`);
-	}
+test("scratch-keep-reasons: unreadable session records keep every folder", async () => {
+	const fx = scene();
+	fx.writeRegistry();
+	const s = scratchDirs(fx, ["a"]);
+	writeFileSync(join(fx.sessions, "bad.json"), "{");
+	await run(fx, fakeExec());
+	assert.ok(existsSync(s.a.dir));
 });
 
 // ─── step 7: recheck before each delete ─────────────────────────────────────
@@ -578,15 +497,18 @@ test("delete-rechecked-before-remove", async () => {
 	const c = chromeCopies(fx, ["C"]);
 	const s = scratchDirs(fx, ["gone-s"]);
 	// Each first look is clean; the second look, just before the delete, is not.
-	const exec = fakeExec({
+	const inner = fakeExec({
 		cwds: (n) => (n === 0 ? [] : [a.path, s["gone-s"].dir]),
 		openFiles: (n) => (n === 0 ? [] : [join(c.C, "Google Chrome.app", "binary")]),
-		merged: fx.merged,
-		open: { [b.branch]: (n) => (n === 0 ? [] : [{ number: 3 }]) },
 	});
+	// `b` gets an untracked file between its look and the check before its delete.
+	const exec = (cmd, args, opts) => {
+		if (cmd === "/usr/bin/du" && args.includes(b.path)) writeFileSync(join(b.path, "late.txt"), "late\n");
+		return inner(cmd, args, opts);
+	};
 	const r = await run(fx, exec);
 	assert.ok(existsSync(a.path), "a copy a process entered before the delete went");
-	assert.ok(existsSync(b.path), "a copy whose pull request opened before the delete went");
+	assert.ok(existsSync(b.path), "a copy that got a new file before the delete went");
 	assert.ok(existsSync(c.C), "a Chrome copy opened before the delete went");
 	assert.ok(existsSync(s["gone-s"].dir), "a scratch folder entered before the delete went");
 	for (const p of [a.path, b.path]) assert.match(keptReason(r.repos, p), /changed before the delete/);
@@ -608,14 +530,14 @@ test("preview-default-never-deletes", async () => {
 	const c = chromeCopies(fx, ["C"]);
 	const s = scratchDirs(fx, ["gone-s"]);
 	const missing = join(fx.root, "no-settings.json");
-	const r = await run(fx, fakeExec({ merged: fx.merged }), { settings: null, deps: { settingsPath: missing } });
+	const r = await run(fx, fakeExec(), { settings: null, deps: { settingsPath: missing } });
 	assert.ok(existsSync(done.path) && existsSync(c.C) && existsSync(s["gone-s"].dir), "preview deleted something");
 	assert.equal(r.apply, false);
 	assert.ok(r.repos.removed.some((x) => x.path === done.path), "preview did not report the copy it would remove");
 	assert.match(summaryLine(r), /would remove .*preview is on/);
 	// The --apply start, through runOnce, also only reports.
 	const dir = base();
-	await runOnce({ apply: true, ifDue: false, dir, runImpl: (o) => run(fx, fakeExec({ merged: fx.merged }), { settings: null, apply: o.apply, deps: { settingsPath: missing } }) });
+	await runOnce({ apply: true, ifDue: false, dir, runImpl: (o) => run(fx, fakeExec(), { settings: null, apply: o.apply, deps: { settingsPath: missing } }) });
 	assert.ok(existsSync(done.path), "an --apply start deleted in preview");
 	assert.match(JSON.parse(readFileSync(join(dir, "state.json"), "utf8")).lines[0], /would remove/);
 });
@@ -623,26 +545,27 @@ test("preview-default-never-deletes", async () => {
 test("report-shows-reason-and-size: a preview run saves the path, reason and size of each item that would go", async () => {
 	const fx = scene();
 	const done = fx.wt("done");
-	const archivedCopy = fx.wt("archived-copy", { merged: false });
+	const archivedCopy = fx.wt("archived-copy");
 	fx.session(archivedCopy.path, true);
 	const busy = fx.wt("busy");
 	fx.writeRegistry();
 	const c = chromeCopies(fx, ["C"]);
 	const s = scratchDirs(fx, ["no-history", "archived"]);
-	fx.session(s.archived.gonePath, true);
+	fx.session(join(fx.root, "elsewhere"), true, s.archived.id);
 	const dir = base();
 	let result;
 	// An older version saved paths only; the next finished run replaces them.
 	writeFileSync(join(dir, "state.json"), JSON.stringify({ lines: ["old"], removed: ["/old"], kept: [] }));
-	await runOnce({ dir, runImpl: async (o) => (result = await run(fx, fakeExec({ cwds: [busy.path], merged: fx.merged }), { settings: null, apply: o.apply, deps: { settingsPath: join(dir, "none.json") } })) });
+	await runOnce({ dir, runImpl: async (o) => (result = await run(fx, fakeExec({ cwds: [busy.path] }), { settings: null, apply: o.apply, deps: { settingsPath: join(dir, "none.json") } })) });
 	const state = JSON.parse(readFileSync(join(dir, "state.json"), "utf8"));
 	const saved = Object.fromEntries(state.removed.map((r) => [r.path, r]));
+	const unowned = "no session owns it";
 	const reasons = {
-		[done.path]: "merged in pull request 100",
-		[archivedCopy.path]: "its session is archived and the live remote has every commit",
+		[done.path]: `${unowned} and it was unchanged since the last restart or for the idle days, it is clean, and the repository keeps its commits`,
+		[archivedCopy.path]: "its session is over, it is clean, and the repository keeps its commits",
 		[c.C]: "no process has a file open inside, and no Chrome started before it is running",
-		[s["no-history"].dir]: "its worktree and its Claude history are gone, and nothing uses it",
-		[s.archived.dir]: "its worktree is gone, its app session is archived, and nothing uses it",
+		[s["no-history"].dir]: `nothing in it changed since the last restart or for the idle days, nothing uses it, and no git copy inside holds unsaved work`,
+		[s.archived.dir]: "its session is over, nothing uses it, and no git copy inside holds unsaved work",
 	};
 	assert.deepEqual(Object.keys(saved).sort(), Object.keys(reasons).sort());
 	for (const [path, reason] of Object.entries(reasons)) {
@@ -673,7 +596,7 @@ test("broken-settings-mean-preview", async () => {
 	const fx = scene();
 	const done = fx.wt("done");
 	fx.writeRegistry();
-	const r = await run(fx, fakeExec({ merged: fx.merged }), { settings: null, deps: { settingsPath: join(dir, "mark.json") } });
+	const r = await run(fx, fakeExec(), { settings: null, deps: { settingsPath: join(dir, "mark.json") } });
 	assert.ok(existsSync(done.path), "broken settings deleted a copy");
 	assert.match(summaryLine(r), /lowMarkPct/);
 });
@@ -695,34 +618,33 @@ test("repo-roots-use-the-same-rules-and-default-to-none", async () => {
 	git(other, "remote", "add", "origin", fx.remote);
 	const wtRoot = join(other, ".claude", "worktrees");
 	mkdirSync(wtRoot, { recursive: true });
-	const add = (name, { merged = true, push = true } = {}) => {
+	const add = (name) => {
 		const path = join(wtRoot, name);
 		const branch = `other/${name}`;
 		git(other, "worktree", "add", "-q", "-b", branch, path, "trunk");
 		writeFileSync(join(path, `${name}.txt`), name);
 		git(path, "add", ".");
 		git(path, "commit", "-q", "-m", name);
-		if (push) git(path, "push", "-q", "origin", branch);
-		fx.merged[branch] = merged ? [{ number: 50, mergedAt: "2026-10-01T00:00:00Z", headRefOid: git(path, "rev-parse", "HEAD") }] : [];
 		return { path, branch };
 	};
 	const done = add("done");
-	const noPr = add("no-pr", { merged: false });
+	const dirty = add("dirty");
+	writeFileSync(join(dirty.path, "new.txt"), "new");
 	const locked = add("locked");
 	git(other, "worktree", "lock", locked.path);
-	const none = await run(fx, fakeExec({ merged: fx.merged }), { settings: { ...LIVE } });
+	const none = await run(fx, fakeExec(), { settings: { ...LIVE } });
 	assert.ok(existsSync(done.path), "a repository outside every root was visited with no roots set");
 	assert.equal(none.codeFolder.repos.length, 0);
 	const linked = join(fx.root, "linked-code");
 	symlinkSync(codeRoot, linked);
 	const missing = join(fx.root, "missing-code");
-	const r = await run(fx, fakeExec({ merged: fx.merged }), { settings: { ...LIVE, repoRoots: [codeRoot, missing, linked] } });
+	const r = await run(fx, fakeExec(), { settings: { ...LIVE, repoRoots: [codeRoot, missing, linked] } });
 	assert.ok(gone(done.path), keptReason(r.codeFolder, done.path));
-	assert.ok(existsSync(noPr.path), "a copy with no merged pull request went while space was fine");
-	assert.match(keptReason(r.codeFolder, noPr.path), /space is not low/);
+	assert.ok(existsSync(dirty.path), "a copy with an untracked file went");
+	assert.match(keptReason(r.codeFolder, dirty.path), /untracked/);
 	assert.ok(existsSync(join(locked.path, ".git")), "a locked copy went");
 	assert.ok(branchExists(other, done.branch), "a branch was deleted");
 	assert.ok(r.codeFolder.refused.some((x) => x.includes(missing)) && r.codeFolder.refused.some((x) => x.includes(linked)), JSON.stringify(r.codeFolder.refused));
-	const off = await run(fx, fakeExec({ merged: fx.merged }), { settings: { ...LIVE, repoRoots: [codeRoot] }, deps: { registryPath: join(fx.root, "no-registry.json") } });
+	const off = await run(fx, fakeExec(), { settings: { ...LIVE, repoRoots: [codeRoot] }, deps: { registryPath: join(fx.root, "no-registry.json") } });
 	assert.match(String(off.codeFolder.skipped), /registry/);
 });

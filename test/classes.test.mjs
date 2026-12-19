@@ -295,6 +295,17 @@ test("limit-reaches-the-run: a good --limit is passed on, session start runs alo
 	assert.equal(runs.length, 1, "session start started no run in process");
 });
 
+test("session-end: the hook starts the waiter for its session, and the waiter runs once", async () => {
+	const ended = [];
+	const waited = [];
+	const deps = { sessionEnd: (o) => ended.push(o), endingSessionPid: ({ input }) => input.pid, readHookInput: async () => ({ pid: 12 }), sessionEndWait: async (o) => waited.push(o), err: () => {}, scriptPath: "/x.mjs" };
+	assert.equal(await main(["session-end"], deps), 0);
+	assert.deepEqual(ended, [{ pid: 12, scriptPath: "/x.mjs" }]);
+	assert.equal(await main(["session-end-wait", "77"], deps), 0);
+	assert.equal(await main(["session-end-wait"], deps), 0);
+	assert.deepEqual(waited, [{ pid: 77, scriptPath: "/x.mjs" }, { pid: 0, scriptPath: "/x.mjs" }]);
+});
+
 // ─── module caches ──────────────────────────────────────────────────────────
 
 test("linked-or-used-cache-stays: linked, lockfile-needed or open caches stay; an unused one goes", async () => {
@@ -567,7 +578,6 @@ test("empty-lists-touch-nothing: empty testDirs and moduleCacheDirs remove and r
 			chromeRoots: [],
 			vmRoots: [],
 			registryPath: join(root, "no-registry.json"),
-			gh: null,
 			home: root,
 			scratchRoot: join(root, "no-scratch"),
 			codeRoot: null,
@@ -606,7 +616,7 @@ test("claude-vm-images: an image no process uses goes; an open one, a non-Claude
 			apply,
 			only: "vm",
 			volume: root,
-			deps: { execImpl, chromeRoots: [], vmRoots: vmBundleRoots(support), registryPath: join(root, "none.json"), gh: null, home: root, scratchRoot: join(root, "none"), settings: { preview: false }, uvBin: null, playwrightRoot: null, alive: () => false },
+			deps: { execImpl, chromeRoots: [], vmRoots: vmBundleRoots(support), registryPath: join(root, "none.json"), home: root, scratchRoot: join(root, "none"), settings: { preview: false }, uvBin: null, playwrightRoot: null, alive: () => false },
 		});
 	const r = await run(fakeExec({ open: [join(open, "rootfs.img")] }));
 	assert.deepEqual(r.vm.removed.map((x) => x.path), [unused]);
@@ -705,7 +715,7 @@ test("preview-lists-every-kind-and-deletes-nothing: a preview run reports every 
 
 	assert.deepEqual(
 		CLEANUP_RULES.map((r) => r.key),
-		["chrome", "repos", "codeFolder", "scratch", "rebuild", "tests", "caches", "uv", "playwright", "records", "temp", "vm"],
+		["chrome", "repos", "codeFolder", "scratch", "rebuild", "tests", "caches", "uv", "playwright", "records", "devCaches", "temp", "vm"],
 	);
 
 	const result = await runLeftoversCleanup({
@@ -716,7 +726,6 @@ test("preview-lists-every-kind-and-deletes-nothing: a preview run reports every 
 			chromeRoots: [],
 			vmRoots: [],
 			registryPath: join(root, "no-registry.json"),
-			gh: null,
 			home: root,
 			scratchRoot: join(root, "no-scratch"),
 			codeRoot: null,
@@ -812,7 +821,7 @@ test("lsof-unknown-skips-every-rule-that-needs-it: no listing, no delete", async
 	assert.equal(existsSync(join(wt, "node_modules", "pkg", "index.js")), true);
 });
 
-test("rebuild-keeps-on-a-failed-git-probe: a failing status, rev-list or ls-files keeps the folder; preview deletes nothing", async () => {
+test("rebuild-keeps-on-a-failed-git-probe: a failing status or ls-files keeps the folder; preview deletes nothing", async () => {
 	const r = makeRepo();
 	const wt = r.addWt("w");
 	const gone = r.addWt("gone");
@@ -824,7 +833,6 @@ test("rebuild-keeps-on-a-failed-git-probe: a failing status, rev-list or ls-file
 	};
 	const cases = [
 		[(a) => a.includes("status") && a.includes("--untracked-files=all"), "unfinished: local changes"],
-		[(a) => a.includes("rev-list"), "unfinished: commits on no remote"],
 		[(a) => a.includes("ls-files") && a.at(-1) === "node_modules", "git tracks files in it"],
 	];
 	for (const [needle, reason] of cases) {
@@ -850,19 +858,19 @@ test("rebuild-keeps-a-committed-folder: a node_modules git tracks and has pushed
 	assert.equal(existsSync(join(wt, "node_modules", "pkg", "index.js")), true);
 });
 
-test("rebuild-asks-the-live-remote: a commit only a stale remote-tracking ref holds is unfinished work, as in the worktree rule", async () => {
+test("rebuild-needs-no-remote: a commit the branch holds is safe in the repository, so no remote is asked", async () => {
 	const r = makeRepo();
 	const wt = r.addWt("w");
 	fill(join(wt, "node_modules"));
 	writeFileSync(join(wt, "note.txt"), "work\n");
 	sh(wt, "add", "note.txt");
-	sh(wt, "commit", "-q", "-m", "work");
-	sh(wt, "push", "-q", "origin", "HEAD");
-	// The live remote drops the branch; this copy's origin/b-w still names the commit.
-	execFileSync("git", ["-C", join(r.root, "remote.git"), "branch", "-q", "-D", "b-w"]);
-	const res = await sweepRebuildables({ repos: r.repos(), listedPaths: [wt], cwds: [], openPaths: [], lowSpace: true, apply: true, execImpl: fakeExec() });
-	assert.equal(keptFor(res, wt)?.reason, "unfinished: commits on no remote");
-	assert.equal(existsSync(join(wt, "node_modules", "pkg", "index.js")), true);
+	sh(wt, "commit", "-q", "-m", "local only");
+	const asked = [];
+	const inner = fakeExec();
+	const execImpl = (cmd, args, opts) => (asked.push(args.join(" ")), inner(cmd, args, opts));
+	await sweepRebuildables({ repos: r.repos(), listedPaths: [wt], cwds: [], openPaths: [], lowSpace: true, apply: true, execImpl });
+	assert.equal(existsSync(join(wt, "node_modules")), false);
+	assert.deepEqual(asked.filter((a) => a.includes("ls-remote")), []);
 });
 
 test("recheck-before-delete-keeps-a-changed-folder: a file opened after the first read keeps it; a swapped-in link is refused", async () => {

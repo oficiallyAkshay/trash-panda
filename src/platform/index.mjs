@@ -53,3 +53,25 @@ export function isInside(child, root, { windows = sep === "\\" } = {}) {
 export function within(p, root, { windows = sep === "\\" } = {}) {
 	return p === root || (windows && winKey(p) === winKey(root)) || isInside(p, root, { windows });
 }
+
+// Per list of open paths: each path and every folder above it, built on first use.
+const insideIndex = new WeakMap();
+
+/** `paths.some((p) => within(p, root))`, at one lookup however long the list is. */
+export function holdsAny(paths, root, { windows = sep === "\\" } = {}) {
+	const key = windows ? winKey : String;
+	let index = insideIndex.get(paths);
+	if (!index) {
+		index = new Set();
+		const cut = windows ? "\\" : "/";
+		for (const path of paths) {
+			// Stops at the first folder already listed: those above it are listed too.
+			for (let p = key(path); !index.has(p); p = p.slice(0, p.lastIndexOf(cut))) {
+				index.add(p);
+				if (p.lastIndexOf(cut) < 1) break;
+			}
+		}
+		insideIndex.set(paths, index);
+	}
+	return index.has(key(root));
+}

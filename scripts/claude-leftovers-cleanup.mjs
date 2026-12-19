@@ -12,6 +12,7 @@
  *   node scripts/claude-leftovers-cleanup.mjs run --limit <n>  remove at most n test folders in this run
  *   node scripts/claude-leftovers-cleanup.mjs tick             look once; start a cleanup if a trigger says so
  *   node scripts/claude-leftovers-cleanup.mjs session-start    the SessionStart hook
+ *   node scripts/claude-leftovers-cleanup.mjs session-end      the SessionEnd hook (returns at once)
  *   node scripts/claude-leftovers-cleanup.mjs setup            install the scheduled tick and the hook
  *   node scripts/claude-leftovers-cleanup.mjs remove           take both out again
  *   node scripts/claude-leftovers-cleanup.mjs config metrics [on|off]  anonymous metrics (src/metrics.mjs)
@@ -51,13 +52,13 @@ import { CLASSES } from "../src/claude-leftovers.mjs";
 import { askMetrics, maybeSendDaily, metricsStatus, send, setMetrics, shouldAsk } from "../src/metrics.mjs";
 import { buildDiagnosis, buildStats, diagnosisLines, parseSince, readHookInput, recordError, sessionName, statsLines } from "../src/records.mjs";
 import { getSetting, readSettings, setSetting, settingsPath, trashPandaDir } from "../src/settings.mjs";
-import { SESSION_ENV, defaultScriptPath, reportOnly, runOnce, sessionStart, startRun, tick } from "../src/triggers.mjs";
+import { SESSION_ENV, defaultScriptPath, endingSessionPid, reportOnly, runOnce, sessionEnd, sessionEndWait, sessionStart, startRun, tick } from "../src/triggers.mjs";
 import { checkUpdate, maybeAutoUpdate, readPackage, showNotice, update } from "../src/update.mjs";
 import { platform, refusal } from "../src/platform/index.mjs";
 
-export { acquireRunLock, isDue, nextState, readState, releaseRunLock, runOnce, sessionStart } from "../src/triggers.mjs";
+export { acquireRunLock, isDue, nextState, readState, releaseRunLock, runOnce, sessionEnd, sessionEndWait, sessionStart } from "../src/triggers.mjs";
 
-const USAGE = `Usage: claude-leftovers-cleanup.mjs [run [--only ${Object.keys(CLASSES).join("|")}] [--by tool] [--limit n] | tick | session-start | setup | remove | config metrics [on|off] | config <key> [value] | app on|off | watch [--demo state] | stats [--since 7d] [--json] | diagnose [--json] | update | --version]`;
+const USAGE = `Usage: claude-leftovers-cleanup.mjs [run [--only ${Object.keys(CLASSES).join("|")}] [--by tool] [--limit n] | tick | session-start | session-end | setup | remove | config metrics [on|off] | config <key> [value] | app on|off | watch [--demo state] | stats [--since 7d] [--json] | diagnose [--json] | update | --version]`;
 const STOPPED = { 1: "Could not start a cleanup.", 3: "A cleanup is already running.", 4: "Another tool is in charge; not starting." };
 const OLD_SPELLINGS = { "--apply": "run", "--session-start": "session-start" };
 const BAD_LIMIT = "bad limit";
@@ -112,7 +113,7 @@ export async function main(argv, deps = {}) {
 		(deps.err ?? ((l) => process.stderr.write(`${l}\n`)))(refused.line);
 		return refused.code;
 	}
-	const d = { log: (l) => process.stdout.write(`${l}\n`), err: (l) => process.stderr.write(`${l}\n`), out: (l) => process.stdout.write(`${l}\n`), stdin: process.stdin, stdout: process.stdout, scriptPath: defaultScriptPath, dir: trashPandaDir(), startRun, tick, sessionStart, runOnce, reportOnly, update, checkUpdate, autoUpdate: maybeAutoUpdate, notice: showNotice, readHookInput, askMetrics, dailyMetrics: maybeSendDaily, sendMetrics: send, ...deps };
+	const d = { log: (l) => process.stdout.write(`${l}\n`), err: (l) => process.stderr.write(`${l}\n`), out: (l) => process.stdout.write(`${l}\n`), stdin: process.stdin, stdout: process.stdout, scriptPath: defaultScriptPath, dir: trashPandaDir(), startRun, tick, sessionStart, sessionEnd, sessionEndWait, endingSessionPid, runOnce, reportOnly, update, checkUpdate, autoUpdate: maybeAutoUpdate, notice: showNotice, readHookInput, askMetrics, dailyMetrics: maybeSendDaily, sendMetrics: send, ...deps };
 	const code = await runCommand(argv, d);
 	await d.notice({ argv, dir: d.dir });
 	return code;
@@ -167,6 +168,14 @@ async function runCommand(argv, d) {
 	}
 	if (command === "session-start") {
 		d.sessionStart({ log: d.log, session: sessionName(await d.readHookInput()), scriptPath: d.scriptPath });
+		return 0;
+	}
+	if (command === "session-end") {
+		d.sessionEnd({ pid: d.endingSessionPid({ input: await d.readHookInput() }), scriptPath: d.scriptPath });
+		return 0;
+	}
+	if (command === "session-end-wait") {
+		await d.sessionEndWait({ pid: Number.parseInt(rest[0], 10) || 0, scriptPath: d.scriptPath });
 		return 0;
 	}
 	if (command === "stats" || command === "diagnose") {
