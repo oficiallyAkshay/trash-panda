@@ -197,6 +197,15 @@ test("linux-folders: scratch in CLAUDE_CODE_TMPDIR, no Chrome copies, case-sensi
 	assert.deepEqual(linux.tempRoots(), ["/tmp", "/var/tmp", "/dev/shm"]);
 });
 
+test("linux-dev-caches: npx, pre-commit, gh and the Go module cache are developer caches", () => {
+	const home = process.env.HOME;
+	const cache = process.env.XDG_CACHE_HOME || join(home, ".cache");
+	const want = [join(home, ".npm/_cacache"), join(home, ".npm/_npx"), join(cache, "pre-commit"), join(cache, "gh"), join(cache, "go-build"), join(home, "go/pkg/mod"), join(cache, "org.swift.swiftpm")];
+	assert.deepEqual(linux.devCacheDirs, want);
+	assert.equal(linux.goModCacheDir({ GOPATH: "/g:/h" }), "/g/pkg/mod");
+	assert.equal(linux.findGo({ existsSyncImpl: (p) => p === "/usr/local/go/bin/go", env: {} }), "/usr/local/go/bin/go");
+});
+
 test("linux-binaries: uv is searched on PATH first, then the usual folders", () => {
 	const there = new Set(["/opt/x/bin/uv", "/usr/local/bin/uv"]);
 	const existsSyncImpl = (p) => there.has(p);

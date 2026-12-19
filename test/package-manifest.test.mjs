@@ -41,3 +41,9 @@ test("the reference and one example of each shared file ship in the package", ()
     assert.ok(reference.includes(name), `reference names ${name}`);
   }
 });
+
+test("the CI-only scripts stay out of the package", () => {
+  const manifest = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
+  assert.ok(manifest.files.includes("!scripts/ci-platform.mjs"), "files leaves out scripts/ci-platform.mjs");
+  assert.ok(manifest.files.includes("!scripts/e2e.mjs"), "files leaves out scripts/e2e.mjs, which only CI runs");
+});
