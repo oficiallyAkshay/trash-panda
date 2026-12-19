@@ -551,7 +551,7 @@ const ownSharedTemp = () => (process.env.TRASH_PANDA_NO_USER_TEMP ? null : platf
 const ownScratchRoot = () => (process.env.TRASH_PANDA_NO_USER_TEMP && !process.env.CLAUDE_CODE_TMPDIR ? null : platform.scratchRoot());
 
 /** `exec` with each child process it starts counted in `children`, with the time until it ended. */
-function countingExec(exec, children) {
+export function countingExec(exec, children) {
 	return (...args) => {
 		children.count += 1;
 		const start = performance.now();
@@ -571,7 +571,7 @@ function countingExec(exec, children) {
 }
 
 /** The removals of the last days (`{ path, id }`) whose session an owner reader now says is running or paused. */
-async function stillRunning(items, owners) {
+export async function stillRunning(items, owners) {
 	if (!items.length || !Array.isArray(owners)) return [];
 	const out = [];
 	for (const item of items) {

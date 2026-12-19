@@ -935,3 +935,13 @@ test("every-session-start-starts-a-run", async () => {
 	for (const sec of [0, 1, 599, 600]) at(sec);
 	assert.deepEqual(spawned, [0, 1, 599, 600]);
 });
+
+test("a-removal-log-that-cannot-be-written-is-recorded-and-the-run-still-ends", async () => {
+	const dir = newDir();
+	// A folder where the removal log goes: the log cannot be replaced.
+	mkdirSync(join(dir, "removals.jsonl"));
+	await runWith(dir);
+	const errors = readFileSync(join(dir, "errors.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
+	assert.ok(errors.some((e) => e.command === "removals"), "the failed removal log write is in errors.jsonl");
+	assert.equal(readJson(dir, "state.json").run, null, "the run ended");
+});
