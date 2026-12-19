@@ -59,6 +59,8 @@ export const DEFAULTS = Object.freeze({
 	metrics: false,
 	// Show a notification when a cleanup leaves space low.
 	notify: true,
+	// Once a day, say when Spotlight indexes code files under `repoRoots` (macOS; reads only).
+	spotlightCheck: true,
 });
 
 /** The trash-panda folder, read at call time so a changed HOME is honoured. */
@@ -101,6 +103,7 @@ const LEAVES = {
 	autoUpdate: [isBool, "true or false"],
 	metrics: [isBool, "true or false"],
 	notify: [isBool, "true or false"],
+	spotlightCheck: [isBool, "true or false"],
 };
 
 const isObject = (v) => v !== null && typeof v === "object" && !Array.isArray(v);

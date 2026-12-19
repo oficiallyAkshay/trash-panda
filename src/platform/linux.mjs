@@ -87,6 +87,9 @@ export const findUv = (opts) => findBin("uv", [join(homedir(), ".local/bin"), jo
 // The body may be read as markup by the notification server.
 const markup = (s) => String(s).replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
 
+/** Spotlight is macOS only. */
+export const indexedCodeFiles = async () => null;
+
 /** Show one notification with notify-send; false when there is none or it failed. */
 export async function notify({ title, body }, { execImpl = promisify(execFile), ...find } = {}) {
 	const bin = findBin("notify-send", ["/usr/local/bin", "/usr/bin"], find);

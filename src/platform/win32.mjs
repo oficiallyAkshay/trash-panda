@@ -78,6 +78,8 @@ export const chromeCopyRoots = () => null;
 export const userTempDir = () => null;
 export const fseventsdMb = async () => null;
 export const osVersion = () => null;
+/** Spotlight is macOS only. */
+export const indexedCodeFiles = async () => null;
 /** Windows shows no notification. */
 export const notify = async () => false;
 

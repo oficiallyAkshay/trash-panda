@@ -28,6 +28,7 @@ export const TOP_BIN = "/usr/bin/top";
 const DU_BIN = "/usr/bin/du";
 const NICE_BIN = "/usr/bin/nice";
 const OSASCRIPT_BIN = "/usr/bin/osascript";
+const MDFIND_BIN = "/usr/bin/mdfind";
 const GETCONF_BIN = "/usr/bin/getconf";
 const LAUNCHCTL_BIN = "/bin/launchctl";
 const SW_VERS_BIN = "/usr/bin/sw_vers";
@@ -273,6 +274,21 @@ export async function fseventsdMb({ execImpl = execFileP } = {}) {
 export function osVersion({ execImpl = execFileSync, timeout } = {}) {
 	try {
 		return String(execImpl(SW_VERS_BIN, ["-productVersion"], { encoding: "utf8", timeout, stdio: ["ignore", "pipe", "ignore"] })).trim();
+	} catch {
+		return null;
+	}
+}
+
+// ── Spotlight ───────────────────────────────────────────────────────────────
+
+const CODE_QUERY = ["mjs", "ts", "py", "js", "swift"].map((e) => `kMDItemFSName == "*.${e}"`).join(" || ");
+
+/** How many code files under `dir` Spotlight holds in its index, or null when mdfind cannot say. Reads only, at low priority. */
+export async function indexedCodeFiles(dir, { execImpl = execFileP } = {}) {
+	try {
+		const { stdout } = await execImpl(NICE_BIN, ["-n", "19", MDFIND_BIN, "-count", "-onlyin", dir, CODE_QUERY], { timeout: 60_000 });
+		const n = Number.parseInt(String(stdout).trim(), 10);
+		return Number.isInteger(n) && n >= 0 ? n : null;
 	} catch {
 		return null;
 	}

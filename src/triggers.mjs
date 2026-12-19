@@ -27,7 +27,7 @@ import { linkSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } 
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { CLASSES, CLEANUP_RULES, diskSpace, formatGb, GB, formatSize, isCriticalSpace, isLowSpace, runLeftoversCleanup, summaryLine } from "./claude-leftovers.mjs";
+import { CLASSES, CLEANUP_RULES, diskSpace, formatGb, GB, formatSize, isCriticalSpace, isLowSpace, runLeftoversCleanup, SPOTLIGHT_ADVICE, summaryLine } from "./claude-leftovers.mjs";
 import { afterRun } from "./metrics.mjs";
 import { isAlive as isProcessAlive } from "./rebuildables.mjs";
 import { appendRecord, recordCrossings, recordError, runDetails, skippedRules } from "./records.mjs";
@@ -69,15 +69,22 @@ const folderSize = (f) => `${f.partial ? "at least " : ""}${formatGb(f.bytes)}`;
 /** `TRASH_PANDA_NOTIFY=off` shows nothing: the test suite sets it. */
 const defaultNotify = async (note) => process.env.TRASH_PANDA_NOTIFY !== "off" && platform.notify(note);
 
-/** The notification for a run that ended low. A folder name loses its control characters, and the home folder's path is `~`. */
+/** The notification for a run that ended low. */
 export function lowSpaceNote({ disk, freedBytes, preview, largest, home = homedir() }) {
-	const name = (p) => (isInside(p, home) ? `~${p.slice(home.length)}` : p).replace(/\p{Cc}+/gu, " ").slice(-60);
 	const freed = preview ? "Preview is on, so nothing was deleted." : `Cleanup freed only ${formatSize(freedBytes)}.`;
-	const left = largest.slice(0, 3).map((f) => `${name(f.path)} ${folderSize(f)}`).join(", ");
+	const left = largest.slice(0, 3).map((f) => `${shortName(f.path, home)} ${folderSize(f)}`).join(", ");
 	return {
 		title: `Low disk: ${formatGb(disk.freeBytes)} free (${disk.freePct}%)`,
 		body: `${freed}${left ? ` Biggest folders left: ${left}.` : ""}`,
 	};
+}
+
+// A folder name loses its control characters, and the home folder's path is `~`.
+const shortName = (p, home) => (isInside(p, home) ? `~${p.slice(home.length)}` : p).replace(/\p{Cc}+/gu, " ").slice(-60);
+
+/** The notification for a folder of `repoRoots` whose code Spotlight indexes. */
+export function spotlightNote({ path, count, home = homedir() }) {
+	return { title: "Spotlight is indexing your code", body: `${shortName(path, home)}: ${count} code files indexed; ${SPOTLIGHT_ADVICE}.` };
 }
 
 // ── state ───────────────────────────────────────────────────────────────────
@@ -463,7 +470,9 @@ async function runLocked({ dir, by, only, limit, session, report, runImpl, now, 
 	// The largest folders are sized at most once a day; the last sizes outlive a recovery.
 	const { sized } = state;
 	const measureLargest = !(Array.isArray(sized?.folders) && now() - Date.parse(sized.at) < DAY_MS);
-	const result = await runImpl(withLimit({ apply, only, lowMarkPct: settings.lowMarkPct, measureLargest }, limit));
+	// Spotlight is asked at most once a day, whatever the free space. A run limited to one class does not ask.
+	const checkSpotlight = only === null && settings.spotlightCheck && settings.repoRoots.length > 0 && !(now() - Date.parse(state.spotlightAt) < DAY_MS);
+	const result = await runImpl(withLimit({ apply, only, lowMarkPct: settings.lowMarkPct, measureLargest, ...(checkSpotlight ? { checkSpotlight } : {}) }, limit));
 	const disk = diskImpl();
 	recordCrossings(dir, { disk, settings, now: now() });
 	const critical = isCriticalSpace(disk, settings.criticalMarkPct);
@@ -492,10 +501,14 @@ async function runLocked({ dir, by, only, limit, session, report, runImpl, now, 
 	if (!low) delete state.notifiedAt;
 	const alert = low && only === null && settings.notify && !(now() - Date.parse(state.notifiedAt) < DAY_MS);
 	if (alert) state.notifiedAt = new Date(now()).toISOString();
+	if (checkSpotlight) state.spotlightAt = startedAt;
 	writeState(dir, state);
-	if (alert) {
+	const notes = alert ? [lowSpaceNote({ disk, freedBytes: last.freedBytes, preview: settings.preview, largest })] : [];
+	// The answer is asked once a day, so each folder is told at most once a day.
+	if (checkSpotlight && settings.notify) notes.push(...(result.spotlight ?? []).map((f) => spotlightNote(f)));
+	for (const note of notes) {
 		try {
-			await notifyImpl(lowSpaceNote({ disk, freedBytes: last.freedBytes, preview: settings.preview, largest }));
+			await notifyImpl(note);
 		} catch (e) {
 			recordError(dir, "notify", e, { now });
 		}

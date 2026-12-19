@@ -24,6 +24,8 @@ process.env.TRASH_PANDA_PLATFORM = "darwin";
 process.env.TRASH_PANDA_NO_USER_TEMP = "1";
 // No test, and no program a test starts, shows a real notification.
 process.env.TRASH_PANDA_NOTIFY = "off";
+// No run asks the real Spotlight index.
+process.env.TRASH_PANDA_SPOTLIGHT = "off";
 
 // Read by tmpdir() here and in every program a test starts. Windows reads TEMP and TMP for the temp folder and
 // USERPROFILE for the home folder. There the root is short and on the drive's top level when it may be: a

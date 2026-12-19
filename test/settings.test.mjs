@@ -43,6 +43,7 @@ test("every-setting-has-a-default-and-bad-values-are-refused", () => {
 		autoUpdate: false,
 		metrics: false,
 		notify: true,
+		spotlightCheck: true,
 	});
 	// No file: every default, no problem.
 	const none = readSettings(join(tmpdir(), "tp-no-such-dir", "settings.json"));

@@ -22,10 +22,10 @@
  */
 
 import { execFile } from "node:child_process";
-import { createHash } from "node:crypto";
-import { existsSync, lstatSync, readFileSync, readdirSync, readlinkSync, realpathSync, renameSync } from "node:fs";
-import { dirname, isAbsolute, join, resolve } from "node:path";
+import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync, renameSync } from "node:fs";
+import { dirname, isAbsolute, join } from "node:path";
 import { promisify } from "node:util";
+import { LOCKFILES, judge, stillRemovable } from "./judge.mjs";
 import { commitsMissingFromLiveRemote, diskSpace, duBytes, git, openFilePaths, pathKeys, removeDirectChild, stillGoes } from "./probes.mjs";
 import { dirHasLiveCwd, liveCwds } from "./worktree-liveness.mjs";
 import { platform, within } from "./platform/index.mjs";
@@ -34,7 +34,7 @@ const execFileP = promisify(execFile);
 
 const empty = () => ({ removed: [], kept: [], errors: 0, bytes: 0, skipped: null });
 const inside = within;
-export const LOCKFILES = ["package-lock.json", "npm-shrinkwrap.json", "yarn.lock", "pnpm-lock.yaml", "bun.lock", "bun.lockb"];
+export { LOCKFILES };
 const ASIDE = ".trash-panda-aside-";
 // A process whose open files could not be read may be inside (src/platform/linux.mjs).
 const UNREADABLE_INSIDE = "a process that could not be read may be inside";
@@ -215,26 +215,10 @@ export async function sweepTestFolders({ dirs, openPaths, apply = false, limit =
 
 // ── module caches ───────────────────────────────────────────────────────────
 
-function cacheVerdict(name, orig, cur, paths, cwds, open) {
-	if (!Array.isArray(cwds) || !Array.isArray(open)) return OPEN_FILES_FAILED;
-	for (const p of paths) {
-		const link = join(p, "node_modules");
-		try {
-			if (lstatSync(link).isSymbolicLink() && inside(resolve(dirname(link), readlinkSync(link)), orig)) return "a repository links to it";
-		} catch {
-			// no node_modules there
-		}
-	}
-	for (const p of paths) {
-		for (const f of LOCKFILES) {
-			try {
-				if (createHash("sha256").update(readFileSync(join(p, f))).digest("hex").startsWith(name.toLowerCase())) return "a repository's lockfile hash needs it";
-			} catch {
-				// no such lockfile
-			}
-		}
-	}
-	return dirHasLiveCwd(cwds, cur) !== false || open.some((o) => inside(o, cur)) ? "in use, or an install runs in it" : true;
+/** True when the judge lets one module cache go, else why it stays. */
+async function cacheVerdict(name, orig, cur, repoPaths, cwds, open) {
+	const v = await judge("moduleCache", { name, orig, path: cur, repoPaths, cwds, open });
+	return v.keep ?? true;
 }
 
 export async function sweepModuleCaches({ dirs, repos, cwds, openPaths, apply = false, execImpl = execFileP }) {
@@ -271,7 +255,7 @@ export async function sweepModuleCaches({ dirs, repos, cwds, openPaths, apply = 
 			const refusedChild = refuseChild(ent);
 			if (refusedChild) {
 				out.kept.push({ path: aside, reason: refusedChild });
-			} else if (cacheVerdict(m[1], orig, aside, paths, cwds, openPaths) === true) {
+			} else if ((await cacheVerdict(m[1], orig, aside, paths, cwds, openPaths)) === true) {
 				await take(out, itemFor(m[1], orig, aside), { realRoot: realDir, apply, execImpl, restored: false });
 			} else if (existsSync(orig)) {
 				out.kept.push({ path: aside, reason: "a stopped run left it aside; its name is taken" });
@@ -293,7 +277,7 @@ export async function sweepModuleCaches({ dirs, repos, cwds, openPaths, apply = 
 			} catch {
 				continue;
 			}
-			const verdict = cacheVerdict(ent.name, orig, orig, paths, cwds, openPaths);
+			const verdict = await cacheVerdict(ent.name, orig, orig, paths, cwds, openPaths);
 			if (verdict !== true) {
 				out.kept.push({ path: orig, reason: verdict });
 			} else if (!apply) {
@@ -421,22 +405,16 @@ export async function sweepPlaywright({ root, repos = [], openPaths, apply = fal
 		out.skipped = OPEN_FILES_FAILED;
 		return out;
 	}
-	const verdict = (path, name, open) => {
-		if (!Array.isArray(open)) return OPEN_FILES_FAILED;
-		if (needed.has(name)) return "needed by an installed playwright";
-		if (open.some((o) => inside(o, path))) return "in use";
-		return open.unreadableMayBeIn?.(path) ? UNREADABLE_INSIDE : true;
-	};
 	for (const ent of readdirSync(realRoot, { withFileTypes: true })) {
 		const m = !ent.name.startsWith(".") && ent.isDirectory() ? /^([a-z_]+)-(\d+)$/.exec(ent.name) : null;
 		if (!m || !named.has(m[1])) continue;
 		const path = join(realRoot, ent.name);
-		const first = verdict(path, ent.name, openPaths);
-		if (first !== true) {
-			out.kept.push({ path, reason: first });
+		const first = await judge("playwright", { path, name: ent.name, needed, open: openPaths });
+		if (first.keep !== undefined) {
+			out.kept.push({ path, reason: first.keep });
 			continue;
 		}
-		const check = async () => verdict(path, ent.name, await openFilePaths({ execImpl }));
+		const check = async () => stillRemovable("playwright", { path, name: ent.name, needed, open: await openFilePaths({ execImpl }) });
 		await take(out, { path, check, reason: "no installed Playwright needs it, and no process has a file open inside" }, { realRoot, apply, execImpl });
 	}
 	return out;

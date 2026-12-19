@@ -73,6 +73,8 @@ preview back on and is named in the summary.
   script of yours runs once for each fall, with a time limit.
 - **Safe Claude settings.** Setup lets new Claude worktrees share a repository's `node_modules`,
   only where every safety check passes, and never changes a value you set.
+- **Spotlight and your code.** On macOS, once a day, it says when Spotlight indexes code under your
+  `repoRoots`, and where to exclude it. It never changes the setting. `spotlightCheck` turns it off.
 - **It tells you when it is stuck.** When a run leaves free space under the low mark, you get one
   notification with the biggest folders left, then at most one a day. `notify` turns it off.
 - **A screen.** `trash-panda watch` shows free space against both marks, the cleanup in progress,

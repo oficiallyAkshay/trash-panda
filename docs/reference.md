@@ -123,6 +123,7 @@ and preview turns on. Nothing is deleted because of a bad file.
 | `autoUpdate` | `false` | Update by itself, at most once a day. Only the person turns it on. |
 | `metrics` | `false` | Share anonymous metrics, as [telemetry.md](telemetry.md) lists. Only the person turns it on. |
 | `notify` | `true` | Show a notification when a cleanup leaves space low, as [below](#when-space-stays-low). |
+| `spotlightCheck` | `true` | On macOS, once a day, say when Spotlight indexes code files under `repoRoots`, as [below](#spotlight). |
 
 Temp entries run last in a cleanup. An entry stays while a process has a file open in it or it holds a
 `<pid>-*` child of a running process; open files are read once just before each batch, and a failed read stops
@@ -138,13 +139,16 @@ With `tempUnlisted` on, an entry that matches no prefix goes only when all of th
 - its name does not start with `.`, `com.`, `org.`, `net.`, `io.`, `notion.`, `group.` or `claude`, and is not `homed` or `TemporaryItems`;
 - the birth and last change of it, and of everything inside it, are older than `tempUnlistedAgeHours`, and no other volume is mounted inside;
 - no process has a file open in it or works inside it, no live process names its path in its arguments, and it holds no `<pid>-*` child of a running process;
-- every git checkout anywhere inside it has a clean `git status --porcelain --untracked-files=all`, has a remote, and has
+- every git checkout anywhere inside it has a clean `git status --porcelain --untracked-files=all`, no ignored file
+  outside cache folders (`node_modules`, `coverage`, `.nyc_output`, `graphify-out`, `__pycache__`, `.pytest_cache`;
+  a `.env` keeps it, as it keeps a repo copy), has a remote, and has
   no commit its live remotes lack (for a clone every local branch and stash counts; a remote inside the temp folder
   counts for nothing), no worktree outside the entry, and no repository setting that runs a command or points git elsewhere
   (`filter.*`, `include*`, `url.*`, `core.worktree`, `core.sshCommand` and the like). Git runs there with hooks and the
-  file monitor off. A linked worktree is removed with `git worktree remove`, never forced, and its branch stays.
+  file monitor off. A linked worktree is removed with `git worktree remove`, never forced, and its branch stays;
+- every bare repository anywhere inside it (a folder not named `.git` holding `HEAD`, `objects` and `refs`) is judged
+  the same way: every ref's commits are on a live remote, and one with no remote stays.
 
-Files git ignores do not keep a checkout: they go with it. A bare repository is not a checkout and is treated as any folder.
 Open files and processes are read once just before each batch. The summary counts the unlisted entries removed and
 kept, with a count for each reason and no path.
 
@@ -167,6 +171,14 @@ user temp folder. Sizing only reads, one folder at a time, for at most two minut
 hit the limit has `partial: true` and the bytes counted by then. On macOS it runs under `nice`. The list
 (`largest`, each `path` and `bytes`) is in `state.json`, `live.json` and the run's `history.jsonl` line,
 is named in the lines the session-start hook prints, and the report prints it.
+
+### Spotlight
+
+On macOS, at most once a day and whatever the free space, a run without `--only` asks `mdfind` (under `nice`)
+how many code files (`.mjs`, `.ts`, `.py`, `.js`, `.swift`) under each of `repoRoots` Spotlight has indexed. For
+each folder with any, the run summary names it with the count and, unless `notify` is off, one notification says
+to add it under System Settings > Spotlight > Search Privacy. It only reads and changes no system setting.
+`trash-panda config spotlightCheck off` turns it off.
 
 ### `history.jsonl` and `events.jsonl`
 

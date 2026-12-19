@@ -441,6 +441,46 @@ test("an unlisted entry goes with a clean, pushed git checkout inside, and stays
 	assert.equal(readdirSync(root).length, 8);
 });
 
+test("a checkout with an ignored file outside the caches stays, and one with only caches goes", async () => {
+	const { bare, seed } = remote();
+	writeFileSync(join(seed, ".gitignore"), ".env\nnode_modules/\n");
+	sh(seed, "add", ".gitignore");
+	sh(seed, "commit", "-m", "ignore");
+	sh(seed, "push", "origin", "HEAD:main");
+	const root = newRoot();
+	const make = (n) => (mkdirSync(join(root, n)), clone(bare, join(root, n, "repo")));
+	writeFileSync(join(make("secret"), ".env"), "KEY=1");
+	const cached = make("cached");
+	mkdirSync(join(cached, "node_modules"));
+	writeFileSync(join(cached, "node_modules", "x"), "x");
+	const { out } = await unlisted(root);
+	assert.deepEqual(readdirSync(root), ["secret"]);
+	assert.deepEqual(out.unlisted, { removed: 1, kept: { "a git checkout with ignored files outside caches": 1 } });
+});
+
+test("a bare repository stays unless every ref's commits are on a live remote", async () => {
+	const { bare } = remote();
+	const root = newRoot();
+	const make = (n) => (mkdirSync(join(root, n)), sh(root, "clone", "--bare", bare, join(root, n, "repo.git")), join(root, n, "repo.git"));
+	make("pushed");
+	const side = make("side");
+	sh(side, "update-ref", "refs/heads/work", sh(side, "commit-tree", "-m", "w", "HEAD^{tree}", "-p", "HEAD"));
+	sh(make("noremote"), "remote", "remove", "origin");
+	sh(make("unread"), "remote", "set-url", "origin", join(root, "missing"));
+	sh(make("filter"), "config", "filter.x.clean", "false");
+	// Only the names of a repository: git cannot say, so it stays.
+	for (const n of ["HEAD", "objects", "refs"]) mkdirSync(join(root, "shape", n), { recursive: true });
+	const { out } = await unlisted(root);
+	assert.deepEqual(readdirSync(root).sort(), ["filter", "noremote", "shape", "side", "unread"]);
+	assert.deepEqual(out.unlisted.kept, {
+		"a git checkout with commits its live remote lacks, or an unread remote": 2,
+		"a git checkout with no remote": 1,
+		"git settings that run a command or point elsewhere": 1,
+		"a check or the removal failed": 1,
+	});
+	assert.equal(out.unlisted.removed, 1);
+});
+
 test("a remote inside the temp folder holds nothing", async () => {
 	const { bare } = remote();
 	const root = newRoot();

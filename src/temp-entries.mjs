@@ -10,9 +10,9 @@
  * running process.
  *
  * With `tempUnlisted`, every other entry may go too, after
- * `tempUnlistedAgeHours`, when nothing says it is an app's own or in use: see
- * inspect, the named-by-a-process check and, for a git checkout anywhere inside,
- * judgeCheckouts. A check that fails keeps the entry.
+ * `tempUnlistedAgeHours`, when nothing says it is an app's own or in use, and no
+ * git checkout or bare repository anywhere inside holds unsaved work. Every
+ * check is the judge's (src/judge.mjs); one that fails keeps the entry.
  *
  * Each removed entry makes file events, so a pass goes in batches with a pause
  * between them, and stops when the file-event service (fseventsd) uses too much
@@ -29,10 +29,10 @@ import { unlink } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { setTimeout as sleepMs } from "node:timers/promises";
 import { promisify } from "node:util";
-import { commitsMissingFromLiveRemote, git, openFilePaths, removeDirectChild } from "./probes.mjs";
+import { HELD_OPEN, guardedGit, inspect, isAppName, isOld, judge } from "./judge.mjs";
+import { git, openFilePaths, removeDirectChild } from "./probes.mjs";
 import { isAlive } from "./rebuildables.mjs";
-import { isInside, platform, within } from "./platform/index.mjs";
-import { parseWorktreePorcelain } from "./worktree-git.mjs";
+import { isInside, platform } from "./platform/index.mjs";
 
 const execFileP = promisify(execFile);
 
@@ -40,117 +40,11 @@ const HOUR_MS = 3_600_000;
 // The memory probe and the one shape the swept folder may resolve to are the platform's.
 export const { TEMP_ROOT_RE, TOP_BIN, fseventsdMb } = platform;
 
-/**
- * True when the birth and last change of the entry, and of everything inside it,
- * are all before `cutoff`: a write deep in a folder does not touch the folder's
- * own times. No link is followed; a folder that cannot be read throws.
- */
-function isOld(path, cutoff) {
-	const st = lstatSync(path);
-	if (Math.max(st.birthtimeMs, st.ctimeMs, st.mtimeMs) >= cutoff) return false;
-	return !st.isDirectory() || readdirSync(path).every((n) => isOld(join(path, n), cutoff));
-}
-
-/** True when a folder holds a `<pid>-*` child of a running process. */
-const holdsLiveChild = (path, alive) =>
-	readdirSync(path).some((n) => {
-		const m = /^(\d+)-./.exec(n);
-		return m !== null && alive(Number(m[1]));
-	});
-
 /** The names directly inside `root` that a process has a file open in. */
 function namesInUse(openPaths, root) {
 	const names = new Set();
 	for (const p of openPaths) if (isInside(p, root)) names.add(p.slice(root.length + 1).split(/[\\/]/)[0]);
 	return names;
-}
-
-// Names apps use for their own entries: never an unlisted leftover.
-const APP_NAME_STARTS = [".", "com.", "org.", "net.", "io.", "notion.", "group.", "claude"];
-const APP_NAMES = new Set(["homed", "temporaryitems"]);
-const isAppName = (name) => {
-	const n = name.toLowerCase();
-	return APP_NAMES.has(n) || APP_NAME_STARTS.some((s) => n.startsWith(s));
-};
-
-/**
- * One walk of an unlisted entry: `{ keep }` with the reason it stays, or
- * `{ isDir, checkouts }`, the folders inside it that hold a `.git`. No link is
- * followed; a folder that cannot be read throws.
- */
-function inspect(path, cutoff, uid) {
-	const top = lstatSync(path);
-	if (!top.isDirectory() && !top.isFile()) return { keep: "a link, socket or pipe" };
-	if (top.uid !== uid) return { keep: "owned by another user" };
-	const checkouts = [];
-	const stack = [[path, top]];
-	while (stack.length) {
-		const [at, st] = stack.pop();
-		if (Math.max(st.birthtimeMs, st.ctimeMs, st.mtimeMs) >= cutoff) return { keep: "changed too recently" };
-		if (st.dev !== top.dev) return { keep: "holds another volume" };
-		if (!st.isDirectory()) continue;
-		for (const n of readdirSync(at)) {
-			const child = join(at, n);
-			if (n.toLowerCase() === ".git") checkouts.push(at);
-			stack.push([child, lstatSync(child)]);
-		}
-	}
-	return { isDir: top.isDirectory(), checkouts };
-}
-
-// Git in a folder anyone may have written: no hook, no file monitor, no `ext::`
-// remote, no index write (it would make the entry young), no prompt, and no
-// variable that points git at another repository.
-const GIT_SAFE = ["--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-c", "protocol.ext.allow=never"];
-const GIT_POINTERS = ["GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_NAMESPACE", "GIT_CONFIG_PARAMETERS"];
-// A repository's own settings that run a command, or make git look elsewhere.
-const UNSAFE_KEY = /^(filter\.|include|url\.|credential\.|protocol\.|core\.(sshcommand|gitproxy|alternaterefscommand|worktree)$|remote\..*\.(uploadpack|receivepack|vcs|proxy)$)/;
-
-function guardedGit(execImpl) {
-	return (cmd, args, opts) => {
-		const env = { ...process.env, GIT_TERMINAL_PROMPT: "0" };
-		for (const name of GIT_POINTERS) delete env[name];
-		return execImpl(cmd, [...GIT_SAFE, ...args], { ...opts, env });
-	};
-}
-
-/**
- * The git checkouts inside `entry`: `{ keep }` with the reason the entry stays,
- * or `{ worktrees }`, the linked worktrees git must remove first. Throws when git
- * cannot answer. Every checkout's settings are read before any status runs.
- */
-async function judgeCheckouts(checkouts, entry, realRoot, execImpl) {
-	const run = guardedGit(execImpl);
-	for (const dir of checkouts) {
-		const dotGit = lstatSync(join(dir, ".git"));
-		if (!dotGit.isDirectory() && !dotGit.isFile()) return { keep: "a git checkout that could not be checked" };
-		const keys = (await git(["-C", dir, "config", "--list", "--show-scope", "--name-only"], run)).split("\n");
-		const unsafe = keys.some((line) => {
-			const [scope, key = ""] = line.split("\t");
-			return (scope === "local" || scope === "worktree") && UNSAFE_KEY.test(key);
-		});
-		if (unsafe) return { keep: "git settings that run a command or point elsewhere" };
-	}
-	const worktrees = [];
-	for (const dir of checkouts) {
-		if (realpathSync(await git(["-C", dir, "rev-parse", "--show-toplevel"], run)) !== realpathSync(dir)) return { keep: "a git checkout that could not be checked" };
-		if (await git(["-C", dir, "status", "--porcelain", "--untracked-files=all"], run)) return { keep: "a git checkout with local changes" };
-		if (!(await git(["-C", dir, "remote"], run))) return { keep: "a git checkout with no remote" };
-		const [gitDir, commonDir] = (await git(["-C", dir, "rev-parse", "--git-dir", "--git-common-dir"], run)).split("\n").map((p) => realpathSync(resolve(dir, p)));
-		const linked = gitDir !== commonDir && lstatSync(join(dir, ".git")).isFile();
-		if (linked) worktrees.push({ dir, commonDir });
-		else {
-			const trees = parseWorktreePorcelain(await git(["-C", dir, "worktree", "list", "--porcelain"], run));
-			// The first is the checkout itself.
-			if (trees.slice(1).some((t) => !t.prunable && !within(t.path, entry))) return { keep: "a git checkout with a worktree outside it" };
-		}
-		// A linked worktree's branch stays; a clone takes every branch and stash with it.
-		// A remote anywhere in the temp folder may go in the same pass, so it holds nothing.
-		const missing = await commitsMissingFromLiveRemote(dir, run, { revs: linked ? ["HEAD"] : ["--all", "HEAD"], doomed: realRoot });
-		if (missing !== 0) return { keep: "a git checkout with commits its live remote lacks, or an unread remote" };
-	}
-	// Deepest first, so no worktree is removed from under another.
-	return { worktrees: worktrees.sort((a, b) => b.dir.length - a.dir.length) };
 }
 
 export async function sweepTempEntries({ root, rootRe = TEMP_ROOT_RE, settings, apply = false, now = Date.now(), alive = isAlive, sleep = sleepMs, uid = platform.userId(), execImpl = execFileP }) {
@@ -230,31 +124,19 @@ export async function sweepTempEntries({ root, rootRe = TEMP_ROOT_RE, settings, 
 		for (const { path, name, prefix } of batch) {
 			if (prefix === undefined) {
 				try {
-					const check = () => {
-						const seen = inspect(path, unlistedCutoff, uid);
-						if (seen.keep) return seen;
-						if (used.has(name)) return { keep: "a process has it open or works inside" };
-						if (!Array.isArray(procs)) return { keep: "processes could not be checked" };
-						if (procs.some((p) => rootForms.some((r) => p.args.includes(join(r, name))))) return { keep: "a live process names it" };
-						if (seen.isDir && holdsLiveChild(path, alive)) return { keep: "holds the folder of a running process" };
-						return seen;
-					};
-					let seen = check();
-					let worktrees = [];
-					if (!seen.keep && seen.checkouts.length) {
-						const judged = await judgeCheckouts(seen.checkouts, path, realRoot, execImpl);
-						// git took a while: look at the entry again.
-						seen = judged.keep ? judged : check();
-						worktrees = judged.worktrees ?? [];
-					}
-					if (seen.keep) {
-						keep(seen.keep);
+					const item = { path, name, cutoff: unlistedCutoff, uid, used, procs, rootForms, realRoot, alive, execImpl };
+					let v = await judge("temp", item);
+					// Asked again just before the delete.
+					if (apply && v.keep === undefined) v = await judge("temp", item);
+					if (v.error) throw v.error;
+					if (v.keep !== undefined) {
+						keep(v.keep);
 						continue;
 					}
 					if (apply) {
 						// Never forced, and the branch stays.
-						for (const w of worktrees) await git(["-C", w.commonDir, "worktree", "remove", w.dir], guardedGit(execImpl));
-						if (existsSync(path)) await (seen.isDir ? removeDirectChild(path, realRoot) : unlink(path));
+						for (const w of v.worktrees) await git(["-C", w.commonDir, "worktree", "remove", w.dir], guardedGit(execImpl));
+						if (existsSync(path)) await (v.isDir ? removeDirectChild(path, realRoot) : unlink(path));
 					}
 					out.unlisted.removed += 1;
 					out.removedCount += 1;
@@ -268,13 +150,13 @@ export async function sweepTempEntries({ root, rootRe = TEMP_ROOT_RE, settings, 
 			}
 			try {
 				// Every check again: the pause may have changed it.
-				if (!isOld(path, cutoff)) continue;
-				const isDir = lstatSync(path).isDirectory();
-				if (used.has(name) || (isDir && holdsLiveChild(path, alive))) {
-					out.inUse += 1;
+				const v = await judge("listedTemp", { path, name, cutoff, used, alive });
+				if (v.error) throw v.error;
+				if (v.keep !== undefined) {
+					if (v.keep === HELD_OPEN) out.inUse += 1;
 					continue;
 				}
-				if (apply) await (isDir ? removeDirectChild(path, realRoot) : unlink(path));
+				if (apply) await (lstatSync(path).isDirectory() ? removeDirectChild(path, realRoot) : unlink(path));
 				out.byPrefix[prefix].removed += 1;
 				out.removedCount += 1;
 			} catch (e) {
