@@ -516,29 +516,23 @@ const BARE_PARTS = ["head", "objects", "refs"];
 // macOS file flags that make rm fail (uchg, schg, uappnd, sappnd, sunlnk), by the names find(1) knows.
 const NO_REMOVE_FLAGS = "+uchg,schg,uappnd,sappnd,sunlnk";
 
-/** True when the file flags forbid removing `path` or anything inside it (macOS only; any failure to read them counts as not protected). */
-export function systemProtected(path) {
-	if (process.platform !== "darwin") return false;
-	try {
-		return execFileSync("/usr/bin/find", [path, "-flags", NO_REMOVE_FLAGS, "-print", "-quit"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }) !== "";
-	} catch {
-		return false;
-	}
-}
+// The paths under `part` that carry a flag forbidding rm, each ended by a NUL; no flags to read off macOS.
+const findFlagged = (part) =>
+	process.platform === "darwin" ? execFileSync("/usr/bin/find", [...part, "-flags", NO_REMOVE_FLAGS, "-print0", "-prune"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], maxBuffer: 64 * 1024 * 1024 }) : "";
 
 /**
  * systemProtected() for many entries with one find for each chunk of them:
  * a Map from each entry checked to its answer. A chunk find could not read in
- * full is left out, so each of its entries is asked alone.
+ * full is left out, so each of its entries is asked alone. `find` stands in
+ * for find(1) in tests.
  */
-export function systemProtectedMany(paths, chunk = 500) {
+export function systemProtectedMany(paths, chunk = 500, find = findFlagged) {
 	const answers = new Map();
-	if (process.platform !== "darwin") return answers;
 	for (let i = 0; i < paths.length; i += chunk) {
 		const part = paths.slice(i, i + chunk);
 		let out;
 		try {
-			out = execFileSync("/usr/bin/find", [...part, "-flags", NO_REMOVE_FLAGS, "-print0", "-prune"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], maxBuffer: 64 * 1024 * 1024 });
+			out = find(part);
 		} catch {
 			continue;
 		}
@@ -551,6 +545,9 @@ export function systemProtectedMany(paths, chunk = 500) {
 	}
 	return answers;
 }
+
+/** True when the file flags forbid removing `path` or anything inside it (macOS only; any failure to read them counts as not protected). */
+export const systemProtected = (path) => systemProtectedMany([path]).get(path) === true;
 
 /**
  * One walk of an unlisted entry: `{ keep }` with the reason it stays, or

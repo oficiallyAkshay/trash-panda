@@ -63,3 +63,12 @@ test("systemProtectedMany: one find answers for many entries, and a chunk it can
 		rmSync(dir, { recursive: true, force: true });
 	}
 });
+
+test("systemProtectedMany: a flagged path deep inside marks its entry, and a chunk whose find fails is left out", () => {
+	const find = (part) => {
+		if (part.includes("/x/gone")) throw new Error("find could not read every entry");
+		return part.includes("/x/held") ? "/x/held/deep/f\0/elsewhere/f\0" : "";
+	};
+	assert.deepEqual(Object.fromEntries(systemProtectedMany(["/x/held", "/x/free", "/x/file"], 2, find)), { "/x/held": true, "/x/free": false, "/x/file": false });
+	assert.deepEqual([...systemProtectedMany(["/x/gone", "/x/free", "/x/held"], 2, find)], [["/x/held", true]]);
+});

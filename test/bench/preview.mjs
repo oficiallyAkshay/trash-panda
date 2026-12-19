@@ -1,12 +1,12 @@
 #!/usr/bin/env node
 /**
- * scripts/bench-preview.mjs — times one preview with many removals. It plants
+ * test/bench/preview.mjs — times one preview with many removals. It plants
  * about 5,000 removable items in a new folder (old temp entries: files, small
  * folders and folders that hold a git clone whose commits its remote has, and
  * session scratch folders, beside --transcripts transcripts of other sessions), then runs one preview of the real cleanup against
  * that folder only and prints how long it took and how many items it would remove.
  *
- *   node scripts/bench-preview.mjs [--items 5000] [--transcripts 2000] [--max-seconds 60]
+ *   node test/bench/preview.mjs [--items 5000] [--transcripts 2000] [--max-seconds 60]
  *
  * Every item is made before the "last restart" the run is given, so nothing
  * waits for idle days. The real open-file and process lists are read, as in a
@@ -21,7 +21,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { performance } from "node:perf_hooks";
 import { parseArgs } from "node:util";
-import { runLeftoversCleanup } from "../src/claude-leftovers.mjs";
+import { runLeftoversCleanup } from "../../src/claude-leftovers.mjs";
 
 const { values } = parseArgs({ options: { items: { type: "string", default: "5000" }, transcripts: { type: "string", default: "2000" }, "max-seconds": { type: "string", default: "60" } } });
 const ITEMS = Number(values.items);
