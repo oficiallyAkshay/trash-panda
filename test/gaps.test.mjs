@@ -114,14 +114,16 @@ test("judge: a copy that cannot be read keeps, and so does one whose git cannot 
 	const plain = join(root, "plain");
 	mkdirSync(plain);
 	assert.equal((await judge("worktree", { path: plain, look: { owners: [] } })).keep, "not a linked worktree");
-	// A scratch folder outside the scratch root has no session folder around it.
+	// A session folder inside the scratch root is asked about as its own session.
 	const look = { owners: [() => "yes"], cwds: [], openPaths: [], procs: [] };
-	const scratch = join(root, "scratch");
-	mkdirSync(scratch);
-	mkdirSync(join(root, "other"));
+	const scratchRoot = join(root, "scr");
+	const scratch = join(scratchRoot, "-w", "sess");
+	mkdirSync(scratch, { recursive: true });
 	writeFileSync(join(scratch, "f"), "x");
-	const v = await judge("scratch", { path: scratch, id: "s", realRoot: scratch, scratchRoot: join(root, "other"), now: Date.now(), uid: process.getuid?.() ?? 0, look });
-	assert.equal(v.keep, undefined);
+	const item = { path: scratch, id: "sess", realRoot: scratchRoot, scratchRoot, now: Date.now(), uid: process.getuid?.() ?? 0, look };
+	assert.equal((await judge("scratch", item)).keep, undefined);
+	// And one outside it has no session folder around it.
+	assert.equal((await judge("scratch", { ...item, scratchRoot: root })).keep, undefined);
 });
 
 test("judge: macOS file flags are read with stat, and a failure reads as not protected", () => {

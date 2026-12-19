@@ -13,7 +13,7 @@
  */
 
 import { closeSync, existsSync, fstatSync, openSync, readSync, readdirSync, statSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 
 const CHUNK = 2 * 1024 * 1024;
 const SHORT_RE = /"scratchpadDirectory":"[^"]*?[/\\]s[/\\]+(\d+)[/\\]+scratchpad"/g;
@@ -91,7 +91,7 @@ function transcriptsOf({ historyDir, cache }, id, cwds) {
 	const direct = cwds.filter(Boolean).map((c) => join(historyDir, claudeScratchName(c), `${id}.jsonl`)).filter((f) => existsSync(f));
 	if (direct.length) return [...new Set(direct)];
 	return listing(historyDir, cache)
-		.filter((t) => t.file.endsWith(`/${id}.jsonl`))
+		.filter((t) => basename(t.file) === `${id}.jsonl`)
 		.map((t) => t.file);
 }
 
