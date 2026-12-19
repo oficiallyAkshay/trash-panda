@@ -204,6 +204,36 @@ test("rebuild-owner-check-runs-before-git: a folder with no owner on a disk with
 	assert.deepEqual(gitRuns, []);
 });
 
+test("rebuild-idle-checkout-with-unsaved-work: an idle checkout loses only node_modules; a recent one or one with no lockfile keeps it", async () => {
+	const r = makeRepo();
+	const idle = r.addWt("idle");
+	const recent = r.addWt("recent");
+	const noLock = r.addWt("no-lock");
+	const unsaved = Buffer.from("unsaved work é\n\u0000ÿ", "utf8");
+	for (const wt of [idle, recent, noLock]) {
+		fill(join(wt, "node_modules"));
+		writeFileSync(join(wt, "draft.txt"), unsaved);
+		appendFileSync(join(wt, "package.json"), "\n");
+	}
+	rmSync(join(noLock, "package-lock.json"));
+	const run = (now) =>
+		sweepRebuildables({ repos: r.repos(), listedPaths: [], cwds: [], openPaths: [], lowSpace: false, apply: true, execImpl: fakeExec(), now, idleDays: 7, bootMs: 0 });
+
+	const DAY = 24 * 60 * 60 * 1000;
+	const inWindow = await run(Date.now());
+	assert.equal(existsSync(join(recent, "node_modules", "pkg", "index.js")), true, "a checkout changed inside the window keeps node_modules");
+	assert.equal(inWindow.removed.length, 0);
+
+	const later = await run(Date.now() + 8 * DAY);
+	assert.equal(existsSync(join(idle, "node_modules")), false, "an idle checkout with unsaved work loses node_modules");
+	assert.equal(wasRemoved(later, join(idle, "node_modules")), true);
+	assert.deepEqual(readFileSync(join(idle, "draft.txt")), unsaved, "the untracked file is kept byte for byte");
+	assert.equal(readFileSync(join(idle, "package.json"), "utf8"), '{"name":"x"}\n\n', "the changed tracked file is kept");
+	assert.equal(existsSync(join(idle, "package-lock.json")), true);
+	assert.equal(existsSync(join(noLock, "node_modules", "pkg", "index.js")), true, "no lockfile keeps node_modules");
+	assert.ok(keptFor(later, noLock), "no-lockfile checkout listed as kept");
+});
+
 // ─── test folders ───────────────────────────────────────────────────────────
 
 test("test-folder-kept-while-its-id-runs: a running pid, an open file or a name without a pid keeps it", async () => {
