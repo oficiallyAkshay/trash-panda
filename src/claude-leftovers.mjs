@@ -76,7 +76,7 @@ import { readWorktreeRegistry as readRegistry, registryListed } from "./owners/d
 import { claudeScratchName } from "./owners/transcripts.mjs";
 import { DATA_VOLUME, commitsMissingFromLiveRemote, diskSpace, duBytes, git, openFilePaths, pathKeys, removeDirectChild, stillGoes } from "./probes.mjs";
 import { DEFAULTS, readSettings, trashPandaDir } from "./settings.mjs";
-import { sweepTempEntries, tempReport } from "./temp-entries.mjs";
+import { mergeTemp, sweepTempEntries, tempReport } from "./temp-entries.mjs";
 import { parseWorktreePorcelain } from "./worktree-git.mjs";
 import { liveCwds } from "./worktree-liveness.mjs";
 import { isInside, platform } from "./platform/index.mjs";
@@ -546,6 +546,7 @@ export async function sweepScratch({ scratchRoot = platform.scratchRoot(), look,
 
 // The tests set TRASH_PANDA_NO_USER_TEMP, so none sweeps or sizes the real folder.
 const ownTempDir = () => (process.env.TRASH_PANDA_NO_USER_TEMP ? null : userTempDir());
+const ownSharedTemp = () => (process.env.TRASH_PANDA_NO_USER_TEMP ? null : platform.sharedTempDir());
 // Nor the real scratch root: a test names its own, here or with CLAUDE_CODE_TMPDIR.
 const ownScratchRoot = () => (process.env.TRASH_PANDA_NO_USER_TEMP && !process.env.CLAUDE_CODE_TMPDIR ? null : platform.scratchRoot());
 
@@ -577,7 +578,9 @@ export async function runLeftoversCleanup({ apply = false, only = null, limit = 
 		cache,
 	};
 	const scratchRoot = deps.scratchRoot === undefined ? ownScratchRoot() : deps.scratchRoot;
-	const tempRoot = settings.tempPrefixes.length || settings.tempUnlisted ? (deps.tempRoot ?? ownTempDir()) : null;
+	const tempOn = settings.tempPrefixes.length > 0 || settings.tempUnlisted;
+	const tempRoot = tempOn ? (deps.tempRoot ?? ownTempDir()) : null;
+	const sharedTemp = !tempOn ? null : deps.sharedTempRoot === undefined ? ownSharedTemp() : deps.sharedTempRoot;
 	// The last restart: nothing made before it can belong to a process that still runs.
 	const bootMs = deps.bootMs ?? Date.now() - uptime() * 1000;
 	const probe = () => lookAround({ execImpl, owners, volume, statfsImpl, lowMarkPct: settings.lowMarkPct });
@@ -594,7 +597,7 @@ export async function runLeftoversCleanup({ apply = false, only = null, limit = 
 	const { cwds, openPaths, lowSpace } = look;
 	const records = want("records") ? await pruneWorktreeRecords({ repos: visited, apply: deletes, execImpl }) : notInOnly();
 	const playwright = want("playwright") ? await sweepPlaywright({ root: deps.playwrightRoot === undefined ? platform.playwrightRoot : deps.playwrightRoot, repos: visited, openPaths, apply: deletes, execImpl }) : notInOnly();
-	const rebuild = want("rebuild") ? await sweepRebuildables({ repos: visited, listedPaths: repos.listedPaths, cwds, openPaths, lowSpace, apply: deletes, execImpl }) : notInOnly();
+	const rebuild = want("rebuild") ? await sweepRebuildables({ repos: visited, listedPaths: repos.listedPaths, cwds, openPaths, lowSpace, apply: deletes, now, idleDays: settings.idleDays, bootMs, execImpl }) : notInOnly();
 	const tests = want("tests") ? await sweepTestFolders({ dirs: settings.testDirs, openPaths, apply: deletes, limit, alive: deps.alive, execImpl }) : notInOnly();
 	const caches = want("caches") ? await sweepModuleCaches({ dirs: settings.moduleCacheDirs, repos: visited, cwds, openPaths, apply: deletes, execImpl }) : notInOnly();
 	const uv = want("uv") ? await pruneUvCache({ uvBin: deps.uvBin === undefined ? findUv() : deps.uvBin, apply: deletes, execImpl }) : notInOnly();
@@ -603,7 +606,10 @@ export async function runLeftoversCleanup({ apply = false, only = null, limit = 
 		? notInOnly()
 		: await sweepDevCaches({ dirs: settings.devCaches ? (deps.devCacheDirs ?? platform.devCacheDirs) : [], look, probe, apply: deletes, execImpl });
 	// Last: its pauses must not delay another rule.
-	const temp = want("temp") ? await sweepTempEntries({ root: tempRoot, rootRe: deps.tempRootRe, settings, apply: deletes, now, alive: deps.alive, sleep: deps.sleep, execImpl, bootMs, loadOwners: () => loadOwners({ ...owners, execImpl }) }) : notInOnly();
+	const tempPass = (root, extra) => sweepTempEntries({ root, settings, apply: deletes, now, alive: deps.alive, sleep: deps.sleep, execImpl, bootMs, loadOwners: () => loadOwners({ ...owners, execImpl }), ...extra });
+	let temp = want("temp") ? await tempPass(tempRoot, { rootRe: deps.tempRootRe }) : notInOnly();
+	// The shared /tmp second, with the same rules: only this user's entries, never the scratch root.
+	if (want("temp") && sharedTemp) temp = mergeTemp(temp, await tempPass(sharedTemp, { rootRe: deps.sharedTempRe ?? platform.SHARED_TEMP_RE, shared: true, skip: [scratchRoot, tempRoot] }));
 	const diskAfter = diskSpace(volume, { statfsImpl });
 	// The size scan runs here, only when space is low: a caller that already holds today's scan passes
 	// `measureLargest: false` and gets null.

@@ -162,15 +162,15 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 /** What an item nothing proves or attributes must have been unchanged since: the later of the last restart and `idleDays` days ago. */
 const backstopOf = (it) => Math.max(it.bootMs ?? 0, it.now - (it.idleDays ?? DEFAULT_IDLE_DAYS) * DAY_MS);
 
-/** True when `path` or anything inside it changed after `since` (ms), or could not be read. No link is followed. */
-function changedSince(path, since) {
+/** True when `path` or anything inside it but `skip` changed after `since` (ms), or could not be read. No link is followed. */
+function changedSince(path, since, skip) {
 	try {
 		const stack = [path];
 		while (stack.length) {
 			const cur = stack.pop();
 			const st = lstatSync(cur);
 			if (Math.max(st.mtimeMs, st.ctimeMs) > since) return true;
-			if (st.isDirectory()) for (const name of readdirSync(cur)) stack.push(join(cur, name));
+			if (st.isDirectory()) for (const name of readdirSync(cur)) if (join(cur, name) !== skip) stack.push(join(cur, name));
 		}
 		return false;
 	} catch {
@@ -183,8 +183,8 @@ function changedSince(path, since) {
  * files, and no checkout or commit in its git folder. The index is left out,
  * since a `git status`, ours included, rewrites it.
  */
-export async function idleLongEnough(path, since, execImpl) {
-	if (changedSince(path, since)) return false;
+export async function idleLongEnough(path, since, execImpl, skip) {
+	if (changedSince(path, since, skip)) return false;
 	try {
 		const admin = await git(["-C", path, "rev-parse", "--absolute-git-dir"], execImpl);
 		return ["HEAD", "logs/HEAD"].map((f) => join(admin, f)).every((f) => !existsSync(f) || !changedSince(f, since));
@@ -371,7 +371,8 @@ const worktreeGoes = (it) => ({ remove: `${it.memo.over ? "its session is over" 
 
 // ── rebuildable folders ─────────────────────────────────────────────────────
 
-async function rebuildable({ wt, name, rec, owned, lowSpace, cwds, open, execImpl }) {
+async function rebuildable(it) {
+	const { wt, name, rec, owned, lowSpace, cwds, open, execImpl } = it;
 	if (!Array.isArray(cwds) || !Array.isArray(open)) return OPEN_FILES_FAILED;
 	const st = lstatSync(join(wt, name));
 	if (st.isSymbolicLink()) return "a link";
@@ -379,13 +380,20 @@ async function rebuildable({ wt, name, rec, owned, lowSpace, cwds, open, execImp
 	if (rec.locked) return "locked";
 	if (rec.prunable) return "registration only";
 	if (dirHasLiveCwd(cwds, wt) !== false || holdsAny(open, wt)) return "in use";
-	// Before any git run: an unowned worktree on a disk with room never goes.
-	if (!lowSpace && !owned) return "no owner and space is not low";
-	try {
-		if (await git(["--no-optional-locks", "-C", wt, "status", "--porcelain", "--untracked-files=all"], execImpl)) return "unfinished: local changes";
-	} catch {
-		return "unfinished: local changes";
+	const files = name === "node_modules" ? ["package.json", LOCKFILES.find((f) => existsSync(join(wt, f))) ?? "no-lockfile"] : ["Package.swift", "Package.resolved"];
+	// An idle checkout's folder goes even with unsaved work, which stays untouched: only the folder is removed.
+	if (it.now !== undefined && (await idleLongEnough(wt, backstopOf(it), execImpl, join(wt, name)))) {
+		if (!files.every((f) => existsSync(join(wt, f)))) return "package file or lockfile missing";
+		it.found.idle = true;
 	}
+	// Before any git run: an unowned worktree on a disk with room never goes.
+	else if (!lowSpace && !owned) return "no owner and space is not low";
+	else
+		try {
+			if (await git(["--no-optional-locks", "-C", wt, "status", "--porcelain", "--untracked-files=all"], execImpl)) return "unfinished: local changes";
+		} catch {
+			return "unfinished: local changes";
+		}
 	try {
 		await git(["-C", wt, "check-ignore", "-q", name], execImpl);
 	} catch {
@@ -396,7 +404,7 @@ async function rebuildable({ wt, name, rec, owned, lowSpace, cwds, open, execImp
 	} catch {
 		return "git tracks files in it";
 	}
-	const files = name === "node_modules" ? ["package.json", LOCKFILES.find((f) => existsSync(join(wt, f))) ?? "no-lockfile"] : ["Package.swift", "Package.resolved"];
+	if (it.found.idle) return null;
 	for (const f of files) {
 		try {
 			await git(["-C", wt, "ls-files", "--error-unmatch", "--", f], execImpl);
@@ -440,6 +448,7 @@ const LIVE_CHILD = "holds the folder of a running process";
 /** The keep reasons a temp pass counts as "in use". */
 export const IN_USE = new Set([HELD_OPEN, LIVE_CHILD]);
 const TOO_YOUNG = "changed too recently";
+const OTHER_USERS_FILE = "holds a file of another user";
 
 // Names apps use for their own entries: never an unlisted leftover.
 const APP_NAME_STARTS = [".", "com.", "org.", "net.", "io.", "notion.", "group.", "claude"];
@@ -454,14 +463,14 @@ const notAnAppName = ({ name, listed }) => (!listed && isAppName(name) ? "an app
 // A bare repository holds these three; its folder is not named `.git`.
 const BARE_PARTS = ["head", "objects", "refs"];
 
-// macOS file flags the system sets on its own daemons' folders (uchg, schg, uappnd, sappnd, nounlink, sunlnk): rm fails on them.
-const NO_REMOVE_FLAGS = 0x2 | 0x4 | 0x10 | 0x20000 | 0x40000 | 0x100000;
+// macOS file flags that make rm fail (uchg, schg, uappnd, sappnd, sunlnk), by the names find(1) knows.
+const NO_REMOVE_FLAGS = "+uchg,schg,uappnd,sappnd,sunlnk";
 
-/** True when the file flags forbid removing `path` (macOS only; any failure to read them counts as not protected). */
+/** True when the file flags forbid removing `path` or anything inside it (macOS only; any failure to read them counts as not protected). */
 export function systemProtected(path) {
 	if (process.platform !== "darwin") return false;
 	try {
-		return (Number.parseInt(execFileSync("/usr/bin/stat", ["-f", "%f", path], { encoding: "utf8" }), 10) & NO_REMOVE_FLAGS) !== 0;
+		return execFileSync("/usr/bin/find", [path, "-flags", NO_REMOVE_FLAGS, "-print", "-quit"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }) !== "";
 	} catch {
 		return false;
 	}
@@ -478,7 +487,6 @@ export function inspect(path, cutoff, uid) {
 	if (!top.isDirectory() && !top.isFile()) return { keep: "a link, socket or pipe" };
 	// Windows has no uid to compare.
 	if (process.getuid && top.uid !== uid) return { keep: "owned by another user" };
-	if (systemProtected(path)) return { keep: "the system protects it from removal" };
 	const checkouts = [];
 	const bares = [];
 	const stack = [[path, top, false]];
@@ -489,6 +497,8 @@ export function inspect(path, cutoff, uid) {
 		const [at, st, inGit] = stack.pop();
 		if (Math.max(st.birthtimeMs, st.ctimeMs, st.mtimeMs) >= cutoff) return { keep: TOO_YOUNG };
 		if (st.dev !== top.dev) return { keep: "holds another volume" };
+		// An installer's root-owned file: neither read nor removed.
+		if (process.getuid && st.uid !== uid) return { keep: OTHER_USERS_FILE };
 		if (st.nlink < 2 || st.isDirectory() || !linked.has(st.ino)) bytes += st.blocks === undefined ? st.size : st.blocks * 512;
 		if (st.nlink > 1) linked.add(st.ino);
 		if (!st.isDirectory()) continue;
@@ -502,6 +512,8 @@ export function inspect(path, cutoff, uid) {
 			stack.push([child, lstatSync(child), inGit || isGit]);
 		}
 	}
+	// One look at the whole tree, only for an entry that may go: a flag that forbids rm keeps it.
+	if (systemProtected(path)) return { keep: "the system protects it from removal" };
 	return { isDir: top.isDirectory(), checkouts, bares, bytes };
 }
 
