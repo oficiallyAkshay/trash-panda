@@ -571,6 +571,8 @@ test("the shared /tmp: an idle folder of this user goes; one in use, the scratch
 	assert.deepEqual(own.out.unlisted, { removed: 1, kept: { [HELD_OPEN]: 1, "Claude's scratch root, which has its own rule": 1 } });
 	assert.equal(own.out.errors, 0);
 	// The shared root is the system's: not refused for its owner, but each entry of another user stays.
+	// Windows has no shared /tmp and no owner uid on a file (the judge reads uids only where the system has them).
+	if (!process.getuid) return;
 	const other = scene(["theirs"]);
 	const r = await unlisted(other.root, { shared: true, uid: lstatSync(other.root).uid + 1 });
 	assert.equal(r.out.skipped, null);
