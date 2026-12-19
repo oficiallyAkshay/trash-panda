@@ -36,7 +36,7 @@ enum J {
 
 /// What a run clears, in the engine's own words.
 public enum Kind: String, CaseIterable, Sendable {
-    case worktrees, records, rebuildables, caches, scratch, tests, chrome, uv, playwright, temp, vm
+    case worktrees, records, rebuildables, caches, scratch, tests, chrome, uv, playwright, temp, vm, devcaches
 
     /// The line label in the recap.
     public var label: String {
@@ -52,6 +52,7 @@ public enum Kind: String, CaseIterable, Sendable {
         case .playwright: return "Old Playwright builds"
         case .temp: return "Old temp entries"
         case .vm: return "Claude VM images"
+        case .devcaches: return "Developer caches"
         }
     }
 
@@ -69,6 +70,7 @@ public enum Kind: String, CaseIterable, Sendable {
         case .playwright: return "old playwright build"
         case .temp: return "old temp entry"
         case .vm: return "Claude VM image"
+        case .devcaches: return "developer cache"
         }
     }
 

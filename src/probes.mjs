@@ -75,8 +75,9 @@ async function remoteIsUnder(path, remote, dir, execImpl) {
  * remotes themselves (`git ls-remote`), never the local copy of them; null when
  * any remote could not be read. A remote under `doomed`, a folder about to be
  * removed, holds nothing. No remote at all means every commit is missing.
+ * `anyOnly` stops at the first one, so the count is 0 or 1.
  */
-export async function commitsMissingFromLiveRemote(path, execImpl, { revs = ["HEAD"], doomed = null } = {}) {
+export async function commitsMissingFromLiveRemote(path, execImpl, { revs = ["HEAD"], doomed = null, anyOnly = false } = {}) {
 	try {
 		const remotes = (await git(["-C", path, "remote"], execImpl)).split("\n").filter(Boolean);
 		const shas = [];
@@ -88,7 +89,7 @@ export async function commitsMissingFromLiveRemote(path, execImpl, { revs = ["HE
 			}
 		}
 		// A live tip this copy never fetched cannot hold its commits: --ignore-missing drops it.
-		const n = Number.parseInt(await git(["-C", path, "rev-list", "--ignore-missing", "--count", ...revs, "--not", ...shas], execImpl), 10);
+		const n = Number.parseInt(await git(["-C", path, "rev-list", "--ignore-missing", "--count", ...(anyOnly ? ["--max-count=1"] : []), ...revs, "--not", ...shas], execImpl), 10);
 		return Number.isInteger(n) && n >= 0 ? n : null;
 	} catch {
 		return null;

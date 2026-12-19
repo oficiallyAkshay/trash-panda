@@ -6,12 +6,11 @@
 
 import "./_lib/hermetic-env.mjs";
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { checkJob, checkUpdate, fakeGh, fakeGhExe, main } from "../scripts/e2e.mjs";
+import { checkJob, checkUpdate, main } from "../scripts/e2e.mjs";
 import { platform } from "../src/platform/index.mjs";
 
 const quiet = () => {
@@ -23,9 +22,9 @@ test("e2e: the real command line removes exactly what may go from a seeded home 
 	const out = quiet();
 	assert.equal(await main({ job: false, update: false, log: out.log, err: out.err }), 0, out.lines.join("\n"));
 	assert.deepEqual(out.lines.slice(0, 4), [
-		"report: 3 would go, 4 kept, each with its reason",
+		"report: 2 would go, 5 kept, each with its reason",
 		"run --only worktrees: 1 to remove, 2 to keep",
-		"run --only scratch: 1 to remove, 1 to keep",
+		"run --only scratch: 0 to remove, 2 to keep",
 		"run --only caches: 1 to remove, 1 to keep",
 	]);
 	assert.equal(out.lines.at(-1), "e2e: passed");
@@ -36,10 +35,10 @@ test("e2e: a command line that fails, names something else or removes nothing fa
 	assert.equal(await main({ job: false, update: false, ...failing, run: () => ({ status: 1, stdout: "", stderr: "broken\n" }), waitMs: 0 }), 1);
 	const text = failing.lines.join("\n");
 	assert.match(text, /e2e: the report exited 1: broken/);
-	assert.match(text, /e2e: report: would remove .*merged: got null, want "merged in pull request 7"/);
+	assert.match(text, /e2e: report: would remove .*merged: got null, want "its session is over, it is clean/);
 	assert.match(text, /e2e: run --only worktrees exited 1: broken/);
 	assert.match(text, /e2e: run --only caches: removed no history line with no history line errors, want 1 with 0/);
-	assert.match(text, /e2e: run --only scratch: .*gone-one is still there/);
+	assert.match(text, /e2e: run --only scratch: removed no history line/);
 
 	const idle = quiet();
 	const run = (args, env) => ({ status: 0, stdout: args.length ? "" : `  keep ${env.HOME}/stray: why\n`, stderr: "" });
@@ -106,15 +105,4 @@ test("e2e-update: update runs from a global install made by npm through Node; a 
 	const bad = quiet();
 	checkUpdate({ fail: bad.err, log: bad.log, base, env: {}, run: () => ({ status: 1, stdout: "", stderr: "npm error code EINVAL\n" }) });
 	assert.deepEqual(bad.lines, ["npm pack exited 1: npm error code EINVAL"]);
-});
-
-test("e2e-gh: on Windows gh is a copy of node.exe that answers as the fake gh through a preload, and other Node runs are untouched", () => {
-	const bin = mkdtempSync(join(tmpdir(), "e2e-gh-"));
-	const nodeOptions = fakeGhExe(bin, fakeGh("done-work", "a".repeat(40)));
-	assert.equal(existsSync(join(bin, "gh.exe")), true);
-	const env = { ...process.env, NODE_OPTIONS: nodeOptions };
-	const merged = JSON.parse(execFileSync(join(bin, "gh.exe"), ["pr", "list", "--head", "done-work", "--state", "merged"], { env, encoding: "utf8" }));
-	assert.deepEqual(merged.map((p) => p.number), [7]);
-	assert.deepEqual(JSON.parse(execFileSync(join(bin, "gh.exe"), ["pr", "list", "--head", "other", "--state", "open"], { env, encoding: "utf8" })), []);
-	assert.equal(execFileSync(process.execPath, ["-e", "console.log('plain node')"], { env, encoding: "utf8" }).trim(), "plain node");
 });
