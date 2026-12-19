@@ -18,6 +18,10 @@ delete process.env.GH_TOKEN;
 delete process.env.GITHUB_TOKEN;
 // A test names its own scratch root; the caller's is never swept.
 delete process.env.CLAUDE_CODE_TMPDIR;
+// The developer caches are named under the test's HOME, never the caller's Go or pre-commit folder.
+delete process.env.GOMODCACHE;
+delete process.env.GOPATH;
+delete process.env.PRE_COMMIT_HOME;
 
 // The suite tests the macOS part on every runner (the Linux CI one too), as it did before the platform module;
 // the refusal on other systems is tested with this cleared (test/platform.test.mjs).

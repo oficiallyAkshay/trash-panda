@@ -45,8 +45,8 @@
  *   - Module caches: hash-named cache folders in the user's listed cache
  *     directories that no repository links to or needs by lockfile hash, set
  *     aside by rename and re-checked before the delete.
- *   - uv cache: `uv cache prune` (never forced), skipped while anything holds
- *     the cache lock.
+ *   - uv cache: `uv cache prune` (never forced); while anything holds the
+ *     cache lock, only under the low mark, the archive entries no process uses.
  *   - Old Playwright builds: browser builds no installed playwright names.
  *   - Stale worktree records: `git worktree prune` of records whose folder is gone,
  *     only when every such record is a session copy under `.claude/worktrees/`.
@@ -56,7 +56,8 @@
  *     data folder (`Claude`, `Claude-*`), when no process is inside, has a file
  *     open inside or names it. The app downloads it again when it needs it.
  *   - Developer caches (setting `devCaches`): only under the low mark, the npm,
- *     Go build, SwiftPM and Xcode DerivedData caches the platform module names,
+ *     npx, pre-commit, gh, Go build, Go module, SwiftPM and Xcode DerivedData
+ *     caches the platform module names (the Go module cache through `go clean -modcache`),
  *     when no process is inside, has a file open inside or names it.
  *
  * Preview (src/settings.mjs, on by default) turns every delete into a report.
@@ -242,8 +243,9 @@ async function sweepVmImages({ roots, look, probe, apply = false, uid = platform
  * cache that downloads or builds again) goes when nothing uses it, checked again
  * with a fresh look, free space included, just before the delete.
  */
-async function sweepDevCaches({ dirs, look, probe, apply = false, uid = platform.userId(), execImpl = execFileP }) {
+async function sweepDevCaches({ dirs, look, probe, apply = false, uid = platform.userId(), execImpl = execFileP, goBin }) {
 	const out = { removed: [], kept: [], errors: 0, bytes: 0, skipped: null };
+	const goModCache = platform.goModCacheDir?.();
 	for (const path of dirs) {
 		if (!existsSync(path)) continue;
 		try {
@@ -251,11 +253,16 @@ async function sweepDevCaches({ dirs, look, probe, apply = false, uid = platform
 			// Windows has no uid to compare.
 			if (process.getuid && lstatSync(path).uid !== uid) throw new Error("not owned by this user");
 			await mustGo("devCache", { path, look });
+			// Go makes its module cache read-only, so only go clears it.
+			const isGoMod = path === goModCache;
+			if (isGoMod && !goBin) throw new Error("go not found");
 			const bytes = await duBytes(path, { execImpl });
 			if (apply) {
 				const check = async () => stillRemovable("devCache", { path, look: await probe() });
 				if (!(await stillGoes({ check }))) throw new Error(RECHECK_REASON);
-				await removeDirectChild(path, realRoot);
+				// GOMODCACHE pins the folder that was checked; GOTOOLCHAIN=local keeps go from downloading a toolchain.
+				if (isGoMod) await execImpl(goBin, ["clean", "-modcache"], { timeout: 600_000, env: { ...process.env, GOMODCACHE: path, GOTOOLCHAIN: "local" } });
+				else await removeDirectChild(path, realRoot);
 			}
 			out.removed.push({ path, bytes, reason: "space is low, no process is inside, has a file open inside or names it, and it is made again when needed" });
 			out.bytes += bytes;
@@ -654,11 +661,11 @@ export async function runLeftoversCleanup({ apply = false, only = null, limit = 
 	const rebuild = want("rebuild") ? await timed("rebuild", () => sweepRebuildables({ repos: visited, listedPaths: repos.listedPaths, cwds, openPaths, lowSpace, apply: deletes, now, idleDays: settings.idleDays, bootMs, execImpl })) : notInOnly();
 	const tests = want("tests") ? await timed("tests", () => sweepTestFolders({ dirs: settings.testDirs, openPaths, apply: deletes, limit, alive: deps.alive, execImpl })) : notInOnly();
 	const caches = want("caches") ? await timed("caches", () => sweepModuleCaches({ dirs: settings.moduleCacheDirs, repos: visited, cwds, openPaths, apply: deletes, execImpl })) : notInOnly();
-	const uv = want("uv") ? await timed("uv", () => pruneUvCache({ uvBin: deps.uvBin === undefined ? findUv() : deps.uvBin, apply: deletes, execImpl })) : notInOnly();
+	const uv = want("uv") ? await timed("uv", () => pruneUvCache({ uvBin: deps.uvBin === undefined ? findUv() : deps.uvBin, apply: deletes, execImpl, look, probe, now })) : notInOnly();
 	const vm = want("vm") ? await timed("vm", () => sweepVmImages({ roots: deps.vmRoots ?? vmBundleRoots(), look, probe, apply: deletes, execImpl })) : notInOnly();
 	const devCaches = !want("devCaches")
 		? notInOnly()
-		: await timed("devCaches", () => sweepDevCaches({ dirs: settings.devCaches ? (deps.devCacheDirs ?? platform.devCacheDirs) : [], look, probe, apply: deletes, execImpl }));
+		: await timed("devCaches", () => sweepDevCaches({ dirs: settings.devCaches ? (deps.devCacheDirs ?? platform.devCacheDirs) : [], look, probe, apply: deletes, execImpl, goBin: deps.goBin === undefined ? platform.findGo?.() : deps.goBin }));
 	// Last: its pauses must not delay another rule.
 	const tempPass = (root, extra) => sweepTempEntries({ root, settings, apply: deletes, now, alive: deps.alive, sleep: deps.sleep, execImpl, bootMs, loadOwners: () => loadOwners({ ...owners, execImpl }), ...extra });
 	let temp = want("temp") ? await timed("temp", () => tempPass(tempRoot, { rootRe: deps.tempRootRe })) : notInOnly();
@@ -727,7 +734,8 @@ export function summaryLine(r) {
 		count(r.vm.removed.length, "Claude VM images", r.vm.bytes),
 		count(r.devCaches.removed.length, "developer caches", r.devCaches.bytes),
 	];
-	const uvState = r.apply && r.uv.removed.length ? `pruned, ${formatGb(r.uv.bytes)} measured` : !r.apply && r.uv.wouldPrune ? "would be pruned" : "not pruned";
+	const entries = r.uv.holders?.length && r.uv.removed.length ? `${r.uv.removed.length} unused entries ${r.apply ? "removed" : "would be removed"} (${formatGb(r.uv.bytes)}) while the lock is held` : null;
+	const uvState = entries ?? (r.apply && r.uv.removed.length ? `pruned, ${formatGb(r.uv.bytes)} measured` : !r.apply && r.uv.wouldPrune ? "would be pruned" : "not pruned");
 	let line = `Claude leftovers cleanup ${r.at}: ${verb} ${parts.join(", ")}, uv cache ${uvState}; up to ${formatGb(r.duBytes)} listed by size (copies can share disk space, so a delete can free less)`;
 	if (r.apply && r.dfDeltaBytes !== null) line += `, ${formatGb(r.dfDeltaBytes)} of free space gained (measured)`;
 	if (r.freeBytesAfter !== null) line += `, ${formatGb(r.freeBytesAfter)} free now`;

@@ -18,6 +18,7 @@
   "files": [
     "scripts",
     "!scripts/ci-platform.mjs",
+    "!scripts/e2e.mjs",
     "src",
     "docs/reference.md",
     "examples",
