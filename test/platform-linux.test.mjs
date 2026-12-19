@@ -197,12 +197,11 @@ test("linux-folders: scratch in CLAUDE_CODE_TMPDIR, no Chrome copies, case-sensi
 	assert.deepEqual(linux.tempRoots(), ["/tmp", "/var/tmp", "/dev/shm"]);
 });
 
-test("linux-binaries: gh and uv are searched on PATH first, then the usual folders", () => {
-	const there = new Set(["/opt/x/bin/gh", "/usr/bin/gh", "/usr/local/bin/uv"]);
+test("linux-binaries: uv is searched on PATH first, then the usual folders", () => {
+	const there = new Set(["/opt/x/bin/uv", "/usr/local/bin/uv"]);
 	const existsSyncImpl = (p) => there.has(p);
-	assert.equal(linux.findGh({ existsSyncImpl, env: { PATH: "relative:/opt/x/bin" } }), "/opt/x/bin/gh");
-	assert.equal(linux.findGh({ existsSyncImpl, env: {} }), "/usr/bin/gh");
-	assert.equal(linux.findUv({ existsSyncImpl, env: { PATH: "/opt/x/bin" } }), "/usr/local/bin/uv");
+	assert.equal(linux.findUv({ existsSyncImpl, env: { PATH: "relative:/opt/x/bin" } }), "/opt/x/bin/uv");
+	assert.equal(linux.findUv({ existsSyncImpl, env: {} }), "/usr/local/bin/uv");
 	assert.equal(linux.findUv({ existsSyncImpl: () => false, env: {} }), null);
 });
 
@@ -359,7 +358,7 @@ test("linux-rules: the Chrome-copy rule is not on this system, and with no app t
 	const home = tmp();
 	const out = asLinux(
 		`import { runLeftoversCleanup } from "./src/claude-leftovers.mjs";
-		const r = await runLeftoversCleanup({ deps: { settings: {}, gh: null, uvBin: null, execImpl: async () => { throw new Error("no exec"); } } });
+		const r = await runLeftoversCleanup({ deps: { settings: {}, uvBin: null, execImpl: async () => { throw new Error("no exec"); } } });
 		console.log(JSON.stringify({ chrome: r.chrome.skipped, repos: r.repos.skipped, temp: r.temp.skipped }));`,
 		{ HOME: home, XDG_CONFIG_HOME: "" },
 	);
@@ -429,9 +428,9 @@ test("linux-contract: the folder walk gives the size GNU du gives, hard links on
 	assert.deepEqual(got, want);
 });
 
-test("linux-contract: gh is found on PATH as the shell finds it, a private folder is private, and loginctl answers", REAL, () => {
-	const shell = spawnSync("sh", ["-c", "command -v gh"], { encoding: "utf8" }).stdout.trim();
-	assert.equal(linux.findGh(), shell || linux.findGh({ env: {} }));
+test("linux-contract: uv is found on PATH as the shell finds it, a private folder is private, and loginctl answers", REAL, () => {
+	const shell = spawnSync("sh", ["-c", "command -v uv"], { encoding: "utf8" }).stdout.trim();
+	assert.equal(linux.findUv(), shell || linux.findUv({ env: {} }));
 	const dir = tmp();
 	chmodSync(dir, 0o700);
 	assert.equal(linux.isPrivate(dir), true);

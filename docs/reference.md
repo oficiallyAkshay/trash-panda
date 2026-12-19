@@ -15,8 +15,9 @@ when the bin is not on `PATH`.
 | `trash-panda run [--only <class>] [--by <tool>] [--limit <n>]` | Starts one cleanup in its own process session and returns at once. Without `--by` the start is by `hand`. A hand run or a run by a tool always starts, unless the lock is held. `--limit` caps the test folders removed in this run. | 0 started; 3 one is already running; 4 an automatic start waits for the tool in charge; 2 a bad `--limit`; any other: it could not start (1 for a bad option) |
 | `trash-panda tick` | Checks low disk and the schedule and starts at most one cleanup. The launchd job runs it. | 0 |
 | `trash-panda session-start` | The session-start hook: prints the last run's lines and, when its switch is on, starts a cleanup in the background. Never delays a session. | 0 |
-| `trash-panda setup` | Adds one launchd job and one session-start hook. Starts in preview. Refused from a temporary folder or npx's cache. | 0 done; 1 refused or failed |
-| `trash-panda remove` | Removes the job and the hook, and puts back only what setup changed. | 0 done; 1 failed |
+| `trash-panda session-end` | The session-end hook: returns at once after starting one detached waiter, which waits until the ending session's process has exited (at most 3 minutes) and then starts one normal cleanup by `sessionEnd`; the run lock turns several ends into one run. Never delays a session's exit. | 0 |
+| `trash-panda setup` | Adds one launchd job, one session-start hook and one session-end hook. Starts in preview. Refused from a temporary folder or npx's cache. | 0 done; 1 refused or failed |
+| `trash-panda remove` | Removes the job and the hooks, and puts back only what setup changed. | 0 done; 1 failed |
 | `trash-panda update` | Installs the newest version from npm, as [Updates](#updates) says. | 0 done or already the newest; 1 failed (the old version stays) or this copy cannot update; 3 a cleanup or another update is running |
 | `trash-panda config metrics [on\|off]` | Turns the [anonymous metrics](telemetry.md) on or off in `settings.json`, every other key kept. With neither, says which, and shows the install id. | 0 done; 1 the file cannot be read or saved, or a bad option |
 | `trash-panda config <key> [value]` | Shows or sets one setting that is a switch or a number, by its name below (`preview`, `lowMarkPct`, `triggers.schedule.everySec`, `autoUpdate` and the like), every other key kept. A switch takes `on` or `off`, a number digits. Prints the setting and the value the engine now uses. After `setup`, a new `tickSec` also rewrites and reloads the job. The Mac app's settings use it. | 0 done; 1 a bad value, a value that crosses the marks, a list setting, an unknown key, or a file that cannot be read or saved (the file is left alone); or a new `tickSec` is saved and the job could not take it |
@@ -35,28 +36,76 @@ On a system trash-panda does not support (any but macOS, Linux and Windows), eve
 | Class | What it cleans |
 |---|---|
 | `chrome` | Copies of Chrome left in the macOS temporary folder |
-| `worktrees` | Finished Claude repo copies, and git records of those copies whose folder is gone |
-| `scratch` | Claude scratch folders of copies that are gone |
+| `worktrees` | [Linked worktrees](#worktrees) whose session is over, or that no session owns and are idle for `idleDays`, and git records of Claude repo copies whose folder is gone |
+| `scratch` | [Scratch folders](#scratch-folders) of sessions that are over, or that no session owns |
 | `rebuildables` | `node_modules` and Swift `.build` folders in linked worktrees that can be rebuilt |
 | `tests` | Test folders in the folders `testDirs` lists |
 | `caches` | Unused shared package caches in the folders `moduleCacheDirs` lists |
 | `uv` | The uv cache, pruned |
 | `playwright` | Playwright browser builds that no installed Playwright needs |
-| `temp` | Old entries of the macOS user temp folder whose names start with one of `tempPrefixes` |
+| `temp` | Old entries of the macOS user temp folder: those whose names start with one of `tempPrefixes` and, with `tempUnlisted`, [other leftovers](#temp-entries) |
+| `devcaches` | Under the low mark only, caches that download or build again: `~/.npm/_cacache`, `~/Library/Caches/go-build`, `~/Library/Caches/org.swift.swiftpm` and `~/Library/Developer/Xcode/DerivedData` (Linux: `~/.npm/_cacache`, and `go-build` and `org.swift.swiftpm` in `~/.cache` or `XDG_CACHE_HOME`; Windows: `npm-cache\_cacache` and `go-build` in `%LOCALAPPDATA%`), when no process is inside, has a file open inside or names it |
 | `vm` | The Claude desktop app's VM image (`vm_bundles/claudevm.bundle` in each `~/Library/Application Support/Claude` or `Claude-*` folder) when no process is inside, has a file open inside or names it; the app downloads it again |
 
 A folder that holds a mounted disk or share is not removed. Repo copies are not checked for this:
 `git worktree remove` deletes them.
 
-A scratch folder stays when a git copy inside it has a local change, an ignored file outside the
-caches, or a commit on any ref (stash included) that no remote outside the scratch folders holds.
-
 A run with `--only` never moves the schedule.
+
+### Sessions and owner readers
+
+Whether a worktree's or a scratch folder's session is over is asked of owner readers. Each answers `yes`,
+`no` or `not mine` for one folder. One `no` keeps it. A reader that fails, or a record it cannot read, keeps
+it too. What no reader can attribute is
+proved or waited for as below. No time is picked by hand but `idleDays`.
+
+| What is known | When it goes |
+|---|---|
+| A reader says the session is over | at once |
+| Nothing says whose it is (a scratch folder, a temp entry or a linked worktree) | when nothing in it changed since the last restart, or for `idleDays` days, whichever is sooner |
+
+Anything in use, locked or holding unsaved work stays in every case. A worktree inside a session's scratch
+folder is also kept by that session while it is not over. The desktop reader reads every app folder
+(`Claude`, `Claude-*`). An archived record proves an item over only when it names exactly that folder or the
+session id that names it; a record that vanished proves nothing (and if several vanish at once every item is
+kept). A headless session's finished process proves only its own folder or exactly its working directory, and
+not when another transcript names that folder. Claude's short scratch folders (`s/<number>`) are matched by
+the numbers a session's transcript names: any session that is not over and names one keeps the folder, and it
+counts as over only for the last number on lines carrying that session's own id.
+
+| Reader | Over (`yes`) | Not over (`no`) |
+|---|---|---|
+| The Claude desktop app's session records | the session is archived or deleted | it is not archived (also when no process runs: it is paused), or the app's worktree registry names the folder |
+| Headless sessions (`~/.claude/sessions/<pid>.json`) | a headless session's process is gone | the process of any session in the folder runs |
+| `ownerCommands` | the command prints `yes` | the command prints `no` |
+
+An owner command gets the folder's path as its last argument and the session id, when known, in
+`TRASH_PANDA_SESSION_ID`, has 10 seconds, and prints `yes`, `no` or `not mine`. Anything else keeps the folder.
+
+### Worktrees
+
+The worktree rules visit the repositories the app's registry names and those under `repoRoots`, and judge
+every linked worktree that `git worktree list` names, wherever it is; the main checkout never is. A worktree
+goes when its session is over, or no session owns it and nothing inside changed since the last restart or for `idleDays` days, whichever is sooner, and: git does not
+lock it; nothing uses it; it is not on the default branch; no git operation is half done; it has no changed,
+untracked or unknown ignored file, no nested repository and no link out. A detached HEAD must be held by a
+branch, a tag or a remote-tracking ref. The repository keeps the branch and its commits, so no remote is asked
+and nothing needs the network. It goes with `git worktree remove`, never forced.
+`worktreesAnywhere: false` limits the rules to `.claude/worktrees`.
+
+### Scratch folders
+
+Each session folder under Claude's scratch folder (`claude-<uid>`, in `/private/tmp` or `CLAUDE_CODE_TMPDIR`)
+is judged by its session, with or without a repo copy inside. It goes whole, at once, when the session is over; otherwise when nothing inside changed since the last
+restart or for `idleDays` days, whichever is sooner. It never goes while something uses it or a git checkout inside holds unsaved work: a
+local change, an ignored file outside the caches, a stash, a half-done operation, or, for a full clone, a
+commit on any ref that its remote lacks. The remote is asked with plain `git`, last, and only for a folder that
+would otherwise go. Other files in the scratch folder are left alone.
 
 ### `--by`
 
 The name of the tool that starts the run: letters, digits, dot, dash and underscore, at most 64.
-`lowDisk`, `schedule` and `sessionStart` are the automatic triggers' own names: a start under one of them
+`lowDisk`, `schedule`, `sessionStart` and `sessionEnd` are the automatic triggers' own names: a start under one of them
 waits while another tool is in charge.
 
 ## Files
@@ -71,6 +120,7 @@ All files are in `~/.trash-panda/`.
 | `events.jsonl` | trash-panda, one line each time free space goes under a mark or comes back | [each crossing](#historyjsonl-and-eventsjsonl) |
 | `errors.jsonl` | trash-panda, one line each time a tick, a start or a cleanup failed | `at`, `command`, `message` |
 | `tick.log` | launchd | what Node itself printed when a tick could not run; empty when all is well |
+| `cache.json` | trash-panda, for itself | what saves the next run work: from each session record only its paths, ids and archived flag, keyed by the file's change time and size; and the verdicts of checkouts that stayed, kept while `HEAD`, the index and the reflog do not change, for at most a day. Every item is checked in full again just before its delete. It can be deleted at any time |
 | `state.json` | trash-panda, for itself | the last finished run's lines and lists: `removed` (in preview, what would go) holds `path`, `reason` and `bytes` (null when not measured) for each item, `kept` at least `path` and `reason`, `skipped` the `rule` and `reason` of each rule left out |
 | `in-charge.json` | another tool only; trash-panda never writes it | the signal that a tool is in charge |
 | `setup.json` | `setup` and `remove` only | the saved command and the values setup changed |
@@ -91,34 +141,78 @@ and preview turns on. Nothing is deleted because of a bad file.
 | `criticalMarkPct` | `10` | Free space below this percent is critical. Always under `lowMarkPct`. |
 | `triggers.lowDisk.on` | `true` | Start when free space is below the low mark. |
 | `triggers.schedule.on` | `true` | Start on a schedule. |
-| `triggers.schedule.everySec` | `3600` | Seconds between scheduled starts (60 to 604800). |
+| `triggers.schedule.everySec` | `900` | Seconds between scheduled starts (60 to 604800). |
 | `triggers.sessionStart.on` | `true` | Start when a new Claude session starts. |
+| `triggers.sessionEnd.on` | `true` | Start when a Claude session ends, once its process has exited. |
+| `idleDays` | `7` | What nothing proves or attributes goes after the next restart or this many idle days, whichever is sooner (1 to 3650). The only age setting; `tempMinAgeHours` and `tempUnlistedAgeHours` are retired and ignored. |
 | `tickSec` | `300` | Seconds between ticks of the launchd job (60 to 86400). |
 | `onCritical` | `null` | A command list, first a full path, to run when space is still critical after a cleanup. |
 | `onCriticalTimeoutSec` | `60` | The script is stopped after this many seconds (1 to 3600). |
 | `repoRoots` | `[]` | Full paths of folders whose repositories are searched for worktrees. |
+| `worktreesAnywhere` | `true` | Also judge [worktrees outside `.claude/worktrees`](#worktrees). |
+| `ownerCommands` | `[]` | [Owner commands](#sessions-and-owner-readers): a list of command lists, each starting with a full path. |
+| `devCaches` | `true` | Under the low mark, remove the developer caches of the `devcaches` class. |
 | `testDirs` | `[]` | Folders whose `<pid>-*` children are test folders. |
 | `moduleCacheDirs` | `[]` | Folders whose hash-named children are shared package caches. |
 | `tempPrefixes` | `[]` | Starts of the names in the macOS user temp folder that may go when old. Never empty, never with a slash. |
-| `tempMinAgeHours` | `6` | An entry goes only when the birth and last change of it, and of everything inside it, are older (1 to 87600). |
+| `tempUnlisted` | `true` | Also remove [unlisted temp entries](#temp-entries) that nothing uses and no app owns by name. |
 | `tempBatchSize` | `2000` | Entries in one batch (1 to 100000). |
 | `tempBatchPauseSec` | `30` | Seconds between two batches (1 to 3600). |
 | `tempMaxBatches` | `20` | Batches in one run; the next run goes on (1 to 1000). |
 | `tempStopFseventsdMb` | `300` | Before each batch, a pass stops when fseventsd, the macOS file-event service, uses more MB than this, or when that cannot be read (1 to 100000). |
 | `autoUpdate` | `false` | Update by itself, at most once a day. Only the person turns it on. |
 | `metrics` | `false` | Share anonymous metrics, as [telemetry.md](telemetry.md) lists. Only the person turns it on. |
+| `notify` | `true` | Show a notification when a cleanup leaves space low, as [below](#when-space-stays-low). |
 
 Temp entries run last in a cleanup. An entry stays while a process has a file open in it or it holds a
 `<pid>-*` child of a running process; open files are read once just before each batch, and a failed read stops
-the pass. A link is removed as a link. The summary gives, for each prefix, how many went of how many match by
+the pass. Before a batch of deletes they are read again once, and each entry that goes is judged again on that look. The summary gives, for each prefix, how many went of how many match by
 name, with the entries in the folder at the start and the end and fseventsd's memory before each batch; no size
 and no line for each entry. A preview shows what one run would take. A pass holds the run lock, pauses included.
+
+#### Temp entries
+
+An entry that matches a listed prefix, or, with `tempUnlisted` on, any other, goes only when all of these hold (a listed prefix lifts only the app-name rule); a check that fails keeps it:
+
+- this user owns it, and it is a file or a folder (no link, socket or pipe);
+- its name does not start with `.`, `com.`, `org.`, `net.`, `io.`, `notion.`, `group.` or `claude`, and is not `homed` or `TemporaryItems`;
+- its session is over; or the birth and last change of it, and of everything inside it, are before the last
+  restart or `idleDays` days old, whichever is sooner (a listed prefix has no age of its own any more); and no
+  other volume is mounted inside;
+- no session that is not over names it;
+- no process has a file open in it or works inside it, no live process names its path in its arguments, and it holds no `<pid>-*` child of a running process;
+- every git checkout anywhere inside it has a clean `git status --porcelain --untracked-files=all`, no ignored file
+  outside cache folders (`node_modules`, `coverage`, `.nyc_output`, `graphify-out`, `__pycache__`, `.pytest_cache`;
+  a `.env` keeps it, as it keeps a repo copy), has a remote, and has
+  no commit its live remotes lack (for a clone every local branch and stash counts; a remote inside the temp folder
+  counts for nothing), no worktree outside the entry, and no repository setting that runs a command or points git elsewhere
+  (`filter.*`, `include*`, `url.*`, `core.worktree`, `core.sshCommand` and the like). Git runs there with hooks and the
+  file monitor off. A linked worktree is removed with `git worktree remove`, never forced, and its branch stays;
+- every bare repository anywhere inside it (a folder not named `.git` holding `HEAD`, `objects` and `refs`) is judged
+  the same way: every ref's commits are on a live remote, and one with no remote stays.
+
+Open files and processes are read once just before each batch. The summary counts the unlisted entries removed and
+kept, with a count for each reason and no path.
 
 Low disk: every tick under the low mark starts a cleanup, whatever the last run freed.
 
 Critical: after a cleanup that leaves space under the critical mark, the summary and `live.json` say so.
 `onCritical` runs once for each fall below the mark, as the user, also in preview, with
 `TRASH_PANDA_FREE_GB` and `TRASH_PANDA_FREE_PCT` set. A new fall counts only after space rose above the mark.
+
+### When space stays low
+
+A run without `--only` that ends under the low mark shows one notification: the free space, what the run
+freed (or that preview deleted nothing) and the biggest folders left. It shows once when a low stretch
+starts, then at most once a day while space stays low. macOS uses `osascript`, Linux `notify-send` when
+it is installed, and Windows shows none. `trash-panda config notify off` turns it off.
+
+While space is low, what is left is sized at most once a day: the three largest folders directly under
+the `repoRoots`, and the whole of Claude's history folder, Claude's scratch folder and, on macOS, the
+user temp folder. Sizing only reads, one folder at a time, for at most two minutes each; a folder that
+hit the limit has `partial: true` and the bytes counted by then. On macOS it runs under `nice`. The list
+(`largest`, each `path` and `bytes`) is in `state.json`, `live.json` and the run's `history.jsonl` line,
+is named in the lines the session-start hook prints, and the report prints it.
 
 ### `history.jsonl` and `events.jsonl`
 
@@ -132,9 +226,10 @@ A `history.jsonl` line has the keys of `last` in `live.json`, then:
 |---|---|
 | `session` | only on a `sessionStart` line: the session's title when the person set one, else its folder's name, or null. It is in no other file. |
 | `freeBefore`, `freeAfter` | free bytes before and after the run, or null |
-| `kinds` | per kind (`worktrees`, `records`, `rebuildables`, `caches`, `scratch`, `tests`, `chrome`, `uv`, `playwright`, `temp`, `vm`): `items` removed (in preview, what would go) and `freedBytes` (0 in preview, and always 0 for `temp`, whose sizes are not read), listed by size |
+| `kinds` | per kind (`worktrees`, `records`, `rebuildables`, `caches`, `scratch`, `tests`, `chrome`, `uv`, `playwright`, `temp`, `vm`, `devcaches`): `items` removed (in preview, what would go) and `freedBytes` (0 in preview, and always 0 for `temp`, whose sizes are not read), listed by size |
 | `kept` | the ten most common reasons items were kept, each `reason` and `count`, without paths or numbers |
 | `errors` | how many removals failed |
+| `largest` | only when the run ended low: [the largest folders left](#when-space-stays-low) |
 
 An `events.jsonl` line has `at`, `mark` (`low` or `critical`), `to` (`under` or `back`), `markPct`, `freeBytes`,
 `freePct` and, on `back`, `underSec`. Each tick and each run looks, so a fall counts even when no run starts.
@@ -164,13 +259,14 @@ See `examples/live.json` in the package. Keys:
 | `state` | `idle` or `running` |
 | `disk` | `freeBytes`, `totalBytes`, `freePct` (null when unknown) |
 | `marks` | `lowPct`, `criticalPct` |
-| `triggers` | `lowDisk`, `schedule`, `sessionStart`: each switch |
+| `triggers` | `lowDisk`, `schedule`, `sessionStart`, `sessionEnd`: each switch |
 | `everySec` | the schedule's seconds |
 | `tickSec` | the seconds between ticks |
 | `autoUpdate` | whether trash-panda updates by itself |
 | `metrics` | whether anonymous metrics are shared |
 | `run` | the running cleanup (`by`, `only`, `startedAt`, `item`, `freedBytes`), or null |
 | `last` | the last finished run (`by`, `only`, `startedAt`, `finishedAt`, `preview`, `removed`, `freedBytes`, `critical`), or null |
+| `largest` | only while space is low: [the largest folders left](#when-space-stays-low) |
 | `lastFullStartAt` | the start of the last run without `--only` |
 | `nextRunAt` | the next scheduled start, or null when the schedule is off |
 | `inCharge` | the tool in charge, or null |
@@ -188,6 +284,13 @@ the missing file to `tick.log`, and the hook stays silent. `setup` refuses a com
 folder or npx's cache, since the job would stop when that folder is cleaned. `setup` and `remove` never
 replace another hook or a setting the person has, and doing either twice changes nothing more. The hook has
 the matcher `startup`, so a resume, a clear or a compaction starts nothing.
+
+The session-end hook (Claude's `SessionEnd` event, no matcher, so every kind of end) does one thing: it starts
+a detached waiter and returns, so a session never waits for it. The waiter watches the ending session's
+process (the hook input's `pid`, else the process that ran the hook, or its parent when that is only a shell)
+until it has exited, for at most 3 minutes, then starts one run by `sessionEnd` through the same path as the
+other triggers: it waits while another tool is in charge, and the run lock lets only one run go, so several
+sessions ending together make one run. `diagnose` reports both hooks, and `remove` takes both out.
 
 On Linux, `setup` writes a systemd user service and timer, `~/.config/systemd/user/trash-panda-tick.service`
 and `trash-panda-tick.timer`, and starts the timer with `systemctl --user`: it fires `tickSec` after it starts

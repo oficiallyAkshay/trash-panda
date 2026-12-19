@@ -171,7 +171,7 @@ test("only-worktrees-does-not-move-the-schedule", async () => {
 
 	// The cleanup itself skips what is not in the class, whichever class it is.
 	const root = tmp();
-	const base = { apply: false, now: NOW, volume: root, deps: { execImpl: async () => ({ stdout: "" }), chromeRoots: [], vmRoots: [], registryPath: join(root, "none.json"), gh: null, home: root, scratchRoot: join(root, "no-scratch"), settingsPath: join(root, "no-settings.json"), sessionsDir: join(root, "no-sessions"), historyDir: join(root, "no-history"), playwrightRoot: null, uvBin: null } };
+	const base = { apply: false, now: NOW, volume: root, deps: { execImpl: async () => ({ stdout: "" }), chromeRoots: [], vmRoots: [], registryPath: join(root, "none.json"), home: root, scratchRoot: join(root, "no-scratch"), settingsPath: join(root, "no-settings.json"), sessionsDir: join(root, "no-sessions"), historyDir: join(root, "no-history"), playwrightRoot: null, uvBin: null } };
 	const skipped = (r) => ["chrome", "repos", "codeFolder", "scratch"].filter((k) => r[k].skipped === "not in --only");
 	assert.deepEqual(skipped(await L.runLeftoversCleanup({ ...base, only: "chrome" })), ["repos", "codeFolder", "scratch"]);
 	assert.deepEqual(skipped(await L.runLeftoversCleanup({ ...base, only: "worktrees" })), ["chrome", "scratch"]);
@@ -179,7 +179,7 @@ test("only-worktrees-does-not-move-the-schedule", async () => {
 	assert.deepEqual(skipped(scratchOnly), ["chrome", "repos", "codeFolder"]);
 	assert.deepEqual(scratchOnly.repos.removed, []);
 	assert.deepEqual(skipped(await L.runLeftoversCleanup(base)), []);
-	assert.deepEqual(Object.keys(L.CLASSES), ["chrome", "worktrees", "scratch", "rebuildables", "tests", "caches", "uv", "playwright", "temp", "vm"]);
+	assert.deepEqual(Object.keys(L.CLASSES), ["chrome", "worktrees", "scratch", "rebuildables", "tests", "caches", "uv", "playwright", "devcaches", "temp", "vm"]);
 	// Every rule of a run belongs to exactly one class.
 	assert.deepEqual(Object.values(L.CLASSES).flat().sort(), L.CLEANUP_RULES.map((r) => r.key).sort());
 	const uvOnly = await L.runLeftoversCleanup({ ...base, only: "uv" });
@@ -236,7 +236,7 @@ test("run-exit-codes", async () => {
 
 		// 4: a fresh signal stops every automatic trigger; hand and another tool's name still start.
 		writeJson(dir, "in-charge.json", freshSignal());
-		for (const by of ["lowDisk", "schedule", "sessionStart"]) assert.equal(await code({ dir, by }), 4, by);
+		for (const by of ["lowDisk", "schedule", "sessionStart", "sessionEnd"]) assert.equal(await code({ dir, by }), 4, by);
 		assert.equal(await code({ dir }), 0);
 		assert.equal(await code({ dir, by: "sage" }), 0);
 		assert.equal(await code({ dir, by: "sage", only: "chrome" }), 0);
@@ -618,7 +618,7 @@ test("live-json-has-the-contract-keys", async () => {
 	assert.equal(idle.state, "idle");
 	assert.deepEqual(idle.disk, { freeBytes: 400 * GB, totalBytes: 1000 * GB, freePct: 40 });
 	assert.deepEqual(idle.marks, { lowPct: 20, criticalPct: 10 });
-	assert.deepEqual(idle.triggers, { lowDisk: true, schedule: true, sessionStart: false });
+	assert.deepEqual(idle.triggers, { lowDisk: true, schedule: true, sessionStart: false, sessionEnd: true });
 	assert.deepEqual([idle.everySec, idle.run, idle.last, idle.lastFullStartAt], [600, null, null, null]);
 	// Never run: due now.
 	assert.equal(idle.nextRunAt, new Date(NOW).toISOString());
@@ -723,24 +723,26 @@ test("largest-folders-measured-once-per-low-space-stretch", async () => {
 	const big = [{ path: "/code/big", bytes: 81 * GB }];
 	const asked = [];
 	// The fake cleanup measures only when asked, as runLeftoversCleanup does.
+	let at = NOW;
 	const run = async (pct) => {
-		const r = await runWith(dir, { pct, result: fakeResult({ disk: disk(pct), largest: null }) });
+		const r = await runWith(dir, { pct, now: () => at, result: fakeResult({ disk: disk(pct), largest: null }) });
 		const opts = r.calls[0];
 		asked.push(opts.measureLargest);
 		return opts;
 	};
 	const measuring = async (pct) => {
-		const r = await runWith(dir, { pct, result: fakeResult({ disk: disk(pct), largest: big }) });
+		const r = await runWith(dir, { pct, now: () => at, result: fakeResult({ disk: disk(pct), largest: big }) });
 		asked.push(r.calls[0].measureLargest);
 	};
 	await measuring(15);
 	await run(14);
 	await run(13);
 	assert.deepEqual(asked, [true, false, false]);
-	// Every run of the stretch still names the folders the first run measured.
+	// Every run of the day still names the folders the first run measured.
 	assert.match(readState(dir).lines[1], /Largest folders: \/code\/big 81\.0 GB\.$/);
 	await run(50);
 	assert.deepEqual(readState(dir).largest, []);
+	at += 86_400_000;
 	await measuring(15);
 	assert.deepEqual(asked, [true, false, false, false, true]);
 	// A state from before this field measures again.
@@ -752,11 +754,11 @@ test("largest-folders-measured-once-per-low-space-stretch", async () => {
 	const root = tmp();
 	const duDepth = [];
 	const execImpl = async (cmd, args) => {
-		if (cmd === "/usr/bin/du" && args.includes("-d")) duDepth.push(args.at(-1));
+		if (cmd === "/usr/bin/nice" && args.includes("-d")) duDepth.push(args.at(-1));
 		return { stdout: "" };
 	};
 	const lowFs = () => ({ bavail: 1n, bsize: 4096n, blocks: 100n });
-	const base = { apply: false, now: NOW, volume: root, deps: { execImpl, statfsImpl: lowFs, settings: { repoRoots: [root] }, chromeRoots: [], vmRoots: [], registryPath: join(root, "none.json"), gh: null, home: root, scratchRoot: join(root, "no-scratch"), sessionsDir: join(root, "no-sessions"), historyDir: join(root, "no-history"), playwrightRoot: null, uvBin: null } };
+	const base = { apply: false, now: NOW, volume: root, deps: { execImpl, statfsImpl: lowFs, settings: { repoRoots: [root] }, tempRoot: join(root, "no-temp"), chromeRoots: [], vmRoots: [], registryPath: join(root, "none.json"), home: root, scratchRoot: join(root, "no-scratch"), sessionsDir: join(root, "no-sessions"), historyDir: join(root, "no-history"), playwrightRoot: null, uvBin: null } };
 	assert.deepEqual((await L.runLeftoversCleanup(base)).largest, []);
 	assert.deepEqual(duDepth, [root]);
 	assert.equal((await L.runLeftoversCleanup({ ...base, measureLargest: false })).largest, null);
@@ -890,6 +892,37 @@ test("the-session-start-hook-prints-and-starts-one-run", async () => {
 	assert.deepEqual(spawned[0][1].slice(1), ["run", "--by", "sessionStart"]);
 	// It never throws, whatever breaks.
 	assert.doesNotThrow(() => sessionStart({ dir, spawnImpl: () => { throw new Error("no"); }, log: () => {} }));
+});
+
+test("the-session-end-hook-returns-at-once-and-the-waiter-starts-one-run-after-the-session-exits", async () => {
+	const { sessionEnd, sessionEndWait, endingSessionPid } = await T();
+	const dir = newDir();
+	const spawned = [];
+	sessionEnd({ dir, pid: 4242, scriptPath: "/s.mjs", spawnImpl: (...a) => (spawned.push(a), { unref: () => spawned.push("unref") }) });
+	assert.deepEqual(spawned[0].slice(0, 2), [process.execPath, ["/s.mjs", "session-end-wait", "4242"]]);
+	assert.equal(spawned[0][2].detached, true);
+	assert.equal(spawned[1], "unref");
+	// Off: nothing starts. A failed start never throws.
+	writeJson(dir, "settings.json", { triggers: { sessionEnd: { on: false } } });
+	sessionEnd({ dir, pid: 1, spawnImpl: (...a) => spawned.push(a) });
+	assert.equal(spawned.length, 2);
+	writeJson(dir, "settings.json", {});
+	assert.doesNotThrow(() => sessionEnd({ dir, spawnImpl: () => { throw new Error("no"); } }));
+	// The waiter polls until the process is gone, then starts one run by `sessionEnd`.
+	let polls = 0;
+	const started = [];
+	const code = await sessionEndWait({ dir, pid: 4242, alive: () => ++polls < 4, sleepImpl: async () => {}, startImpl: async (o) => (started.push(o), 0) });
+	assert.equal(code, 0);
+	assert.equal(polls, 4);
+	assert.equal(started.length, 1);
+	assert.equal(started[0].by, "sessionEnd");
+	// A process that never exits is waited for only up to the limit.
+	let forever = 0;
+	await sessionEndWait({ dir, pid: 4242, alive: () => (forever++, true), sleepImpl: async () => {}, maxMs: 5000, startImpl: async () => 0 });
+	assert.ok(forever <= 6, `polled ${forever} times`);
+	// The hook input's pid wins; without one the parent (or its parent, when that is a shell) is waited for.
+	assert.equal(endingSessionPid({ input: { pid: 77 }, ppid: 5 }), 77);
+	assert.equal(endingSessionPid({ input: null, ppid: 5, run: (cmd, args) => (args.includes("comm=") ? "node\n" : "9\n") }), 5);
 });
 
 test("every-session-start-starts-a-run", async () => {
