@@ -428,6 +428,7 @@ test("uv-prune-never-forced: apply runs exactly `uv cache prune`, preview never 
 
 	const none = await pruneUvCache({ uvBin: null, apply: true, execImpl: fakeExec() });
 	assert.equal(none.skipped, "uv not found");
+	assert.equal(none.quietSkip, true);
 	assert.deepEqual(none.removed, []);
 });
 
@@ -1009,6 +1010,36 @@ test("uv-entries-while-locked: a held lock under the low mark removes an unused 
 	assert.ok(existsSync(at("open")), "space not low keeps every entry");
 	const bare = await pruneUvCache({ uvBin: FAKE_UV, apply: true, execImpl: fakeExec({ cacheDir: base(), locks: [{ pid: 11, command: "uv" }] }), look, probe: async () => look });
 	assert.equal(bare.skipped, "uv cache could not be read");
+});
+
+test("uv-bare-path: a run started from a folder uv refuses, with PATH=/usr/bin:/bin and uv only in ~/.local/bin, finds the cache", { skip: process.platform === "win32" }, () => {
+	const home = base();
+	const cacheDir = join(home, ".cache", "uv");
+	mkdirSync(cacheDir, { recursive: true });
+	mkdirSync(join(home, ".local", "bin"), { recursive: true });
+	// Like uv: a pyproject.toml it refuses in the current folder fails every command.
+	const uv = join(home, ".local", "bin", "uv");
+	writeFileSync(uv, `#!/bin/sh\n[ -f pyproject.toml ] && { echo "error: Required uv version" >&2; exit 2; }\n[ "$1 $2" = "cache dir" ] && echo "${cacheDir}"\nexit 0\n`, { mode: 0o755 });
+	// The session's folder, where a hook starts the run.
+	const session = join(home, "project");
+	mkdirSync(session);
+	writeFileSync(join(session, "pyproject.toml"), '[tool.uv]\nrequired-version = ">=99"\n');
+	const src = fileURLToPath(new URL("../src/", import.meta.url));
+	const code = `const { findUv, pruneUvCache } = await import(${JSON.stringify(`${src}rebuildables.mjs`)});
+const { explainRun } = await import(${JSON.stringify(`${src}run-log.mjs`)});
+const { CLEANUP_RULES } = await import(${JSON.stringify(`${src}claude-leftovers.mjs`)});
+const uvBin = findUv();
+const uv = await pruneUvCache({ uvBin, fileHolders: async () => [] });
+const rule = { removed: [], kept: [], errors: 0, bytes: 0, skipped: null };
+const result = { ...Object.fromEntries(CLEANUP_RULES.map(({ key }) => [key, rule])), uv };
+console.log(JSON.stringify({ uvBin, skipped: uv.skipped, wouldPrune: uv.wouldPrune ?? false, checksFailed: explainRun(result).checksFailed }));`;
+	const r = spawnSync(process.execPath, ["--input-type=module", "-e", code], { cwd: session, env: { PATH: "/usr/bin:/bin", HOME: home }, encoding: "utf8" });
+	assert.equal(r.status, 0, r.stderr);
+	const out = JSON.parse(r.stdout);
+	assert.equal(out.uvBin, uv);
+	assert.equal(out.skipped, null);
+	assert.equal(out.wouldPrune, true);
+	assert.deepEqual(out.checksFailed, {});
 });
 
 test("uv-failures-are-kept: a failing cache dir skips, a failing prune is kept and counted", async () => {

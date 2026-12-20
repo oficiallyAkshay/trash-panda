@@ -85,6 +85,12 @@ test("every-run-is-explained", async () => {
 	assert.deepEqual(line.warnings, [{ code: "error", text: "The run had errors: inUse failed 1 times." }]);
 	const skipped = R.explainRun(fakeResult({ uv: { ...rule(), skipped: "uv failed" } }));
 	assert.deepEqual(skipped.checksFailed, { "uv cache": 1 });
+	// No uv anywhere, or a held lock: a skip with its reason, not a failed check.
+	for (const why of ["uv not found", "cache lock held by 7 uv"]) {
+		const quiet = R.explainRun(fakeResult({ uv: { ...rule(), skipped: why, quietSkip: true } }));
+		assert.deepEqual(quiet.checksFailed, {}, why);
+		assert.deepEqual(R.runWarnings({ errors: 0, checksFailed: quiet.checksFailed, only: null }, []), [], why);
+	}
 	// Paths stay in the local log only: the run's metrics take counts and durations.
 	assert.ok(!JSON.stringify(R.explainRun(result)).includes("/s/"), "no path in the explained run");
 });
