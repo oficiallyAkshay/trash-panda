@@ -27,7 +27,7 @@ test("every-setting-has-a-default-and-bad-values-are-refused", () => {
 		tickSec: 300,
 		onCritical: null,
 		onCriticalTimeoutSec: 60,
-		repoRoots: [],
+		repoRoots: null,
 		worktreesAnywhere: true,
 		idleDays: 7,
 		ownerCommands: [],

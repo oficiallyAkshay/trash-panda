@@ -9,12 +9,12 @@ import "./_lib/hermetic-env.mjs";
 import { git } from "./_lib/git.mjs";
 import assert from "node:assert/strict";
 import { execFile, execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, realpathSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { promisify } from "node:util";
-import { runLeftoversCleanup } from "../src/claude-leftovers.mjs";
+import { defaultRepoRoots, runLeftoversCleanup } from "../src/claude-leftovers.mjs";
 import { LSOF_BIN } from "../src/worktree-liveness.mjs";
 
 const execFileP = promisify(execFile);
@@ -210,4 +210,75 @@ test("worktrees-anywhere: repositories under repoRoots are judged too; off, prev
 	fx.writeRegistry({}, join(fx.root, "elsewhere"));
 	const roots = await run(fx, fakeExec(), { settings: { repoRoots: [fx.code] } });
 	assert.equal(existsSync(a), false, keptReason(roots.codeFolder, a));
+});
+
+test("worktrees-anywhere: with no repoRoots setting, a checkout beside a known repository is found and judged", async () => {
+	const fx = scene();
+	// A second checkout of the same remote beside the known one, which the registry does not name.
+	const other = join(fx.code, "other");
+	git(fx.code, "clone", "-q", join(fx.root, "remote.git"), other);
+	const wt = join(fx.root, "other-wt.noindex", "x");
+	git(other, "worktree", "add", "-q", "-b", "beside", wt);
+	writeFileSync(join(wt, "beside.txt"), "beside\n");
+	git(wt, "add", ".");
+	git(wt, "commit", "-q", "-m", "beside");
+	git(wt, "push", "-q", "origin", "beside");
+	const none = await run(fx, fakeExec(), { settings: { repoRoots: [] } });
+	assert.ok(existsSync(wt), "an empty repoRoots list still searched");
+	assert.equal(none.codeFolder.repos.length, 0);
+	const r = await run(fx);
+	assert.deepEqual(r.codeFolder.repos.map((x) => x.realRepo), [other]);
+	assert.equal(existsSync(wt), false, keptReason(r.codeFolder, wt));
+	assert.ok(existsSync(join(other, "a.txt")), "the checkout itself stays");
+});
+
+test("worktrees-anywhere: a plain copy that matches a pushed commit and is idle goes; one changed file keeps it, with its reason", async () => {
+	const fx = scene();
+	const copy = (name) => {
+		const dir = join(fx.code, name);
+		mkdirSync(join(dir, "node_modules", "dep"), { recursive: true });
+		writeFileSync(join(dir, "node_modules", "dep", "index.js"), "x\n");
+		writeFileSync(join(dir, ".gitignore"), "node_modules/\n*.log\n");
+		writeFileSync(join(dir, "a.txt"), "a\n");
+		return dir;
+	};
+	const same = copy("same-copy");
+	const changed = copy("changed-copy");
+	writeFileSync(join(changed, "a.txt"), "a, changed\n");
+	const unrelated = join(fx.code, "notes");
+	mkdirSync(unrelated);
+	writeFileSync(join(unrelated, "a.txt"), "a\n");
+	// A folder that cannot be read is no copy: it is never judged.
+	const locked = join(fx.code, "locked");
+	mkdirSync(locked);
+	const canLock = process.platform !== "win32" && process.getuid?.() !== 0;
+	if (canLock) chmodSync(locked, 0);
+	// Not idle yet: both stay.
+	const young = await run(fx, fakeExec(), { now: Date.now() });
+	assert.ok(existsSync(same));
+	assert.match(keptReason(young.codeFolder, same), /changed since the last restart and within the idle days/);
+	const preview = await run(fx, fakeExec(), { apply: false });
+	assert.ok(existsSync(same));
+	assert.deepEqual(preview.codeFolder.removed.map((x) => x.path), [same]);
+	const r = await run(fx);
+	assert.equal(existsSync(same), false, keptReason(r.codeFolder, same));
+	assert.match(r.codeFolder.removed[0].reason, /plain copy whose files all match commit/);
+	assert.ok(existsSync(join(changed, "a.txt")), "a copy with a changed file went");
+	assert.equal(keptReason(r.codeFolder, changed), "its files match no commit on the remote");
+	assert.ok(existsSync(unrelated), "a folder that is no copy went");
+	assert.equal(keptReason(r.codeFolder, unrelated), "(not kept)", "a folder that is no copy was judged");
+	assert.ok(existsSync(join(fx.repo, "a.txt")), "the known repository stays");
+	assert.ok(existsSync(locked), "a folder that cannot be read went");
+	assert.equal(keptReason(r.codeFolder, locked), "(not kept)", "a folder that cannot be read was judged");
+	if (canLock) chmodSync(locked, 0o755);
+});
+
+test("worktrees-anywhere: the default roots are the known repositories' parent folders inside the home folder, never the home folder itself", () => {
+	const home = mkdtempSync(join(tmpdir(), "tp-home-"));
+	const real = realpathSync(home);
+	const repos = [join(real, "code", "a"), join(real, "code", "b"), join(real, "top"), join(tmpdir(), "outside", "c")].map((realRepo) => ({ realRepo }));
+	assert.deepEqual(defaultRepoRoots(repos, home), [join(real, "code")]);
+	// A home folder that cannot be resolved is still compared by its literal path.
+	const missing = join(real, "gone");
+	assert.deepEqual(defaultRepoRoots([{ realRepo: join(missing, "code", "a") }, { realRepo: join(missing, "b") }], missing), [join(missing, "code")]);
 });

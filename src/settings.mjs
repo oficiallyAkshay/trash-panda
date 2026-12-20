@@ -30,9 +30,11 @@ export const DEFAULTS = Object.freeze({
 	tickSec: 300,
 	onCritical: null,
 	onCriticalTimeoutSec: 60,
-	// Folders whose repositories are searched for worktrees, beside the ones the
-	// app's registry names. Full paths only.
-	repoRoots: [],
+	// Folders whose repositories are searched for worktrees and whose folders
+	// with no git link are judged as plain copies, beside the repositories the
+	// app's registry names. Full paths only. null: the parent folders of the
+	// known repositories; [] turns the search off.
+	repoRoots: null,
 	// Judge linked worktrees outside .claude/worktrees too.
 	worktreesAnywhere: true,
 	// What nothing proves or attributes goes after the next restart or this many idle days, whichever is sooner.
@@ -86,7 +88,7 @@ const LEAVES = {
 	tickSec: [isInt(60, 86400), "whole seconds from 60 to 86400"],
 	onCritical: [isCommand, "null or a list of strings that starts with a full path"],
 	onCriticalTimeoutSec: [isInt(1, 3600), "whole seconds from 1 to 3600"],
-	repoRoots: [(v) => isStringArray(v) && v.every((p) => isAbsolute(p)), "a list of full paths"],
+	repoRoots: [(v) => v === null || (isStringArray(v) && v.every((p) => isAbsolute(p))), "null or a list of full paths"],
 	worktreesAnywhere: [isBool, "true or false"],
 	idleDays: [isInt(1, 3650), "whole days from 1 to 3650"],
 	devCaches: [isBool, "true or false"],

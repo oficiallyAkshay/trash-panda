@@ -85,7 +85,8 @@ An owner command gets the folder's path as its last argument and the session id,
 
 ### Worktrees
 
-The worktree rules visit the repositories the app's registry names and those under `repoRoots`, and judge
+The worktree rules visit the repositories the app's registry names and those up to two levels under `repoRoots`
+(when the settings name none, the parent folder of each repository the registry names, never the home folder itself), and judge
 every linked worktree that `git worktree list` names, wherever it is; the main checkout never is. A worktree
 goes when its session is over, or no session owns it and nothing inside changed since the last restart or for `idleDays` days, whichever is sooner, and: git does not
 lock it; nothing uses it; it is not on the default branch; no git operation is half done; it has no changed,
@@ -93,6 +94,13 @@ untracked or unknown ignored file, no nested repository and no link out. A detac
 branch, a tag or a remote-tracking ref. The repository keeps the branch and its commits, so no remote is asked
 and nothing needs the network. It goes with `git worktree remove`, never forced.
 `worktreesAnywhere: false` limits the rules to `.claude/worktrees`.
+
+A folder there with no `.git` whose top-level names include every top-level name of a known repository's
+remote default branch is a plain copy of it. It goes only when its files, all of them (the cache folders a
+worktree may hold left out), are the tree of one commit the repository has from its remote and the live
+remote still holds, nothing in it changed since the last restart or for `idleDays` days, nothing uses it,
+no owner reader says its session is not over, and it holds no nested repository or link out. Anything not
+proven stays with its reason, for example `its files match no commit on the remote` for one changed file.
 
 ### Scratch folders
 
@@ -151,7 +159,7 @@ and preview turns on. Nothing is deleted because of a bad file.
 | `tickSec` | `300` | Seconds between ticks of the launchd job (60 to 86400). |
 | `onCritical` | `null` | A command list, first a full path, to run when space is still critical after a cleanup. |
 | `onCriticalTimeoutSec` | `60` | The script is stopped after this many seconds (1 to 3600). |
-| `repoRoots` | `[]` | Full paths of folders whose repositories are searched for worktrees. |
+| `repoRoots` | `null` | Full paths of folders whose repositories are searched for worktrees and whose folders with no `.git` are judged as [plain copies](#worktrees). `null`: the parent folders of the known repositories; `[]`: none. |
 | `worktreesAnywhere` | `true` | Also judge [worktrees outside `.claude/worktrees`](#worktrees). |
 | `ownerCommands` | `[]` | [Owner commands](#sessions-and-owner-readers): a list of command lists, each starting with a full path. |
 | `devCaches` | `true` | Under the low mark, remove the developer caches of the `devcaches` class. |

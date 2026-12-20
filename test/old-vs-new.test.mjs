@@ -105,7 +105,8 @@ function seed(base) {
 	// A headless session whose process is gone.
 	const sessionFiles = join(home, ".claude", "sessions");
 	mkdirSync(sessionFiles, { recursive: true });
-	const gone = spawnSync(process.execPath, ["-e", ""]).pid;
+	// A process id no system hands out: Windows reuses a finished process's id within seconds.
+	const gone = 2147483644;
 	writeFileSync(join(sessionFiles, `${gone}.json`), JSON.stringify({ pid: gone, sessionId: "44444444-headless", cwd: scratchRoot, entrypoint: "sdk-cli" }));
 
 	// A developer cache, and an unused module cache both engines remove.
