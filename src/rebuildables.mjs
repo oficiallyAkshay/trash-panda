@@ -29,7 +29,8 @@
 
 import { execFile } from "node:child_process";
 import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync, renameSync } from "node:fs";
-import { dirname, isAbsolute, join } from "node:path";
+import { homedir } from "node:os";
+import { dirname, isAbsolute, join, parse } from "node:path";
 import { promisify } from "node:util";
 import { LOCKFILES, judge, mustGo, stillRemovable } from "./judge.mjs";
 import { diskSpace, duBytes, openFilePaths, pathKeys, removeDirectChild, stillGoes } from "./probes.mjs";
@@ -283,18 +284,28 @@ async function removeAside(out, name, orig, realDir, itemFor, execImpl) {
 // ── uv cache ────────────────────────────────────────────────────────────────
 
 /**
+ * uv runs from the root folder, not the caller's: a run a hook starts is in the
+ * session's folder, which may be gone by then or hold a pyproject.toml or uv.toml
+ * this uv refuses, and either fails `uv cache dir`. The user's own uv settings
+ * still apply.
+ */
+export const UV_CWD = parse(homedir()).root;
+
+/**
  * `look` and `probe` (one fresh look) are given by the cleanup run; without them a
- * held lock only skips.
+ * held lock only skips. A skip that is a normal state, not a fault (no uv, a held
+ * lock), is marked `quietSkip`, so the run does not count it as a failed check.
  */
 export async function pruneUvCache({ uvBin, apply = false, execImpl = execFileP, fileHolders = platform.fileHolders, look = null, probe = null, now = Date.now() }) {
 	const out = empty();
 	if (!uvBin) {
 		out.skipped = "uv not found";
+		out.quietSkip = true;
 		return out;
 	}
 	let cacheDir;
 	try {
-		cacheDir = String((await execImpl(uvBin, ["cache", "dir"], { timeout: 60_000 })).stdout).trim();
+		cacheDir = String((await execImpl(uvBin, ["cache", "dir"], { timeout: 60_000, cwd: UV_CWD })).stdout).trim();
 		if (!cacheDir) throw new Error("empty");
 	} catch {
 		out.skipped = "uv cache dir failed";
@@ -304,12 +315,14 @@ export async function pruneUvCache({ uvBin, apply = false, execImpl = execFileP,
 	// Windows has no cheap read of a file's holders (src/platform/win32.mjs).
 	if (holders === null) {
 		out.skipped = "lock check not available";
+		out.quietSkip = true;
 		return out;
 	}
 	if (holders.length) {
 		out.holders = holders;
 		if (look?.lowSpace) return sweepUvEntries({ out, cacheDir, look, probe, apply, now, execImpl });
 		out.skipped = `cache lock held by ${holders.map((h) => `${h.pid} ${h.command}`).join(", ")}; a long-running server installed with uv tool install holds no cache lock`;
+		out.quietSkip = true;
 		return out;
 	}
 	const reason = "unused downloads are pruned, and no process holds the cache lock";
@@ -321,7 +334,7 @@ export async function pruneUvCache({ uvBin, apply = false, execImpl = execFileP,
 	}
 	const before = diskSpace(cacheDir).freeBytes;
 	try {
-		await execImpl(uvBin, ["cache", "prune"], { timeout: 600_000 });
+		await execImpl(uvBin, ["cache", "prune"], { timeout: 600_000, cwd: UV_CWD });
 	} catch {
 		out.kept.push({ path: cacheDir, reason: "uv cache prune failed" });
 		out.errors += 1;
