@@ -240,7 +240,7 @@ A `history.jsonl` line has the keys of `last` in `live.json`, then:
 | `freeBefore`, `freeAfter` | free bytes before and after the run, or null |
 | `kinds` | per kind (`worktrees`, `records`, `rebuildables`, `caches`, `scratch`, `tests`, `chrome`, `uv`, `playwright`, `temp`, `vm`, `devcaches`): `items` removed (in preview, what would go) and `freedBytes` (0 in preview, and always 0 for `temp`, whose sizes are not read), listed by size |
 | `kept` | the ten most common reasons items were kept, each `reason` and `count`, without paths or numbers |
-| `errors` | how many removals failed |
+| `errors` | how many removals failed, plus the checks that failed (`checksFailed`) |
 | `largest` | only when the run ended low: [the largest folders left](#when-space-stays-low) |
 | `cost` | the run's own cost: `wallMs`, `cpuUserMs`, `cpuSystemMs`, `peakRssBytes`, `fsReads`, `fsWrites`, `children` (child processes started), `childWallMs` (their time until they ended; Node cannot read a child's CPU), `itemsSeen` and `itemsPerSec` |
 | `finders` | ms spent by the first look (`look`), by each rule (by its `--only` key) and by the check of past removals (`recheck`) |
@@ -249,6 +249,7 @@ A `history.jsonl` line has the keys of `last` in `live.json`, then:
 | `owners` | `readers`: per owner reader (`desktop`, `headless`, `command 1`, ...) its answers `over`, `running` (running or paused), `notMine` and `failed`; `unreadable`: the readers that could not read their records |
 | `cacheHits` | reuses of `cache.json`, per part (`verdicts`, `records`, `transcripts`, `mentions`) |
 | `checksFailed` | per check name, the checks that threw or rules that could not run |
+| `checkErrors` | per check name, why it failed: a count per reason (the error code and call, such as `ENOENT lstat`, or the rule's reason), without paths |
 | `capped` | only when a rule hit its cap: per kind, the items kept because of it |
 | `wrongRemovals` | only when found: paths removed in the last 30 days whose session now shows as running |
 | `warnings` | the run's [warnings](#warnings), each `code` and `text` |

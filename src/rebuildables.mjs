@@ -31,7 +31,7 @@ import { execFile } from "node:child_process";
 import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync, renameSync } from "node:fs";
 import { dirname, isAbsolute, join } from "node:path";
 import { promisify } from "node:util";
-import { LOCKFILES, judge, mustGo, stillRemovable } from "./judge.mjs";
+import { LOCKFILES, checkFailed, judge, mustGo, stillRemovable } from "./judge.mjs";
 import { diskSpace, duBytes, openFilePaths, pathKeys, removeDirectChild, stillGoes } from "./probes.mjs";
 import { liveCwds } from "./worktree-liveness.mjs";
 import { platform } from "./platform/index.mjs";
@@ -382,7 +382,7 @@ async function sweepUvEntries({ out, cacheDir, look, probe, apply, now, execImpl
 			out.bytes += bytes;
 		} catch (e) {
 			out.kept.push({ path, reason: e.message });
-			if (e.code) out.errors += 1;
+			if (e.code && !checkFailed(e)) out.errors += 1;
 		}
 	}
 	return out;

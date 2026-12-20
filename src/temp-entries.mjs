@@ -37,7 +37,7 @@ import { unlink } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { setTimeout as sleepMs } from "node:timers/promises";
 import { promisify } from "node:util";
-import { IN_USE, guardedGit, isAppName, judge, systemProtectedMany } from "./judge.mjs";
+import { IN_USE, checkFailed, guardedGit, isAppName, judge, systemProtectedMany } from "./judge.mjs";
 import { git, openFilePaths, removeDirectChild } from "./probes.mjs";
 import { isAlive } from "./rebuildables.mjs";
 import { isInside, platform, within } from "./platform/index.mjs";
@@ -166,7 +166,7 @@ export async function sweepTempEntries({ root, rootRe = TEMP_ROOT_RE, shared = f
 				// ENOENT: gone since the listing
 				if (e.code === "ENOENT") continue;
 				// A numeric code is git's exit status; a string is a failed file call.
-				if (typeof e.code === "string") out.errors += 1;
+				if (typeof e.code === "string" && !checkFailed(e)) out.errors += 1;
 				if (entry.prefix === undefined) keep("a check or the removal failed");
 			}
 		}
@@ -203,7 +203,7 @@ export async function sweepTempEntries({ root, rootRe = TEMP_ROOT_RE, shared = f
 				out.removedCount += 1;
 			} catch (e) {
 				if (e.code === "ENOENT") continue;
-				if (typeof e.code === "string") out.errors += 1;
+				if (typeof e.code === "string" && !checkFailed(e)) out.errors += 1;
 				if (prefix === undefined) keep("a check or the removal failed");
 			}
 		}

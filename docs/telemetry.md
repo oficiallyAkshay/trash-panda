@@ -134,7 +134,7 @@ These fields are the baseline a rewrite of the engine must beat on the same mach
 ## On this machine
 
 The same cost, and more, is in each run's `history.jsonl` line (`cost`, `finders`, `judged`, `owners`,
-`cacheHits`, `checksFailed`, `warnings`), the removal log `removals.jsonl` and `overhead.json`; see
+`cacheHits`, `checksFailed`, `checkErrors`, `warnings`), the removal log `removals.jsonl` and `overhead.json`; see
 `docs/reference.md`. These keep paths and never leave the machine.
 
 ## The id

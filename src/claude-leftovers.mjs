@@ -71,7 +71,7 @@ import { promisify } from "node:util";
 import { findUv, isAlive, pruneUvCache, pruneWorktreeRecords, sweepModuleCaches, sweepPlaywright, sweepRebuildables, sweepTestFolders } from "./rebuildables.mjs";
 import { openCache } from "./cache.mjs";
 import { measureLeft } from "./largest.mjs";
-import { DIRTY_REASON, beginTally, guardedGit, judge, mustGo, protectedBranches, stillRemovable } from "./judge.mjs";
+import { DIRTY_REASON, beginTally, checkFailed, guardedGit, judge, mustGo, protectedBranches, stillRemovable } from "./judge.mjs";
 import { loadOwners, newAnswers } from "./owners/index.mjs";
 import { readWorktreeRegistry as readRegistry, registryListed } from "./owners/desktop.mjs";
 import { claudeScratchName } from "./owners/transcripts.mjs";
@@ -188,7 +188,7 @@ async function sweepChromeCopies({ roots, look: first, probe, apply = false, roo
 				out.bytes += bytes;
 			} catch (e) {
 				out.kept.push({ path, reason: e.message });
-				if (e.code) out.errors += 1;
+				if (e.code && !checkFailed(e)) out.errors += 1;
 			}
 		}
 	}
@@ -230,7 +230,7 @@ async function sweepVmImages({ roots, look, probe, apply = false, uid = platform
 			if (typeof bytes === "number") out.bytes += bytes;
 		} catch (e) {
 			out.kept.push({ path, reason: e.message });
-			if (e.code) out.errors += 1;
+			if (e.code && !checkFailed(e)) out.errors += 1;
 		}
 	}
 	return out;
@@ -268,7 +268,7 @@ async function sweepDevCaches({ dirs, look, probe, apply = false, uid = platform
 			out.bytes += bytes;
 		} catch (e) {
 			out.kept.push({ path, reason: e.message });
-			if (e.code) out.errors += 1;
+			if (e.code && !checkFailed(e)) out.errors += 1;
 		}
 	}
 	return out;
@@ -515,7 +515,7 @@ async function sweepPlainCopies(dirs, repos, out, { look, probe, apply, execImpl
 			out.bytes += bytes;
 		} catch (e) {
 			out.kept.push({ path: real, reason: e.message, repo: repo.realRepo });
-			if (e.code) out.errors += 1;
+			if (e.code && !checkFailed(e)) out.errors += 1;
 		}
 	}
 }
@@ -599,7 +599,7 @@ export async function sweepScratch({ scratchRoot = platform.scratchRoot(), look,
 	const itemOf = ({ path, name, shortScratch }) => ({ path, id: name, shortScratch, realRoot, now, idleDays, bootMs, uid, execImpl });
 	const kept = (path, e) => {
 		out.kept.push({ path, reason: e.message });
-		if (typeof e.code === "string") out.errors += 1;
+		if (typeof e.code === "string" && !checkFailed(e)) out.errors += 1;
 	};
 	const passed = [];
 	for (const entry of scratchItems(realRoot)) {
@@ -785,7 +785,7 @@ export async function runLeftoversCleanup({ apply = false, only = null, limit = 
 		disk: diskAfter,
 		largest,
 		// What the run's history line explains it with (src/run-log.mjs).
-		watch: { finders, phases, owners: answers, cacheHits: cache.hits, checksFailed: tally.checksFailed, capped: tally.capped, decided: tally.decided, children: { count: children.count, wallMs: Math.round(children.wallMs) }, wrongRemovals },
+		watch: { finders, phases, owners: answers, cacheHits: cache.hits, checksFailed: tally.checksFailed, checkErrors: tally.checkErrors, capped: tally.capped, decided: tally.decided, children: { count: children.count, wallMs: Math.round(children.wallMs) }, wrongRemovals },
 	};
 }
 

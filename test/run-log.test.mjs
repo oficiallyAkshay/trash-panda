@@ -10,14 +10,14 @@
 
 import "./_lib/hermetic-env.mjs";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { main } from "../scripts/claude-leftovers-cleanup.mjs";
 import { openCache } from "../src/cache.mjs";
 import { CLEANUP_RULES, runLeftoversCleanup } from "../src/claude-leftovers.mjs";
-import { CAP_REASON, beginTally, judge } from "../src/judge.mjs";
+import { CAP_REASON, beginTally, checkFailed, failReason, judge } from "../src/judge.mjs";
 import { dailyFacts } from "../src/metrics.mjs";
 import { loadOwners, newAnswers } from "../src/owners/index.mjs";
 import { buildStats, statsLines } from "../src/records.mjs";
@@ -87,6 +87,58 @@ test("every-run-is-explained", async () => {
 	assert.deepEqual(skipped.checksFailed, { "uv cache": 1 });
 	// Paths stay in the local log only: the run's metrics take counts and durations.
 	assert.ok(!JSON.stringify(R.explainRun(result)).includes("/s/"), "no path in the explained run");
+});
+
+test("a-failed-check-leaves-its-reason-and-counts-as-an-error", async () => {
+	// The judge records why a check threw, with no path, and marks the error so a finder does not count it again.
+	const tally = beginTally();
+	const root = mkdtempSync(join(tmpdir(), "tp-why-"));
+	const gone = await judge("chrome", { path: join(root, "gone"), look: { openPaths: [], procs: [] } });
+	const [[name, why]] = Object.entries(tally.checkErrors);
+	assert.deepEqual(why, { [`ENOENT ${gone.error.syscall}`]: 1 });
+	assert.equal(tally.checksFailed[name], 1);
+	assert.ok(checkFailed(gone.error));
+	assert.ok(!checkFailed(new Error("a removal failed")));
+	// An error with no code gives its first line, its paths taken out.
+	assert.equal(failReason(new Error("Command failed: /usr/bin/find /tmp/x -flags\nmore")), "Command failed: <path> <path> -flags");
+	beginTally();
+
+	// Through a run: the history line names the reason, its errors include the failed checks, and the warning says why.
+	const dir = newDir();
+	const result = fakeResult({ scratch: { ...rule(), errors: 1 }, watch: { checksFailed: { looseAndFree: 2 }, checkErrors: { looseAndFree: { "EIO scandir": 2 } } } });
+	await run(dir, { result });
+	const [line] = history(dir);
+	assert.deepEqual(line.checkErrors, { looseAndFree: { "EIO scandir": 2 } });
+	assert.equal(line.errors, 3, "one failed removal and two failed checks");
+	assert.deepEqual(line.warnings, [{ code: "error", text: "The run had errors: 1 removals failed, looseAndFree failed 2 times (EIO scandir: 2)." }]);
+	const skipped = R.explainRun(fakeResult({ uv: { ...rule(), skipped: "uv failed" } }));
+	assert.deepEqual([skipped.errors, skipped.checkErrors], [1, { "uv cache": { "uv failed": 1 } }]);
+});
+
+test("a-loose-folder-that-changes-or-cannot-be-read-is-kept-for-a-named-reason", async () => {
+	const tally = beginTally();
+	const root = mkdtempSync(join(tmpdir(), "tp-loose-"));
+	const item = (name) => ({ path: join(root, name), name, listed: true, uid: process.getuid?.() ?? 0, used: new Set(), procs: [], flags: new Map([[join(root, name), false]]), rootForms: [root], alive: () => false, now: Date.now() + DAY, idleDays: 0, bootMs: 0 });
+	// An entry its own test removed while the run read it.
+	assert.equal((await judge("temp", item("gone"))).keep, "it changed while it was read");
+	if (process.getuid?.() !== 0 && process.platform !== "win32") {
+		const guarded = join(root, "guarded");
+		mkdirSync(join(guarded, "inside"), { recursive: true });
+		chmodSync(join(guarded, "inside"), 0);
+		try {
+			assert.equal((await judge("temp", item("guarded"))).keep, "holds a folder this user cannot read");
+		} finally {
+			chmodSync(join(guarded, "inside"), 0o700);
+		}
+	}
+	assert.deepEqual(tally.checksFailed, {}, "neither is a failed check");
+	// Any other throw is still a failed check, with its reason.
+	mkdirSync(join(root, "odd", "123-x"), { recursive: true });
+	const odd = await judge("temp", { ...item("odd"), alive: () => { throw new Error("alive failed"); } });
+	assert.equal(odd.keep, "alive failed");
+	assert.deepEqual(tally.checkErrors, { looseAndFree: { "alive failed": 1 } });
+	rmSync(root, { recursive: true, force: true });
+	beginTally();
 });
 
 test("odd-runs-warn", async () => {

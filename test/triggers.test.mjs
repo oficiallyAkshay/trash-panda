@@ -634,7 +634,7 @@ test("live-json-has-the-contract-keys", async () => {
 	assert.deepEqual(after.last, { by: "hand", only: null, startedAt: new Date(NOW).toISOString(), finishedAt: new Date(NOW).toISOString(), preview: true, removed: 1, freedBytes: 0, critical: false });
 	const history = readFileSync(join(dir, "history.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
 	assert.equal(history.length, 1);
-	assert.deepEqual(Object.keys(history[0]), [...Object.keys(after.last), "freeBefore", "freeAfter", "kinds", "kept", "errors", "cost", "finders", "phases", "judged", "owners", "cacheHits", "checksFailed", "warnings"]);
+	assert.deepEqual(Object.keys(history[0]), [...Object.keys(after.last), "freeBefore", "freeAfter", "kinds", "kept", "errors", "cost", "finders", "phases", "judged", "owners", "cacheHits", "checksFailed", "checkErrors", "warnings"]);
 	assert.deepEqual({ ...history[0], ...after.last }, history[0]);
 	// A bad time in the state file counts as never run.
 	writeJson(dir, "state.json", { lastFullStartAt: "soon" });
