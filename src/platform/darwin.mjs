@@ -12,7 +12,7 @@ import { execFile, execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statfsSync, writeFileSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { homedir } from "node:os";
-import { delimiter, dirname, join } from "node:path";
+import { dirname, join, posix } from "node:path";
 import { promisify } from "node:util";
 
 const execFileP = promisify(execFile);
@@ -94,12 +94,13 @@ export function killGroup(pid, killImpl = process.kill) {
 
 /**
  * uv on PATH, else in the folders its installers use: a launchd job's PATH is
- * /usr/bin:/bin:/usr/sbin:/sbin, which holds none of them.
+ * /usr/bin:/bin:/usr/sbin:/sbin, which holds none of them. macOS paths, so the
+ * same answer on any system the tests run on.
  */
 export function findUv({ existsSyncImpl = existsSync, env = process.env, home = homedir() } = {}) {
-	const onPath = String(env.PATH ?? "").split(delimiter).filter((d) => d.startsWith("/"));
-	const dirs = [...onPath, join(home, ".local/bin"), join(home, ".cargo/bin"), "/opt/homebrew/bin", "/usr/local/bin"];
-	return dirs.map((d) => join(d, "uv")).find((p) => existsSyncImpl(p)) ?? null;
+	const onPath = String(env.PATH ?? "").split(posix.delimiter).filter((d) => d.startsWith("/"));
+	const dirs = [...onPath, posix.join(home, ".local/bin"), posix.join(home, ".cargo/bin"), "/opt/homebrew/bin", "/usr/local/bin"];
+	return dirs.map((d) => posix.join(d, "uv")).find((p) => existsSyncImpl(p)) ?? null;
 }
 
 const GO_CANDIDATES = ["/opt/homebrew/bin/go", "/usr/local/go/bin/go", "/usr/local/bin/go"];

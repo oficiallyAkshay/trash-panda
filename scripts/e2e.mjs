@@ -225,6 +225,8 @@ export async function main({ log = console.log, err = console.error, run = cli, 
 		const report = run([], s.env);
 		if (report.status !== 0) fail(`the report exited ${report.status}: ${report.stderr.trim()}`);
 		const seen = parseReport(report.stdout, [s.home, realpathSync(s.scratchRoot)]);
+		// The seeded home has no uv; a uv on this machine's PATH still finds a cache folder in it.
+		delete seen.go[join(s.home, ".cache", "uv")];
 		const want = { go: {}, keep: {} };
 		for (const c of Object.values(s.classes)) {
 			Object.assign(want.go, c.go);
