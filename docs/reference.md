@@ -247,7 +247,7 @@ A `history.jsonl` line has the keys of `last` in `live.json`, then:
 | `judged` | per kind: `found`, `kept`, `removed`, `keptBy` (a count per keep reason) and `skipped` when the rule could not run |
 | `owners` | `readers`: per owner reader (`desktop`, `headless`, `command 1`, ...) its answers `over`, `running` (running or paused), `notMine` and `failed`; `unreadable`: the readers that could not read their records |
 | `cacheHits` | reuses of `cache.json`, per part (`verdicts`, `records`, `transcripts`, `mentions`) |
-| `checksFailed` | per check name, the checks that threw or rules that could not run |
+| `checksFailed` | per check name, the checks that threw or rules that could not run; a rule skipped for a normal state (no uv installed, the uv cache lock held) is not counted |
 | `capped` | only when a rule hit its cap: per kind, the items kept because of it |
 | `wrongRemovals` | only when found: paths removed in the last 30 days whose session now shows as running |
 | `warnings` | the run's [warnings](#warnings), each `code` and `text` |
