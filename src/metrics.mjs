@@ -171,12 +171,12 @@ export function installId(dir, { linkImpl = linkSync } = {}) {
 // ── sending ─────────────────────────────────────────────────────────────────
 
 /** What the daily report says. */
-export function dailyFacts({ dir = trashPandaDir(), execImpl, appDirs = platform.appDirs() } = {}) {
+export function dailyFacts({ dir = trashPandaDir(), execImpl, appDirs = platform.appDirs(), now = Date.now } = {}) {
 	const { settings } = readSettings(settingsPath(dir));
 	// not known: null, and the field is left out
 	const macos = platform.osVersion({ execImpl, timeout: TIMEOUT_MS });
 	// Yesterday: the last whole day of ticks and hooks.
-	const yesterday = overheadOf(readOverhead(dir), new Date(Date.now() - DAY_MS).toISOString().slice(0, 10));
+	const yesterday = overheadOf(readOverhead(dir), new Date(now() - DAY_MS).toISOString().slice(0, 10));
 	const { cores, memoryBytes } = machine();
 	return {
 		version: readVersion(),
