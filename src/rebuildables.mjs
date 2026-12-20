@@ -29,6 +29,7 @@
 
 import { execFile } from "node:child_process";
 import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync, renameSync } from "node:fs";
+import { homedir } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
 import { promisify } from "node:util";
 import { LOCKFILES, judge, mustGo, stillRemovable } from "./judge.mjs";
@@ -286,15 +287,18 @@ async function removeAside(out, name, orig, realDir, itemFor, execImpl) {
  * `look` and `probe` (one fresh look) are given by the cleanup run; without them a
  * held lock only skips.
  */
-export async function pruneUvCache({ uvBin, apply = false, execImpl = execFileP, fileHolders = platform.fileHolders, look = null, probe = null, now = Date.now() }) {
+export async function pruneUvCache({ uvBin, apply = false, execImpl = execFileP, fileHolders = platform.fileHolders, look = null, probe = null, now = Date.now(), cwd = homedir() }) {
 	const out = empty();
+	// uv refuses to start in a folder that no longer exists, and a run a session started sits in that
+	// session's folder, which can be removed while the run works: uv always runs from the home folder.
 	if (!uvBin) {
 		out.skipped = "uv not found";
+		out.expected = true;
 		return out;
 	}
 	let cacheDir;
 	try {
-		cacheDir = String((await execImpl(uvBin, ["cache", "dir"], { timeout: 60_000 })).stdout).trim();
+		cacheDir = String((await execImpl(uvBin, ["cache", "dir"], { timeout: 60_000, cwd })).stdout).trim();
 		if (!cacheDir) throw new Error("empty");
 	} catch {
 		out.skipped = "uv cache dir failed";
@@ -310,6 +314,8 @@ export async function pruneUvCache({ uvBin, apply = false, execImpl = execFileP,
 		out.holders = holders;
 		if (look?.lowSpace) return sweepUvEntries({ out, cacheDir, look, probe, apply, now, execImpl });
 		out.skipped = `cache lock held by ${holders.map((h) => `${h.pid} ${h.command}`).join(", ")}; a long-running server installed with uv tool install holds no cache lock`;
+		// A process that uses the cache keeps it: a kept item, not a check that failed.
+		out.expected = true;
 		return out;
 	}
 	const reason = "unused downloads are pruned, and no process holds the cache lock";
@@ -321,7 +327,7 @@ export async function pruneUvCache({ uvBin, apply = false, execImpl = execFileP,
 	}
 	const before = diskSpace(cacheDir).freeBytes;
 	try {
-		await execImpl(uvBin, ["cache", "prune"], { timeout: 600_000 });
+		await execImpl(uvBin, ["cache", "prune"], { timeout: 600_000, cwd });
 	} catch {
 		out.kept.push({ path: cacheDir, reason: "uv cache prune failed" });
 		out.errors += 1;
@@ -427,6 +433,7 @@ export async function sweepPlaywright({ root, repos = [], openPaths, apply = fal
 	}
 	if (!found) {
 		out.skipped = "no installed playwright found";
+		out.expected = true;
 		return out;
 	}
 	if (!Array.isArray(openPaths)) {

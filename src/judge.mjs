@@ -82,7 +82,8 @@ export async function judge(kind, item) {
 		}
 		return counted(kind, it, { ...it.found, remove: true });
 	} catch (e) {
-		if (name) tally.checksFailed[name] = (tally.checksFailed[name] ?? 0) + 1;
+		// An item gone since it was listed (a test removing its own folder) ends its judging: no check failed.
+		if (name && e?.code !== "ENOENT") tally.checksFailed[name] = (tally.checksFailed[name] ?? 0) + 1;
 		return { keep: e.message, error: e };
 	}
 }
