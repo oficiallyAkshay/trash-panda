@@ -538,7 +538,8 @@ export async function reportOnly({ runImpl = runLeftoversCleanup, log = print, o
 
 /**
  * One look, from the scheduled job: housekeeping, a fresh live.json, and at
- * most one cleanup started when a trigger says so. `now` is a clock function;
+ * most one cleanup started when a trigger says so. A tick that starts no run
+ * adds one line to tick.log with why. `now` is a clock function;
  * `startOptions` go to the start (tests give the script path there).
  */
 export async function tick({ dir = trashPandaDir(), now = Date.now, diskImpl = diskSpace, alive = isProcessAlive, startImpl = startRun, startOptions } = {}) {
@@ -553,8 +554,23 @@ export async function tick({ dir = trashPandaDir(), now = Date.now, diskImpl = d
 	const inCharge = inChargeFresh(sig, { now: t, alive });
 	refreshLive({ dir, now, diskImpl, alive });
 	const by = decideStart({ settings, state, disk, inCharge, now: t });
-	if (!by) return { by: null, code: null };
-	return { by, code: await startImpl({ dir, by, ...startOptions }) };
+	const code = by ? await startImpl({ dir, by, ...startOptions }) : null;
+	const why = by ? TICK_SKIPS[code] : skipReason({ settings, state, inCharge: inCharge && sig.tool, now: t });
+	if (why) appendRecord(dir, "tick.log", { at: new Date(t).toISOString(), skipped: why, ...(by ? { by } : {}), ...(code === 3 ? { holder: lockHolder(dir, { alive }) } : {}) });
+	return { by, code };
+}
+
+// Why a start the tick asked for did not begin, by its exit code.
+const TICK_SKIPS = { 1: "the cleanup could not start", 3: "a run already holds the lock", 4: "a tool is in charge" };
+
+/** Why decideStart() started nothing, in a few words. Pure. */
+export function skipReason({ settings, state, inCharge, now }) {
+	if (inCharge) return `${inCharge} is in charge`;
+	const { lowDisk, schedule } = settings.triggers;
+	const low = lowDisk.on ? "space is not low" : "the low-disk trigger is off";
+	if (!schedule.on) return `${low} and the schedule is off`;
+	const sinceSec = Math.round((now - Date.parse(state.lastFullStartAt)) / 1000);
+	return `${low} and the schedule is not due: the last full run started ${sinceSec} s ago, it runs every ${schedule.everySec} s`;
 }
 
 /**

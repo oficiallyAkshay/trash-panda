@@ -404,18 +404,27 @@ function fingerprint(path) {
 }
 
 /**
+ * The keep a past status scan of a copy found, while its fingerprint holds, or
+ * null. Asked before the idle walk too: a reused keep spares a walk of every
+ * file of a copy that stays anyway. Only a keep is ever reused.
+ */
+function cachedKeep({ path, cache, now }, print = cache && fingerprint(path)) {
+	const hit = print ? cache.data.verdicts[path] : undefined;
+	// No cache (the check before a delete) means no hit: undefined === undefined must not pass.
+	if (!hit || hit.print !== print || now - hit.at >= VERDICT_MAX_AGE_MS) return null;
+	cache.hit?.("verdicts");
+	return hit.keep;
+}
+
+/**
  * The one git status scan of a copy. A keep it found is reused while the
  * fingerprint holds, for a day at most; the check before a delete passes no
  * cache, so it always looks again.
  */
 export async function cleanCopy({ path, execImpl, cache, now }) {
 	const before = cache && fingerprint(path);
-	const hit = before ? cache.data.verdicts[path] : undefined;
-	// No cache (the check before a delete) means no hit: undefined === undefined must not pass.
-	if (hit && hit.print === before && now - hit.at < VERDICT_MAX_AGE_MS) {
-		cache.hit?.("verdicts");
-		return hit.keep;
-	}
+	const kept = cachedKeep({ path, cache, now }, before);
+	if (kept) return kept;
 	const lines = await statusLines(path, execImpl);
 	const why = filesThatKeep(lines) ?? nestedRepoOrLinkOut(path);
 	if (cache) {
@@ -826,7 +835,7 @@ const KINDS = {
 	playwright: [openKnown, noPlaywrightNeeds, buildNotInUse],
 	rebuildable: [rebuildable],
 	testFolder: [testFolderDone],
-	worktree: [sessionsReadable, isLinked, gitAllows, sessionOver, notDefaultBranch, copyNotInUse, nothingOnlyHere, unownedIdle, cleanCopy, worktreeGoes],
+	worktree: [sessionsReadable, isLinked, gitAllows, sessionOver, notDefaultBranch, copyNotInUse, nothingOnlyHere, cachedKeep, unownedIdle, cleanCopy, worktreeGoes],
 	scratch: [plainDir, sessionsReadable, sessionOver, scratchWalk, notInUse, ({ path, look }) => unreadableInside(path, look.openPaths), checkoutsSaved, scratchGoes],
 	temp: [notAnAppName, entryAge, looseAndFree, checkoutsSaved, stillLooseAfterGit],
 	plainCopy: [plainDir, noGitLink, sessionsReadable, sessionOver, copyNotInUse, ({ path, look }) => unreadableInside(path, look.openPaths), plainIdle, noNestedOrLinkOut, matchesPushedCommit, plainCopyGoes],

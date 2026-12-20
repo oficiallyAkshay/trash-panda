@@ -130,7 +130,7 @@ All files are in `~/.trash-panda/`.
 | `errors.jsonl` | trash-panda, one line each time a tick, a start or a cleanup failed | `at`, `command`, `message` |
 | `removals.jsonl` | trash-panda, after each run that deletes; lines older than 30 days are dropped | one line per removed item: `at`, `path`, `kind`, `bytes` (null when not measured), `reason`, `reader` (the owner reader that said its session is over, or null), `session` when known, and `wrongAt` once its session shows as running |
 | `overhead.json` | each tick, session hook and session-end waiter; the last 14 days are kept | per day (`YYYY-MM-DD`) and part (`tick`, `session-start`, `session-end`, `session-end-wait`): `count`, `wallMs`, `cpuMs` (user and system) and `peakRssBytes` |
-| `tick.log` | launchd | what Node itself printed when a tick could not run; empty when all is well |
+| `tick.log` | trash-panda, and launchd | one line each time a tick starts no run: `at`, `skipped` (why: the schedule is not due, a run holds the lock, a tool is in charge, ...), `by` and `holder` (the lock's owner) when they apply; and what Node itself printed when a tick could not run |
 | `cache.json` | trash-panda, for itself | what saves the next run work: from each session record only its paths, ids and archived flag, keyed by the file's change time and size; and the verdicts of checkouts that stayed, kept while `HEAD`, the index and the reflog do not change, for at most a day. Every item is checked in full again just before its delete. It can be deleted at any time |
 | `state.json` | trash-panda, for itself | the last finished run's lines and lists: `removed` (in preview, what would go) holds `path`, `reason` and `bytes` (null when not measured) for each item, `kept` at least `path` and `reason`, `skipped` the `rule` and `reason` of each rule left out |
 | `in-charge.json` | another tool only; trash-panda never writes it | the signal that a tool is in charge |
@@ -168,7 +168,7 @@ and preview turns on. Nothing is deleted because of a bad file.
 | `tempPrefixes` | `[]` | Starts of the names in the macOS user temp folder that may go when old. Never empty, never with a slash. |
 | `tempUnlisted` | `true` | Also remove [unlisted temp entries](#temp-entries) that nothing uses and no app owns by name. |
 | `tempBatchSize` | `2000` | Entries in one batch (1 to 100000). |
-| `tempBatchPauseSec` | `30` | Seconds between two batches (1 to 3600). |
+| `tempBatchPauseSec` | `30` | Seconds of pause after a batch that removed a full batch of entries (1 to 3600); a batch that removed fewer pauses in proportion, and one that removed none does not pause. |
 | `tempMaxBatches` | `20` | Batches in one run; the next run goes on (1 to 1000). |
 | `tempStopFseventsdMb` | `300` | Before each batch, a pass stops when fseventsd, the macOS file-event service, uses more MB than this, or when that cannot be read (1 to 100000). |
 | `autoUpdate` | `false` | Update by itself, at most once a day. Only the person turns it on. |
@@ -244,6 +244,7 @@ A `history.jsonl` line has the keys of `last` in `live.json`, then:
 | `largest` | only when the run ended low: [the largest folders left](#when-space-stays-low) |
 | `cost` | the run's own cost: `wallMs`, `cpuUserMs`, `cpuSystemMs`, `peakRssBytes`, `fsReads`, `fsWrites`, `children` (child processes started), `childWallMs` (their time until they ended; Node cannot read a child's CPU), `itemsSeen` and `itemsPerSec` |
 | `finders` | ms spent by the first look (`look`), by each rule (by its `--only` key) and by the check of past removals (`recheck`) |
+| `phases` | ms spent by the parts of the temp passes (`tempPause`, `tempProbe` for the fseventsd reads, `tempLook`, `tempJudge`, `tempRemove`), by the size scan of a low run (`largest`) and by the cache write (`save`) |
 | `judged` | per kind: `found`, `kept`, `removed`, `keptBy` (a count per keep reason) and `skipped` when the rule could not run |
 | `owners` | `readers`: per owner reader (`desktop`, `headless`, `command 1`, ...) its answers `over`, `running` (running or paused), `notMine` and `failed`; `unreadable`: the readers that could not read their records |
 | `cacheHits` | reuses of `cache.json`, per part (`verdicts`, `records`, `transcripts`, `mentions`) |

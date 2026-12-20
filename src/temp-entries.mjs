@@ -15,8 +15,9 @@
  * read again once, and every entry that goes is judged again on that look.
  *
  * Each removed entry makes file events, so a pass goes in batches with a pause
- * between them, and stops when the file-event service (fseventsd) uses too much
- * memory. A probe that fails stops the pass and keeps the batch. The run lock is
+ * after each batch that removed entries, in proportion to how many it removed
+ * (none removed, no pause), and stops when the file-event service (fseventsd)
+ * uses too much memory. A probe that fails stops the pass and keeps the batch. The run lock is
  * held for the whole pass, so a pass also ends after `tempMaxBatches` batches
  * and the next run goes on.
  *
@@ -25,6 +26,8 @@
  * holds Claude's scratch root (`skip`), which has its own rule.
  *
  * Counts only: no size is read and no entry is listed; no path is in a reason.
+ * `phases` holds the ms of each part of the pass: pause, probe (fseventsd),
+ * look, judge and remove.
  */
 
 import { execFile } from "node:child_process";
@@ -40,6 +43,7 @@ import { isAlive } from "./rebuildables.mjs";
 import { isInside, platform, within } from "./platform/index.mjs";
 
 const execFileP = promisify(execFile);
+const DAY_MS = 86_400_000;
 
 // The memory probe and the one shape the swept folder may resolve to are the platform's.
 export const { SHARED_TEMP_RE, TEMP_ROOT_RE, TOP_BIN, fseventsdMb } = platform;
@@ -52,7 +56,16 @@ function namesInUse(openPaths, root) {
 }
 
 export async function sweepTempEntries({ root, rootRe = TEMP_ROOT_RE, shared = false, skip = [], fsevents = platform.FSEVENTSD, settings, apply = false, now = Date.now(), alive = isAlive, sleep = sleepMs, uid = platform.userId(), execImpl = execFileP, loadOwners, bootMs = Date.now() - uptime() * 1000 }) {
-	const out = { removed: [], kept: [], errors: 0, bytes: 0, skipped: null, removedCount: 0, inUse: 0, fseventsdMb: [] };
+	const phases = { pause: 0, probe: 0, look: 0, judge: 0, remove: 0 };
+	const out = { removed: [], kept: [], errors: 0, bytes: 0, skipped: null, removedCount: 0, inUse: 0, fseventsdMb: [], phases };
+	const timed = async (phase, fn) => {
+		const start = performance.now();
+		try {
+			return await fn();
+		} finally {
+			phases[phase] += Math.round(performance.now() - start);
+		}
+	};
 	const prefixes = settings.tempPrefixes;
 	const unlisted = settings.tempUnlisted;
 	if (!prefixes.length && !unlisted) return out;
@@ -95,23 +108,37 @@ export async function sweepTempEntries({ root, rootRe = TEMP_ROOT_RE, shared = f
 	// The spellings a process may name the folder by: macOS links /var to /private/var.
 	const rootForms = [...new Set([realRoot, realRoot.replace(/^\/private(?=\/(?:var|tmp)(?:\/|$))/, ""), root])];
 	const idleDays = settings.idleDays;
+	// An entry whose top changed since this is too young to go unless its session is over: its flags are read alone, if ever.
+	const backstop = Math.max(bootMs, now - idleDays * DAY_MS);
+	const oldTop = (path) => {
+		try {
+			const st = lstatSync(path);
+			return Math.max(st.birthtimeMs, st.ctimeMs, st.mtimeMs) < backstop;
+		} catch {
+			return false;
+		}
+	};
 	// A preview shows what one run would take, in one look and with no pause.
 	const [size, batches] = apply ? [settings.tempBatchSize, settings.tempMaxBatches] : [settings.tempBatchSize * settings.tempMaxBatches, 1];
 	// One look at the machine: open files, processes and the session records.
-	// The file flags of the entries it will judge are read with it, in one find for many entries.
-	const look = async (entries) => {
-		const open = await openFilePaths({ execImpl });
-		if (!Array.isArray(open)) return null;
-		return { used: namesInUse(open, realRoot), procs: await platform.processList({ execImpl }), owners: loadOwners?.(), flags: systemProtectedMany(entries.map((e) => e.path)) };
-	};
+	// The file flags of the old entries it will judge are read with it, in one find for many entries.
+	const look = (entries) =>
+		timed("look", async () => {
+			const open = await openFilePaths({ execImpl });
+			if (!Array.isArray(open)) return null;
+			return { used: namesInUse(open, realRoot), procs: await platform.processList({ execImpl }), owners: loadOwners?.(), flags: systemProtectedMany(entries.map((e) => e.path).filter(oldTop)) };
+		});
 	const itemFor = (entry, l) => ({ path: entry.path, name: entry.name, listed: entry.prefix !== undefined, uid, used: l.used, procs: l.procs, flags: l.flags, rootForms, realRoot, alive, execImpl, owners: l.owners, now, idleDays, bootMs });
 	let next = 0;
+	// What the batch before removed: the pause before the next one is in proportion to it.
+	let lastRemoved = 0;
 	for (let n = 0; n < batches; n++) {
 		const batch = [];
 		while (batch.length < size && next < matches.length) batch.push(matches[next++]);
 		if (!batch.length) break;
-		if (n > 0) await sleep(settings.tempBatchPauseSec * 1000);
-		const mb = await fseventsdMb({ execImpl });
+		if (lastRemoved > 0) await timed("pause", () => sleep(Math.round((settings.tempBatchPauseSec * 1000 * Math.min(lastRemoved, size)) / size)));
+		const removedBefore = out.removedCount;
+		const mb = await timed("probe", () => fseventsdMb({ execImpl }));
 		out.fseventsdMb.push(mb);
 		if (apply && fsevents && (mb === null || mb > settings.tempStopFseventsdMb)) {
 			out.skipped = mb === null ? "stopped: the memory of fseventsd could not be read" : `stopped: fseventsd uses ${mb} MB, above ${settings.tempStopFseventsdMb} MB`;
@@ -124,6 +151,7 @@ export async function sweepTempEntries({ root, rootRe = TEMP_ROOT_RE, shared = f
 		}
 		// Every entry judged once; those that may go are judged again on a fresh look.
 		const passed = [];
+		const judged = performance.now();
 		for (const entry of batch) {
 			try {
 				const v = await judge("temp", itemFor(entry, first));
@@ -142,6 +170,7 @@ export async function sweepTempEntries({ root, rootRe = TEMP_ROOT_RE, shared = f
 				if (entry.prefix === undefined) keep("a check or the removal failed");
 			}
 		}
+		phases.judge += Math.round(performance.now() - judged);
 		first = null;
 		let fresh = null;
 		if (apply && passed.length) {
@@ -152,6 +181,7 @@ export async function sweepTempEntries({ root, rootRe = TEMP_ROOT_RE, shared = f
 				break;
 			}
 		}
+		const removing = performance.now();
 		for (const entry of passed) {
 			const { path, prefix } = entry;
 			try {
@@ -177,6 +207,8 @@ export async function sweepTempEntries({ root, rootRe = TEMP_ROOT_RE, shared = f
 				if (prefix === undefined) keep("a check or the removal failed");
 			}
 		}
+		phases.remove += Math.round(performance.now() - removing);
+		lastRemoved = out.removedCount - removedBefore;
 	}
 	out.endEntries = readdirSync(realRoot).length;
 	return out;
@@ -185,7 +217,8 @@ export async function sweepTempEntries({ root, rootRe = TEMP_ROOT_RE, shared = f
 /** One result for the passes of the user and the shared temp folder. */
 export function mergeTemp(a, b) {
 	const sum = (k) => (a[k] ?? 0) + (b[k] ?? 0);
-	const out = { ...a, removedCount: sum("removedCount"), inUse: sum("inUse"), errors: sum("errors"), fseventsdMb: [...a.fseventsdMb, ...b.fseventsdMb], skipped: [a.skipped, b.skipped].filter(Boolean).join("; ") || null };
+	const phases = Object.fromEntries(Object.keys({ ...a.phases, ...b.phases }).map((k) => [k, (a.phases?.[k] ?? 0) + (b.phases?.[k] ?? 0)]));
+	const out = { ...a, removedCount: sum("removedCount"), inUse: sum("inUse"), errors: sum("errors"), fseventsdMb: [...a.fseventsdMb, ...b.fseventsdMb], phases, skipped: [a.skipped, b.skipped].filter(Boolean).join("; ") || null };
 	if (!a.byPrefix && !b.byPrefix) return out;
 	Object.assign(out, { startEntries: sum("startEntries"), endEntries: sum("endEntries"), byPrefix: { ...a.byPrefix } });
 	for (const [p, c] of Object.entries(b.byPrefix ?? {})) {
