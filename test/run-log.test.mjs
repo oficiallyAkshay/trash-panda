@@ -85,6 +85,9 @@ test("every-run-is-explained", async () => {
 	assert.deepEqual(line.warnings, [{ code: "error", text: "The run had errors: inUse failed 1 times." }]);
 	const skipped = R.explainRun(fakeResult({ uv: { ...rule(), skipped: "uv failed" } }));
 	assert.deepEqual(skipped.checksFailed, { "uv cache": 1 });
+	// A skip the rule expects, such as a cache lock a running process holds, is no failed check.
+	const held = R.explainRun(fakeResult({ uv: { ...rule(), skipped: "cache lock held by 1 uv", expected: true } }));
+	assert.deepEqual(held.checksFailed, {});
 	// Paths stay in the local log only: the run's metrics take counts and durations.
 	assert.ok(!JSON.stringify(R.explainRun(result)).includes("/s/"), "no path in the explained run");
 });
@@ -151,9 +154,14 @@ test("a-rule-stops-at-three-times-its-usual-count", async () => {
 	assert.equal((await ask(b, "s2")).keep, CAP_REASON);
 	assert.deepEqual(tally.capped, { scratch: 1 });
 	assert.deepEqual(tally.decided.get(a), { kind: "scratch", reader: "desktop", session: "s1" });
-	// A check that throws is counted by its name.
+	// An item gone since it was listed is no failed check; a check that throws otherwise is counted by its name.
 	await judge("chrome", { path: join(a, "gone"), look: { openPaths: [], procs: [] } });
-	assert.deepEqual(Object.values(tally.checksFailed), [1]);
+	assert.deepEqual(tally.checksFailed, {});
+	// A path below a file fails with ENOTDIR on macOS and Linux; Windows reports it as gone.
+	if (process.platform !== "win32") {
+		await judge("chrome", { path: join(a, "f", "below-a-file"), look: { openPaths: [], procs: [] } });
+		assert.deepEqual(Object.values(tally.checksFailed), [1]);
+	}
 	beginTally();
 });
 

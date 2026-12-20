@@ -17,7 +17,7 @@ import assert from "node:assert/strict";
 import { execFile, execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { within } from "../src/platform/index.mjs";
 import { fileURLToPath } from "node:url";
@@ -431,6 +431,26 @@ test("uv-prune-never-forced: apply runs exactly `uv cache prune`, preview never 
 	assert.deepEqual(none.removed, []);
 });
 
+test("uv-runs-from-home: uv runs from the home folder, so a removed session folder cannot fail it", async () => {
+	const cacheDir = base();
+	const seen = [];
+	const exec = async (cmd, args, opts) => {
+		if (cmd === FAKE_UV) {
+			seen.push({ args, cwd: opts?.cwd });
+			if (args[1] === "dir") return { stdout: `${cacheDir}\n` };
+			return { stdout: "" };
+		}
+		return fakeExec({ cacheDir })(cmd, args, opts);
+	};
+	const res = await pruneUvCache({ uvBin: FAKE_UV, apply: true, execImpl: exec, cwd: cacheDir });
+	assert.equal(res.skipped ?? null, null);
+	assert.ok(seen.length >= 2, "asked for the dir and pruned");
+	assert.ok(seen.every((c) => c.cwd === cacheDir), "every uv call names the folder to run in");
+	const dflt = [];
+	await pruneUvCache({ uvBin: FAKE_UV, apply: false, execImpl: async (cmd, args, opts) => (cmd === FAKE_UV ? (dflt.push(opts?.cwd), { stdout: `${cacheDir}\n` }) : fakeExec({ cacheDir })(cmd, args, opts)) });
+	assert.equal(dflt[0], homedir(), "the home folder by default");
+});
+
 test("uv-lock-holders-reported: a held cache lock skips the prune and names every holder", async () => {
 	const cacheDir = base();
 	const exec = fakeExec({
@@ -446,6 +466,7 @@ test("uv-lock-holders-reported: a held cache lock skips the prune and names ever
 	assert.match(res.skipped ?? "", /12/);
 	assert.match(res.skipped ?? "", /uv tool install/);
 	assert.equal(res.holders?.length, 2);
+	assert.equal(res.expected, true, "a held lock is an expected skip, not a failed check");
 	assert.deepEqual(res.removed, []);
 });
 

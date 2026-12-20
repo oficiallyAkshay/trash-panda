@@ -299,6 +299,9 @@ function isMain() {
 }
 
 if (isMain()) {
+	// A hook starts this in the session's folder, which can be removed while a run works, and every
+	// child the run starts would then fail to start: work from the home folder instead.
+	process.chdir(homedir());
 	// exitCode, not exit(): a long report written to a pipe is never cut short.
 	process.exitCode = await main(process.argv.slice(2));
 }
