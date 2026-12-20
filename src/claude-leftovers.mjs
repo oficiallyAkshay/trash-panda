@@ -763,9 +763,15 @@ export async function runLeftoversCleanup({ apply = false, only = null, limit = 
 	// The size scan runs here, only when space is low: a caller that already holds today's scan passes
 	// `measureLargest: false` and gets null.
 	const low = isLowSpace(diskAfter, settings.lowMarkPct);
+	const sizing = performance.now();
 	const largest = !low ? [] : measureLargest ? await measureLeft({ repoRoots, folders: [deps.tempRoot ?? ownTempDir(), deps.historyDir ?? platform.historyDir, deps.scratchRoot ?? ownScratchRoot()].filter(Boolean), largestFolders, execImpl }) : null;
+	const sizedMs = Math.round(performance.now() - sizing);
 	const wrongRemovals = await timed("recheck", async () => stillRunning(recheck, loadOwners({ ...owners, answers: newAnswers(), execImpl })));
+	const saving = performance.now();
 	cache.save(now);
+	// The parts of the temp passes, and of the end of the run, in ms.
+	const tempPhases = Object.fromEntries(Object.entries(temp.phases ?? {}).map(([k, v]) => [`temp${k[0].toUpperCase()}${k.slice(1)}`, v]));
+	const phases = { ...tempPhases, largest: sizedMs, save: Math.round(performance.now() - saving) };
 	const rules = { chrome, repos, codeFolder, scratch, rebuild, tests, caches, uv, playwright, records, devCaches, temp, vm };
 	return {
 		at: new Date(now).toISOString(),
@@ -779,7 +785,7 @@ export async function runLeftoversCleanup({ apply = false, only = null, limit = 
 		disk: diskAfter,
 		largest,
 		// What the run's history line explains it with (src/run-log.mjs).
-		watch: { finders, owners: answers, cacheHits: cache.hits, checksFailed: tally.checksFailed, capped: tally.capped, decided: tally.decided, children: { count: children.count, wallMs: Math.round(children.wallMs) }, wrongRemovals },
+		watch: { finders, phases, owners: answers, cacheHits: cache.hits, checksFailed: tally.checksFailed, capped: tally.capped, decided: tally.decided, children: { count: children.count, wallMs: Math.round(children.wallMs) }, wrongRemovals },
 	};
 }
 

@@ -210,6 +210,24 @@ test("a pass ends after tempMaxBatches batches and pauses between batches only",
 	assert.deepEqual(out.byPrefix, { "job-": { matched: 5, removed: 4 } });
 });
 
+test("a batch that removed nothing makes no pause, and one that removed some pauses in proportion", async () => {
+	// Every entry changed after the cutoff: four batches judged, none waited for.
+	const young = scene(["job-a", "job-b", "job-c", "job-d", "job-e", "job-f", "job-g"]);
+	for (const n of readdirSync(young.root)) utimesSync(young.at(n), new Date(LATER + 1000), new Date(LATER + 1000));
+	const none = await sweep(young.root, { settings: { tempBatchSize: 2 } });
+	assert.equal(none.out.removedCount, 0);
+	assert.equal(none.out.fseventsdMb.length, 4);
+	assert.deepEqual(none.pauses, []);
+	assert.equal(none.out.phases.pause, 0);
+	assert.deepEqual(Object.keys(none.out.phases), ["pause", "probe", "look", "judge", "remove"]);
+	// The listed entries come first: one of the first batch of two goes, so the pause is half of 30 s.
+	const mixed = scene(["job-young", "job-old", "zz-old1", "zz-old2"]);
+	utimesSync(mixed.at("job-young"), new Date(LATER + 1000), new Date(LATER + 1000));
+	const half = await sweep(mixed.root, { settings: { tempBatchSize: 2, tempUnlisted: true } });
+	assert.equal(half.out.removedCount, 3);
+	assert.deepEqual(half.pauses, [15_000]);
+});
+
 test("a link stays, a folder with a link inside goes, and no target is touched", async () => {
 	const { root, at } = scene(["job-dir"]);
 	const outside = newRoot();
