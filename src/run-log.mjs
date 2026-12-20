@@ -93,8 +93,9 @@ export function explainRun(result) {
 		if (r.skipped && r.skipped !== "not in --only") row.skipped = `${label}: ${plainReason(r.skipped)}`;
 	}
 	const checksFailed = { ...(w.checksFailed ?? {}) };
-	// A rule that could not run is a check that could not run, under the rule's name.
-	for (const { key, label } of CLEANUP_RULES) if (result[key].skipped && result[key].skipped !== "not in --only" && result[key].skipped !== "not on this system") checksFailed[label] = (checksFailed[label] ?? 0) + 1;
+	// A rule that could not run is a check that could not run, under the rule's name. A skip the rule
+	// expects (`expected`: nothing to do, or something in use keeps it) is not a failure.
+	for (const { key, label } of CLEANUP_RULES) if (result[key].skipped && !result[key].expected && result[key].skipped !== "not in --only" && result[key].skipped !== "not on this system") checksFailed[label] = (checksFailed[label] ?? 0) + 1;
 	return {
 		finders: w.finders ?? {},
 		phases: w.phases ?? {},
