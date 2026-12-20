@@ -210,6 +210,14 @@ test("a pass ends after tempMaxBatches batches and pauses between batches only",
 	assert.deepEqual(out.byPrefix, { "job-": { matched: 5, removed: 4 } });
 });
 
+test("a batch that removed nothing is followed by no pause", async () => {
+	const { root, at } = scene(["job-a", "job-b", "job-c", "job-d", "job-e"]);
+	const inUse = ["job-a", "job-b", "job-c", "job-d", "job-e"].map((n) => join(at(n), "f"));
+	const { out, pauses } = await sweep(root, { exec: { open: () => inUse }, settings: { tempBatchSize: 2, tempBatchPauseSec: 5, tempMaxBatches: 3 } });
+	assert.equal(out.removedCount, 0);
+	assert.deepEqual(pauses, []);
+});
+
 test("a link stays, a folder with a link inside goes, and no target is touched", async () => {
 	const { root, at } = scene(["job-dir"]);
 	const outside = newRoot();
