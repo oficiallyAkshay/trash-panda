@@ -112,6 +112,13 @@ test('the Swift step runs only on macOS, and only when node-matrix reports that 
   assert.match(jobText('node-matrix'), /^ {10}fetch-depth: 2$/m);
 });
 
+test('the Rust shadow is tested on macOS, from its lock file, with no download', () => {
+  assert.match(jobText('test'), /^ {6}- if: runner\.os == 'macOS'\n {8}run: cargo test --locked --manifest-path rust\/Cargo\.toml$/m);
+  const manifest = fs.readFileSync(new URL('../rust/Cargo.toml', import.meta.url), 'utf8');
+  assert.match(manifest, /^\[dependencies\]\n(?!\S)/m, 'the shadow uses the standard library only');
+  assert.match(fs.readFileSync(new URL('../rust/Cargo.lock', import.meta.url), 'utf8'), /^name = "trash-panda-rs"$/m);
+});
+
 // Runs the node-matrix step that decides whether mac/ changed, in a scratch repository, and returns its output.
 function macChanged(commits) {
   const script = /^ {6}- id: mac\n {8}run: \|\n((?: {10}.*\n)+)/m.exec(jobText('node-matrix'))[1].replace(/^ {10}/gm, '');

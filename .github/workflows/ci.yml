@@ -194,6 +194,9 @@ jobs:
           if [ -n "$left" ]; then echo "the suite left these in the temp folder:"; echo "$left"; exit 1; fi
       - if: runner.os == 'macOS' && needs.node-matrix.outputs.mac == 'true'
         run: swift test --package-path mac
+      # The Rust shadow of the engine (rust/): standard library only, so nothing is downloaded.
+      - if: runner.os == 'macOS'
+        run: cargo test --locked --manifest-path rust/Cargo.toml
 
   ci:
     if: always()
