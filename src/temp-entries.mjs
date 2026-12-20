@@ -106,11 +106,14 @@ export async function sweepTempEntries({ root, rootRe = TEMP_ROOT_RE, shared = f
 	};
 	const itemFor = (entry, l) => ({ path: entry.path, name: entry.name, listed: entry.prefix !== undefined, uid, used: l.used, procs: l.procs, flags: l.flags, rootForms, realRoot, alive, execImpl, owners: l.owners, now, idleDays, bootMs });
 	let next = 0;
+	// The pause lets fseventsd catch up with the file events of the last batch's deletes: none, no pause.
+	let removedBefore = 0;
 	for (let n = 0; n < batches; n++) {
 		const batch = [];
 		while (batch.length < size && next < matches.length) batch.push(matches[next++]);
 		if (!batch.length) break;
-		if (n > 0) await sleep(settings.tempBatchPauseSec * 1000);
+		if (n > 0 && out.removedCount > removedBefore) await sleep(settings.tempBatchPauseSec * 1000);
+		removedBefore = out.removedCount;
 		const mb = await fseventsdMb({ execImpl });
 		out.fseventsdMb.push(mb);
 		if (apply && fsevents && (mb === null || mb > settings.tempStopFseventsdMb)) {
