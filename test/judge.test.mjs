@@ -5,12 +5,13 @@
 
 import "./_lib/hermetic-env.mjs";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { openCache } from "../src/cache.mjs";
-import { judge, mustGo, stillRemovable } from "../src/judge.mjs";
+import { folderTreeId, judge, mustGo, stillRemovable } from "../src/judge.mjs";
 import { commandOwner } from "../src/owners/command.mjs";
 import { desktopOwner } from "../src/owners/desktop.mjs";
 import { headlessOwner } from "../src/owners/headless.mjs";
@@ -146,6 +147,33 @@ test("owners: a helper that ran in a folder does not end its parent's", () => {
 	// Windows paths in transcripts have backslashes, which the reader does not follow: it keeps.
 	if (process.platform !== "win32") assert.equal(ask({ path: wt }), "yes", "exactly its working directory, and no other transcript names it");
 	assert.equal(ask({ path: "/x/helper", id: "helper" }), "yes", "its own folder");
+});
+
+test("folderTreeId: a folder's tree id is the one git stores for the same files; caches and empty folders are left out", { skip: process.platform === "win32" }, async () => {
+	const { git } = await import("./_lib/git.mjs");
+	const dir = mkdtempSync(join(tmpdir(), "tree-id-"));
+	mkdirSync(join(dir, "src", "deep"), { recursive: true });
+	writeFileSync(join(dir, "a.txt"), "a\n");
+	writeFileSync(join(dir, "a-b.txt"), "order\n");
+	writeFileSync(join(dir, "src", "deep", "x.js"), "x\n");
+	writeFileSync(join(dir, "run.sh"), "#!/bin/sh\n");
+	chmodSync(join(dir, "run.sh"), 0o755);
+	symlinkSync("a.txt", join(dir, "link"));
+	git(dir, "init", "-q");
+	git(dir, "add", ".");
+	const want = git(dir, "write-tree");
+	// What git never stores: its own folder, a cache folder and an empty folder.
+	mkdirSync(join(dir, "node_modules", "dep"), { recursive: true });
+	writeFileSync(join(dir, "node_modules", "dep", "i.js"), "i\n");
+	mkdirSync(join(dir, "empty"));
+	const gitDir = join(dir, ".git");
+	rmSync(gitDir, { recursive: true });
+	assert.equal(folderTreeId(dir), want);
+	writeFileSync(join(dir, "a.txt"), "changed\n");
+	assert.notEqual(folderTreeId(dir), want);
+	// A file git cannot store (a pipe) has no tree id: the judge keeps the folder.
+	execFileSync("mkfifo", [join(dir, "pipe")]);
+	assert.throws(() => folderTreeId(dir), /a file git cannot store/);
 });
 
 test("owners: an over headless session's own transcript does not name its folder; another session's does", { skip: process.platform === "win32" && "paths in transcripts are slashes" }, () => {

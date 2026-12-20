@@ -604,7 +604,8 @@ test("broken-settings-mean-preview", async () => {
 // ─── step 9: repoRoots ──────────────────────────────────────────────────────
 
 test("repo-roots-use-the-same-rules-and-default-to-none", async () => {
-	assert.deepEqual(DEFAULTS.repoRoots, []);
+	// No list means the known repositories' parent folders; an empty list, as here, turns the search off.
+	assert.equal(DEFAULTS.repoRoots, null);
 	const fx = scene();
 	fx.writeRegistry();
 	// A second repository the registry does not name, under a code folder.

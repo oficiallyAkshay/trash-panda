@@ -20,7 +20,7 @@
 
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, lstatSync, readFileSync, readdirSync, readlinkSync, realpathSync, statSync } from "node:fs";
+import { closeSync, existsSync, lstatSync, openSync, readFileSync, readSync, readdirSync, readlinkSync, realpathSync, statSync } from "node:fs";
 import { basename, dirname, join, resolve, sep } from "node:path";
 import { VERDICT_MAX_AGE_MS } from "./cache.mjs";
 import { commitsMissingFromLiveRemote, git } from "./probes.mjs";
@@ -740,6 +740,81 @@ async function checkoutsSaved(it) {
 // git takes a while: look at the entry again.
 const stillLooseAfterGit = (it) => (it.memo.seen.checkouts.length || it.memo.seen.bares.length ? looseAndFree(it) : null);
 
+// ── plain copies ────────────────────────────────────────────────────────────
+
+/** Bytes of one file, hashed as a git blob in pieces, so a large file never sits whole in memory. */
+function blobHash(path, size, algo) {
+	const h = createHash(algo).update(`blob ${size}\0`);
+	const fd = openSync(path, "r");
+	try {
+		const buf = Buffer.alloc(1 << 20);
+		let n;
+		while ((n = readSync(fd, buf, 0, buf.length, null)) > 0) h.update(buf.subarray(0, n));
+	} finally {
+		closeSync(fd);
+	}
+	return h.digest();
+}
+
+/**
+ * The git tree id (`algo` sha1 or sha256) of the folder `dir` as git would
+ * store it, with the cache folders git ignores left out and empty folders
+ * dropped; null for an empty folder. Throws on a file git cannot store (a
+ * socket, a pipe). No link is followed: a link is stored as its target, as git does.
+ */
+export function folderTreeId(dir, algo = "sha1") {
+	const entries = [];
+	for (const ent of readdirSync(dir, { withFileTypes: true })) {
+		if (CACHE_SEGMENTS.has(ent.name)) continue;
+		const p = join(dir, ent.name);
+		const st = lstatSync(p);
+		let mode;
+		let id;
+		if (st.isSymbolicLink()) {
+			const target = Buffer.from(readlinkSync(p));
+			[mode, id] = ["120000", createHash(algo).update(`blob ${target.length}\0`).update(target).digest()];
+		} else if (st.isDirectory()) {
+			const sub = folderTreeId(p, algo);
+			if (!sub) continue;
+			[mode, id] = ["40000", Buffer.from(sub, "hex")];
+		} else if (st.isFile()) [mode, id] = [process.platform !== "win32" && st.mode & 0o100 ? "100755" : "100644", blobHash(p, st.size, algo)];
+		else throw new Error("a file git cannot store");
+		// git orders a folder as if its name ended in a slash.
+		entries.push({ key: Buffer.from(mode === "40000" ? `${ent.name}/` : ent.name), head: Buffer.from(`${mode} ${ent.name}\0`), id });
+	}
+	if (!entries.length) return null;
+	const body = Buffer.concat(entries.sort((a, b) => Buffer.compare(a.key, b.key)).flatMap((e) => [e.head, e.id]));
+	return createHash(algo).update(`tree ${body.length}\0`).update(body).digest("hex");
+}
+
+const noGitLink = ({ path }) => (existsSync(join(path, ".git")) ? "it has a git link" : null);
+
+const plainIdle = (it) => (changedSince(it.path, backstopOf(it)) ? "something in it changed since the last restart and within the idle days, or that could not be checked" : null);
+
+const noNestedOrLinkOut = ({ path }) => nestedRepoOrLinkOut(path);
+
+export const UNMATCHED_COPY = "its files match no commit on the remote";
+
+/**
+ * The copy's files, all of them, are the tree of one commit the known
+ * repository has from its remote, and the live remote still holds that commit.
+ */
+async function matchesPushedCommit(it) {
+	const { path, repo, execImpl } = it;
+	const run = guardedGit(execImpl);
+	const algo = (await git(["-C", repo.realRepo, "rev-parse", "--show-object-format"], run).catch(() => "sha1")) || "sha1";
+	const tree = folderTreeId(path, algo);
+	if (!tree) return "an empty folder";
+	const lines = (await git(["-C", repo.realRepo, "log", "--remotes", "--format=%T %H"], run)).split("\n");
+	const commit = lines.find((l) => l.startsWith(`${tree} `))?.slice(tree.length + 1);
+	if (!commit) return UNMATCHED_COPY;
+	if ((await commitsMissingFromLiveRemote(repo.realRepo, run, { revs: [commit], anyOnly: true })) !== 0) return "the commit it matches is not on its live remote, or the remote could not be read";
+	it.found.commit = commit;
+	return null;
+}
+
+const plainCopyGoes = ({ found }) => ({ remove: `a plain copy whose files all match commit ${found.commit.slice(0, 12)} on the remote, unchanged since the last restart or for the idle days, and nothing uses it` });
+
 // ── which checks each kind needs ────────────────────────────────────────────
 
 const KINDS = {
@@ -754,4 +829,5 @@ const KINDS = {
 	worktree: [sessionsReadable, isLinked, gitAllows, sessionOver, notDefaultBranch, copyNotInUse, nothingOnlyHere, unownedIdle, cleanCopy, worktreeGoes],
 	scratch: [plainDir, sessionsReadable, sessionOver, scratchWalk, notInUse, ({ path, look }) => unreadableInside(path, look.openPaths), checkoutsSaved, scratchGoes],
 	temp: [notAnAppName, entryAge, looseAndFree, checkoutsSaved, stillLooseAfterGit],
+	plainCopy: [plainDir, noGitLink, sessionsReadable, sessionOver, copyNotInUse, ({ path, look }) => unreadableInside(path, look.openPaths), plainIdle, noNestedOrLinkOut, matchesPushedCommit, plainCopyGoes],
 };
