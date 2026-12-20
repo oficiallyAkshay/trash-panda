@@ -3,8 +3,10 @@
  * run looks odd. Everything here stays in the trash-panda folder; the opt-in
  * metrics (src/metrics.mjs) take only counts and durations from it.
  *
- *   history.jsonl   the run's line gains `cost`, `finders`, `phases`, `judged`, `owners`,
- *                   `cacheHits`, `checksFailed` and `warnings`
+ *   history.jsonl   the run's line gains `cost`, `finders`, `phases`, `judged`,
+ *                   `owners`, `cacheHits`, `checksFailed`, `checkErrors` (why
+ *                   each check failed) and `warnings`; its `errors` counts
+ *                   failed removals and failed checks
  *   removals.jsonl  one line per removed item, kept 30 days: path, kind, size,
  *                   reason, the owner reader that decided, and `wrongAt` once
  *                   its session shows as running again
@@ -93,15 +95,26 @@ export function explainRun(result) {
 		if (r.skipped && r.skipped !== "not in --only") row.skipped = `${label}: ${plainReason(r.skipped)}`;
 	}
 	const checksFailed = { ...(w.checksFailed ?? {}) };
+	const checkErrors = Object.fromEntries(Object.entries(w.checkErrors ?? {}).map(([name, why]) => [name, { ...why }]));
 	// A rule that could not run is a check that could not run, under the rule's name.
-	for (const { key, label } of CLEANUP_RULES) if (result[key].skipped && result[key].skipped !== "not in --only" && result[key].skipped !== "not on this system") checksFailed[label] = (checksFailed[label] ?? 0) + 1;
+	for (const { key, label } of CLEANUP_RULES) {
+		const skipped = result[key].skipped;
+		if (!skipped || skipped === "not in --only" || skipped === "not on this system") continue;
+		checksFailed[label] = (checksFailed[label] ?? 0) + 1;
+		const why = (checkErrors[label] ??= {});
+		why[plainReason(skipped)] = (why[plainReason(skipped)] ?? 0) + 1;
+	}
+	const failedRemovals = CLEANUP_RULES.reduce((n, { key }) => n + result[key].errors, 0);
 	return {
+		// The failed removals and the failed checks, each counted once.
+		errors: failedRemovals + Object.values(checksFailed).reduce((n, c) => n + c, 0),
 		finders: w.finders ?? {},
 		phases: w.phases ?? {},
 		judged,
 		owners: w.owners ?? { readers: {}, unreadable: [] },
 		cacheHits: w.cacheHits ?? {},
 		checksFailed,
+		checkErrors,
 		...(w.capped && Object.keys(w.capped).length ? { capped: w.capped } : {}),
 	};
 }
@@ -137,8 +150,10 @@ export function runWarnings(line, history) {
 	const out = [];
 	const add = (code, text) => out.push({ code, text });
 	const failed = Object.entries(line.checksFailed ?? {});
-	if (line.errors > 0 || failed.length) {
-		const parts = [...(line.errors > 0 ? [`${line.errors} removals failed`] : []), ...failed.map(([name, n]) => `${name} failed ${n} times`)];
+	const removals = (line.errors ?? 0) - failed.reduce((n, [, c]) => n + c, 0);
+	if (removals > 0 || failed.length) {
+		const why = (name) => Object.entries(line.checkErrors?.[name] ?? {}).map(([reason, n]) => `${reason}: ${n}`);
+		const parts = [...(removals > 0 ? [`${removals} removals failed`] : []), ...failed.map(([name, n]) => `${name} failed ${n} times${why(name).length ? ` (${why(name).join("; ")})` : ""}`)];
 		add("error", `The run had errors: ${parts.join(", ")}.`);
 	}
 	const prev = history.at(-1);

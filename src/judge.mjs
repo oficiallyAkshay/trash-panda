@@ -39,7 +39,18 @@ export const CAP_REASON = "over 3 times this rule's usual count, so the rule sto
 let tally = newTally({});
 
 function newTally(caps) {
-	return { caps, decided: new Map(), removable: {}, capped: {}, checksFailed: {} };
+	return { caps, decided: new Map(), removable: {}, capped: {}, checksFailed: {}, checkErrors: {} };
+}
+
+// The errors a check threw: a finder that catches one again does not count it as a failed removal.
+const failedChecks = new WeakSet();
+/** True when `e` is a check's failure the run's tally already counts. */
+export const checkFailed = (e) => typeof e === "object" && e !== null && failedChecks.has(e);
+
+/** Why a check failed, with no path in it: the error code and call, else the message's first line. */
+export function failReason(e) {
+	if (typeof e?.code === "string") return `${e.code}${e.syscall ? ` ${e.syscall}` : ""}`;
+	return String(e?.message ?? e).split("\n")[0].replace(/(?:[A-Za-z]:)?[\\/][^\s'"]*/g, "<path>").slice(0, 120);
 }
 
 /**
@@ -82,7 +93,13 @@ export async function judge(kind, item) {
 		}
 		return counted(kind, it, { ...it.found, remove: true });
 	} catch (e) {
-		if (name) tally.checksFailed[name] = (tally.checksFailed[name] ?? 0) + 1;
+		if (name) {
+			tally.checksFailed[name] = (tally.checksFailed[name] ?? 0) + 1;
+			const why = (tally.checkErrors[name] ??= {});
+			const reason = failReason(e);
+			why[reason] = (why[reason] ?? 0) + 1;
+			if (typeof e === "object" && e !== null) failedChecks.add(e);
+		}
 		return { keep: e.message, error: e };
 	}
 }
@@ -574,6 +591,21 @@ export const systemProtected = (path) => systemProtectedMany([path]).get(path) =
  * systemProtectedMany() read just before; an entry it lacks is asked alone.
  */
 export function inspect(path, cutoff, uid, flags) {
+	return keptOnWalkError(() => walkEntry(path, cutoff, uid, flags));
+}
+
+// A walk of a folder another program is changing or guarding: the entry stays, for a named reason, not a failed check.
+const WALK_KEEPS = { ENOENT: "it changed while it was read", ENOTDIR: "it changed while it was read", EACCES: "holds a folder this user cannot read", EPERM: "holds a folder this user cannot read" };
+function keptOnWalkError(walk) {
+	try {
+		return walk();
+	} catch (e) {
+		if (Object.hasOwn(WALK_KEEPS, e?.code)) return { keep: WALK_KEEPS[e.code] };
+		throw e;
+	}
+}
+
+function walkEntry(path, cutoff, uid, flags) {
 	const top = lstatSync(path);
 	if (!top.isDirectory() && !top.isFile()) return { keep: "a link, socket or pipe" };
 	// Windows has no uid to compare.
@@ -639,7 +671,8 @@ function looseAndFree(it) {
 	if (used.has(name)) return HELD_OPEN;
 	if (!Array.isArray(procs)) return "processes could not be checked";
 	if (namedByProcess(procs, rootForms.map((r) => join(r, name)))) return "a live process names it";
-	if (seen.isDir && holdsLiveChild(path, alive)) return LIVE_CHILD;
+	const live = seen.isDir && keptOnWalkError(() => holdsLiveChild(path, alive));
+	if (live) return live.keep ?? LIVE_CHILD;
 	Object.assign(it.found, { isDir: seen.isDir });
 	it.memo.seen = seen;
 	return null;
