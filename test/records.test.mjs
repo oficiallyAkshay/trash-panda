@@ -63,7 +63,10 @@ test("history-details: a run of every trigger records free space, its kinds, why
 		writeFileSync(join(dir, "settings.json"), '{"preview": false}');
 		await run(dir, { by });
 		const [line] = lines(dir, "history.jsonl");
-		assert.deepEqual([line.by, line.freeBefore, line.freeAfter, line.freedBytes, line.errors], [by, 120 * GB, 400 * GB, 9 * GB, 1]);
+		// One failed removal and one check that could not run (uv), each counted once, with the check's reason.
+		assert.deepEqual([line.by, line.freeBefore, line.freeAfter, line.freedBytes, line.errors], [by, 120 * GB, 400 * GB, 9 * GB, 2]);
+		const uvLabel = CLEANUP_RULES.find((r) => r.key === "uv").label;
+		assert.deepEqual(line.checkErrors?.[uvLabel], { "uv cache dir failed": 1 });
 		assert.deepEqual(line.kinds, {
 			worktrees: { items: 2, freedBytes: 3 * GB },
 			records: { items: 1, freedBytes: 0 },
