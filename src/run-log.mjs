@@ -3,7 +3,7 @@
  * run looks odd. Everything here stays in the trash-panda folder; the opt-in
  * metrics (src/metrics.mjs) take only counts and durations from it.
  *
- *   history.jsonl   the run's line gains `cost`, `finders`, `judged`, `owners`,
+ *   history.jsonl   the run's line gains `cost`, `finders`, `phases`, `judged`, `owners`,
  *                   `cacheHits`, `checksFailed` and `warnings`
  *   removals.jsonl  one line per removed item, kept 30 days: path, kind, size,
  *                   reason, the owner reader that decided, and `wrongAt` once
@@ -97,6 +97,7 @@ export function explainRun(result) {
 	for (const { key, label } of CLEANUP_RULES) if (result[key].skipped && result[key].skipped !== "not in --only" && result[key].skipped !== "not on this system") checksFailed[label] = (checksFailed[label] ?? 0) + 1;
 	return {
 		finders: w.finders ?? {},
+		phases: w.phases ?? {},
 		judged,
 		owners: w.owners ?? { readers: {}, unreadable: [] },
 		cacheHits: w.cacheHits ?? {},

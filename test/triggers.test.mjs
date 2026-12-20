@@ -634,7 +634,7 @@ test("live-json-has-the-contract-keys", async () => {
 	assert.deepEqual(after.last, { by: "hand", only: null, startedAt: new Date(NOW).toISOString(), finishedAt: new Date(NOW).toISOString(), preview: true, removed: 1, freedBytes: 0, critical: false });
 	const history = readFileSync(join(dir, "history.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
 	assert.equal(history.length, 1);
-	assert.deepEqual(Object.keys(history[0]), [...Object.keys(after.last), "freeBefore", "freeAfter", "kinds", "kept", "errors", "cost", "finders", "judged", "owners", "cacheHits", "checksFailed", "warnings"]);
+	assert.deepEqual(Object.keys(history[0]), [...Object.keys(after.last), "freeBefore", "freeAfter", "kinds", "kept", "errors", "cost", "finders", "phases", "judged", "owners", "cacheHits", "checksFailed", "warnings"]);
 	assert.deepEqual({ ...history[0], ...after.last }, history[0]);
 	// A bad time in the state file counts as never run.
 	writeJson(dir, "state.json", { lastFullStartAt: "soon" });
@@ -944,4 +944,31 @@ test("a-removal-log-that-cannot-be-written-is-recorded-and-the-run-still-ends", 
 	const errors = readFileSync(join(dir, "errors.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
 	assert.ok(errors.some((e) => e.command === "removals"), "the failed removal log write is in errors.jsonl");
 	assert.equal(readJson(dir, "state.json").run, null, "the run ended");
+});
+
+test("tick: each tick that starts no run adds one line to tick.log with why", async () => {
+	const { tick } = await T();
+	const dir = newDir();
+	const lines = () => readFileSync(join(dir, "tick.log"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
+	// Not due: a full run started a minute ago, and the schedule runs every 15 minutes.
+	writeJson(dir, "state.json", { lastFullStartAt: new Date(NOW - 60_000).toISOString() });
+	assert.deepEqual(await tick({ dir, now: () => NOW, diskImpl: () => disk(50), startImpl: async () => 0 }), { by: null, code: null });
+	assert.deepEqual(lines().at(-1), { at: new Date(NOW).toISOString(), skipped: `space is not low and the schedule is not due: the last full run started 60 s ago, it runs every ${DEFAULTS.triggers.schedule.everySec} s` });
+	// Due, but a run holds the lock: its holder is named.
+	writeJson(dir, "state.json", { lastFullStartAt: new Date(NOW - 7200_000).toISOString() });
+	mkdirSync(join(dir, "lock"));
+	writeJson(join(dir, "lock"), "owner.json", { pid: process.pid, startedAt: "2026-12-01T11:59:00.000Z" });
+	assert.deepEqual(await tick({ dir, now: () => NOW, diskImpl: () => disk(50), startImpl: async () => 3 }), { by: "schedule", code: 3 });
+	assert.deepEqual(lines().at(-1), { at: new Date(NOW).toISOString(), skipped: "a run already holds the lock", by: "schedule", holder: { pid: process.pid, startedAt: "2026-12-01T11:59:00.000Z" } });
+	// A started run adds no line.
+	const count = lines().length;
+	assert.deepEqual(await tick({ dir, now: () => NOW, diskImpl: () => disk(50), startImpl: async () => 0 }), { by: "schedule", code: 0 });
+	assert.equal(lines().length, count);
+	// Both triggers off, and a tool in charge.
+	writeJson(dir, "settings.json", { triggers: { lowDisk: { on: false }, schedule: { on: false } } });
+	await tick({ dir, now: () => NOW, diskImpl: () => disk(5), startImpl: async () => 0 });
+	assert.equal(lines().at(-1).skipped, "the low-disk trigger is off and the schedule is off");
+	writeJson(dir, "in-charge.json", freshSignal({ at: new Date(NOW).toISOString() }));
+	await tick({ dir, now: () => NOW, diskImpl: () => disk(5), startImpl: async () => 0 });
+	assert.equal(lines().at(-1).skipped, "sage is in charge");
 });
