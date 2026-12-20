@@ -252,7 +252,7 @@ test("the-always-on-part-records-its-cost-per-day", async () => {
 	assert.ok(today["session-end"].peakRssBytes > 0);
 
 	// The daily report carries yesterday's totals and the machine class.
-	const facts = dailyFacts({ dir, execImpl: () => "26.4.1", appDirs: [] });
+	const facts = dailyFacts({ dir, execImpl: () => "26.4.1", appDirs: [], now: () => NOW });
 	assert.ok(Number.isInteger(facts.overhead_count) && facts.cores > 0 && facts.memory_bytes > 0);
 	assert.equal(facts.os, process.platform);
 	assert.ok(!existsSync(join(dir, "overhead.json.tmp")));
