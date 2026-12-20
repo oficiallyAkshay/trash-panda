@@ -171,12 +171,12 @@ export function installId(dir, { linkImpl = linkSync } = {}) {
 // ── sending ─────────────────────────────────────────────────────────────────
 
 /** What the daily report says. */
-export function dailyFacts({ dir = trashPandaDir(), execImpl, appDirs = platform.appDirs() } = {}) {
+export function dailyFacts({ dir = trashPandaDir(), execImpl, appDirs = platform.appDirs(), now = Date.now } = {}) {
 	const { settings } = readSettings(settingsPath(dir));
 	// not known: null, and the field is left out
 	const macos = platform.osVersion({ execImpl, timeout: TIMEOUT_MS });
 	// Yesterday: the last whole day of ticks and hooks.
-	const yesterday = overheadOf(readOverhead(dir), new Date(Date.now() - DAY_MS).toISOString().slice(0, 10));
+	const yesterday = overheadOf(readOverhead(dir), new Date(now() - DAY_MS).toISOString().slice(0, 10));
 	const { cores, memoryBytes } = machine();
 	return {
 		version: readVersion(),
@@ -198,7 +198,7 @@ export function dailyFacts({ dir = trashPandaDir(), execImpl, appDirs = platform
 export async function send({ dir = trashPandaDir(), name, props, now = Date.now, fetchImpl = fetch, execImpl, endpoint = ENDPOINT, timeoutMs = TIMEOUT_MS } = {}) {
 	try {
 		if (!isOn(dir)) return false;
-		const properties = clean(name, name === "daily_report" ? dailyFacts({ dir, execImpl }) : props);
+		const properties = clean(name, name === "daily_report" ? dailyFacts({ dir, execImpl, now }) : props);
 		const id = properties && installId(dir);
 		if (!id) return false;
 		// Turned off while the facts were read: nothing goes, and the id just made is removed.
