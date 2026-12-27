@@ -1,4 +1,4 @@
-# Mac app release (open-sourcerer templates/app-release.yml): each version also becomes a GitHub Release that holds
+# Mac app release (the shared release template): each version also becomes a GitHub Release that holds
 # the Mac app as a disk image. The site's Download buttons fetch the fixed name
 # https://github.com/<repo>/releases/latest/download/<DMG_BASE>.dmg, which always resolves to the newest release.
 # Per app, only the four values under `env:` below change.

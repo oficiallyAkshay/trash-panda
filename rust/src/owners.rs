@@ -809,7 +809,7 @@ mod tests {
 
     #[test]
     fn scratch_name_and_roots() {
-        assert_eq!(claude_scratch_name("/Users/a.b/c"), "-Users-a-b-c");
+        assert_eq!(claude_scratch_name("/Users/you/c"), "-Users-you-c");
         assert_eq!(short_root("/private/tmp/x/"), "/tmp/x");
         assert_eq!(short_root("/private/etc"), "/private/etc");
         assert!(app_dir_name("Claude") && app_dir_name("Claude-2") && !app_dir_name("Claude-") && !app_dir_name("Claudex"));

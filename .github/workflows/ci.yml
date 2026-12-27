@@ -164,6 +164,8 @@ jobs:
       run:
         shell: bash
     steps:
+      # One line ending everywhere: the Windows runner checks out LF, as the tests and scripts expect.
+      - run: git config --global core.autocrlf false
       # Full history: test/old-vs-new.test.mjs reads the old engine from an earlier commit of main.
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
