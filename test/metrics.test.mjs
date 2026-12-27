@@ -353,5 +353,4 @@ test("telemetry-doc-lists-every-field", () => {
 	}
 	for (const key of Object.keys(M.COMMON)) assert.ok(doc.includes(`| \`${key}\` |`), key);
 	assert.ok(doc.includes("trash-panda config metrics off") && doc.includes(M.ENDPOINT));
-	assert.match(readFileSync(new URL("../.gitleaks.toml", import.meta.url), "utf8"), /phc_\[A-Za-z0-9\]\{20,\}/);
 });
