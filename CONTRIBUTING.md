@@ -32,12 +32,7 @@ node scripts/claude-leftovers-cleanup.mjs
 
 - Keep a change small and say what it fixes.
 - A change to what gets deleted needs a test that shows what is kept and what is removed.
-- Add a changeset for any change users can see:
-
-```sh
-npm exec --yes --package=@changesets/cli@3.1.0 -- changeset
-```
-
+- Add a change note for any change users can see: one Markdown file in `docs/changes/`, with `package:` and `bump:` lines in its header, like the ones there.
 - Do not edit the `version` field; the release step does that.
 - Releases are published only by the release workflow, never by hand.
 

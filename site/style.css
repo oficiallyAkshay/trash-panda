@@ -1,11 +1,9 @@
-@font-face { font-family: "JB"; src: url(fonts/jetbrains-mono-latin-400-normal.woff2) format("woff2"); font-weight: 400; font-display: swap; }
-@font-face { font-family: "JB"; src: url(fonts/jetbrains-mono-latin-700-normal.woff2) format("woff2"); font-weight: 700; font-display: swap; }
 
 :root {
   --bg: #0b0c0e; --ink: #f2f2ef; --mute: #969ba4; --line: #262a31; --panel: #121418;
   --ok: #5fd68a; --work: #f2c14e; --bad: #ff6b6b; --gray: #969ba4;
   --sans: -apple-system, "SF Pro Display", "SF Pro Text", "Helvetica Neue", system-ui, sans-serif;
-  --mono: "JB", ui-monospace, "SF Mono", Menlo, monospace;
+  --mono: ui-monospace, "SF Mono", Menlo, monospace;
   --ease: cubic-bezier(.2,.8,.2,1);
 }
 * { box-sizing: border-box; }
