@@ -46,7 +46,7 @@ const execFileP = promisify(execFile);
 const DAY_MS = 86_400_000;
 
 // The memory probe and the one shape the swept folder may resolve to are the platform's.
-export const { SHARED_TEMP_RE, TEMP_ROOT_RE, TOP_BIN, fseventsdMb } = platform;
+export const { TEMP_ROOT_RE, TOP_BIN, fseventsdMb } = platform;
 
 /** The names directly inside `root` that a process has a file open in. */
 function namesInUse(openPaths, root) {

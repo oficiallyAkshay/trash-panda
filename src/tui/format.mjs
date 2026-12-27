@@ -11,8 +11,8 @@
 import { formatGb, formatTotalGb, GB } from "../claude-leftovers.mjs";
 import { DEFAULTS } from "../settings.mjs";
 
-export const COLOUR = Object.freeze({ problem: "red", work: "yellow", good: "green", rest: "gray" });
-export const BAR_WIDTH = 24;
+const COLOUR = Object.freeze({ problem: "red", work: "yellow", good: "green", rest: "gray" });
+const BAR_WIDTH = 24;
 const TICK = "┃";
 const NARROW = 40;
 const LABEL = 9;

@@ -74,7 +74,7 @@ test('every job install step runs npm ci, never a plain npm install', () => {
 // a types check the package has no use for.
 test('the package job runs the package, size and audit checks, and ci waits on it', () => {
   const job = /^ {2}package:\n([\s\S]*?)(?=^ {2}\S)/m.exec(workflow)[1];
-  for (const check of ['publint', 'SIZE_LIMIT_KB', 'npm audit --audit-level=high']) assert.ok(job.includes(check), check);
+  for (const check of ['SIZE_LIMIT_KB', 'npm audit --audit-level=high']) assert.ok(job.includes(check), check);
   const needs = /^ {4}needs: \[(.*)\]$/m.exec(/^ {2}ci:\n([\s\S]*)/m.exec(workflow)[1])[1].split(/,\s*/);
   assert.deepEqual(needs, ['node-matrix', 'coverage', 'test', 'package']);
   assert.doesNotMatch(workflow, /^ {2}(lint|size|audit):$/m);

@@ -4,7 +4,24 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 7
   - package-ecosystem: npm
     directory: /
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 7
+  # The pinned tools of the repo-checks workflow: Python tools (zizmor, actionlint) and container images (osv-scanner, lychee).
+  - package-ecosystem: pip
+    directory: /.github/repo-checks
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+  - package-ecosystem: docker
+    directory: /.github/repo-checks
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
