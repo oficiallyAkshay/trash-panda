@@ -1,0 +1,18 @@
+{
+  "badge": "425 (7d) \u2022 4,418 (all-time)",
+  "last7": 425,
+  "last7_short": "425",
+  "metric": "clones",
+  "repo": "oficiallyAkshay/trash-panda",
+  "schema": 1,
+  "since": "2026-11-22",
+  "total": 4418,
+  "total_short": "4,418",
+  "updated": "2026-12-27",
+  "window": {
+    "count": 1923,
+    "days": 14,
+    "uniques": 320
+  },
+  "window_short": "1,923"
+}
