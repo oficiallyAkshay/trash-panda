@@ -79,7 +79,7 @@ fn percent_decode(s: &str) -> String {
     let mut out = Vec::new();
     let mut i = 0;
     while i < b.len() {
-        if b[i] == b'%' && i + 2 < b.len() + 0 && i + 2 <= b.len() - 1 {
+        if b[i] == b'%' && i + 2 < b.len() {
             if let Ok(v) = u8::from_str_radix(std::str::from_utf8(&b[i + 1..i + 3]).unwrap_or("zz"), 16) {
                 out.push(v);
                 i += 3;
@@ -894,7 +894,7 @@ fn checkouts_saved(entry: &str, real_root: &str, seen: &Seen, worktrees_out: &mu
             return Ok(Some("a git checkout with commits its live remote lacks, or an unread remote".into()));
         }
     }
-    worktrees.sort_by(|a, b| b.0.len().cmp(&a.0.len()));
+    worktrees.sort_by_key(|a| std::cmp::Reverse(a.0.len()));
     *worktrees_out = worktrees;
     Ok(None)
 }

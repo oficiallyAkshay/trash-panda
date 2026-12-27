@@ -609,9 +609,11 @@ fn sweep_uv(look: &Look, now: f64) -> RuleOut {
     out
 }
 
+type UvRead = (String, Vec<String>, HashMap<String, Vec<String>>);
+
 fn sweep_uv_entries(cache_dir: &str, look: &Look, now: f64) -> RuleOut {
     let mut out = RuleOut::default();
-    let read = || -> Result<(String, Vec<String>, HashMap<String, Vec<String>>), sys::Fail> {
+    let read = || -> Result<UvRead, sys::Fail> {
         let archive = sys::realpath(&sys::join(cache_dir, "archive-v0"))?;
         let names = sys::readdir_names(&archive)?;
         let mut links: HashMap<String, Vec<String>> = HashMap::new();
