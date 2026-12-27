@@ -36,7 +36,7 @@ export const COMMON = Object.freeze({ product: "trash-panda", schema_version: 1,
 const TRIGGERS = ["lowDisk", "schedule", "sessionStart", "sessionEnd", "hand"];
 const SYSTEMS = ["darwin", "linux", "win32"];
 // The finders timed in a run's history line (`finders`): the first look and each rule.
-export const FINDERS = ["look", ...CLEANUP_RULES.map((r) => r.key), "recheck"];
+const FINDERS = ["look", ...CLEANUP_RULES.map((r) => r.key), "recheck"];
 const readVersion = () => JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version;
 const isBool = (v) => typeof v === "boolean";
 const isCount = (v) => Number.isInteger(v) && v >= 0;

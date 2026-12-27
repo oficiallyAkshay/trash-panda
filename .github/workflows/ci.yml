@@ -28,6 +28,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 2
+          persist-credentials: false
       # Whether mac/ changed: a pull request's checkout is the merge commit, whose first parent is the base, and a
       # push compares with the commit before it. A failed diff (no parent commit) counts as changed.
       - id: mac
@@ -72,6 +73,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
+          persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: ${{ matrix.node }}
@@ -125,6 +127,8 @@ jobs:
       SIZE_LIMIT_KB: "125"
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
@@ -134,13 +138,11 @@ jobs:
           mkdir -p "$RUNNER_TEMP/pack"
           npm pack --ignore-scripts --pack-destination "$RUNNER_TEMP/pack"
       - name: Install the tarball in a scratch directory
-        run: |
+        run: | # zizmor: ignore[adhoc-packages] the install is of the packed tarball under test
           scratch=$(mktemp -d)
           cd "$scratch"
           npm init -y > /dev/null
           npm install --ignore-scripts --no-audit --no-fund --prefer-offline "$RUNNER_TEMP"/pack/*.tgz
-      - name: Check the package metadata (exact tool version)
-        run: npm exec --yes --package=publint@0.3.25 -- publint
       - name: Packed size within limit
         run: |
           size=$(npm pack --dry-run --json --ignore-scripts | node -p 'Math.ceil(JSON.parse(require("fs").readFileSync(0,"utf8"))[0].size/1024)')

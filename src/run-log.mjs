@@ -26,9 +26,9 @@ import { plainReason, readRecords } from "./records.mjs";
 
 // The machine class and the always-on cost live in overhead.mjs, a leaf module,
 // so metrics.mjs can read them without an import cycle through records.mjs.
-export { addOverhead, machine, overheadOf, readOverhead } from "./overhead.mjs";
+export { addOverhead, overheadOf, readOverhead } from "./overhead.mjs";
 
-export const REMOVALS_DAYS = 30;
+const REMOVALS_DAYS = 30;
 const DAY_MS = 86_400_000;
 // Runs a usual value is taken from, and the fewest that make one.
 const USUAL_RUNS = 20;
@@ -126,7 +126,7 @@ export function usualCaps(history) {
 }
 
 /** The median wall time of the last full runs, or null when too few are recorded. */
-export function usualWallMs(history) {
+function usualWallMs(history) {
 	const times = fullRuns(history).map((r) => r.cost?.wallMs).filter(Number.isFinite).slice(-USUAL_RUNS);
 	return times.length < USUAL_MIN ? null : median(times);
 }

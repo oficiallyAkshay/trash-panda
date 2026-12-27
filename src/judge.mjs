@@ -33,7 +33,7 @@ const { OPEN_FILES_FAILED, PROCESSES_FAILED } = platform;
 // ── the run's tally ─────────────────────────────────────────────────────────
 
 /** The kind of a history line (src/claude-leftovers.mjs CLEANUP_RULES) each judge kind adds up under. */
-export const HISTORY_KIND = { chrome: "chrome", vm: "vm", devCache: "devcaches", moduleCache: "caches", playwright: "playwright", rebuildable: "rebuildables", testFolder: "tests", worktree: "worktrees", scratch: "scratch", temp: "temp" };
+const HISTORY_KIND = { chrome: "chrome", vm: "vm", devCache: "devcaches", moduleCache: "caches", playwright: "playwright", rebuildable: "rebuildables", testFolder: "tests", worktree: "worktrees", scratch: "scratch", temp: "temp" };
 export const CAP_REASON = "over 3 times this rule's usual count, so the rule stops until the next run";
 
 let tally = newTally({});
@@ -206,7 +206,7 @@ function nestedRepoOrLinkOut(dir, { links = true } = {}) {
 
 // ── idle ────────────────────────────────────────────────────────────────────
 
-export const DEFAULT_IDLE_DAYS = 7;
+const DEFAULT_IDLE_DAYS = 7;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 /** What an item nothing proves or attributes must have been unchanged since: the later of the last restart and `idleDays` days ago. */
@@ -610,14 +610,14 @@ export function inspect(path, cutoff, uid, flags) {
 }
 
 /** The walk of an entry that may go: a session that is over (`age.over`) lets it go at once; anything else must be unchanged since `age.backstop`. */
-export const inspectEntry = (path, { over, backstop }, uid, flags) => inspect(path, over ? Number.POSITIVE_INFINITY : backstop, uid, flags);
+const inspectEntry = (path, { over, backstop }, uid, flags) => inspect(path, over ? Number.POSITIVE_INFINITY : backstop, uid, flags);
 
 /**
  * What the owner readers say of a temp entry, and so how it is walked:
  * `{ keep }`, or `{ over, backstop }` for `inspectEntry`. Without readers
  * (`owners` undefined) nothing is known.
  */
-export async function tempAge({ path, owners, now, idleDays, bootMs }) {
+async function tempAge({ path, owners, now, idleDays, bootMs }) {
 	const backstop = backstopOf({ now, idleDays, bootMs });
 	if (owners === undefined) return { over: false, backstop };
 	if (owners === null) return { keep: "session records unreadable" };
@@ -803,7 +803,7 @@ const plainIdle = (it) => (changedSince(it.path, backstopOf(it)) ? "something in
 
 const noNestedOrLinkOut = ({ path }) => nestedRepoOrLinkOut(path);
 
-export const UNMATCHED_COPY = "its files match no commit on the remote";
+const UNMATCHED_COPY = "its files match no commit on the remote";
 
 /**
  * The copy's files, all of them, are the tree of one commit the known

@@ -1,0 +1,9 @@
+{
+  "$schema": "https://unpkg.com/knip@6/schema-jsonc.json",
+  // site/ is the landing page: index.html loads these scripts, which knip cannot follow from HTML.
+  "ignore": ["site/**"],
+  // jscpd and publint run as command-line tools in .github/workflows/repo-checks.yml, not from the code.
+  "ignoreDependencies": ["jscpd", "publint"],
+  // schtasks is the Windows task scheduler, called by the Windows platform part and its test.
+  "ignoreBinaries": ["schtasks"]
+}

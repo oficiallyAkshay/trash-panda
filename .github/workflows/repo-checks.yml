@@ -1,0 +1,159 @@
+# Every repository check on every pull request, as one job. One step for each tool, named exactly as the tool;
+# each step runs even when an earlier one failed, and the job fails when a blocking step fails. A blocking tool
+# that is missing or crashes fails its step. Read-only token, no secret. The tools are pinned: zizmor, actionlint
+# and shellcheck in .github/repo-checks/requirements.txt, osv-scanner and lychee in .github/repo-checks/Dockerfile,
+# knip, jscpd and publint in package.json.
+name: repo-checks
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: repo-checks-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: true
+
+jobs:
+  repo-checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out the code
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Set up Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+      - name: Install the pinned tools from their lists
+        run: |
+          npm ci --ignore-scripts --no-audit
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install --quiet --disable-pip-version-check -r .github/repo-checks/requirements.txt
+          echo "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"
+          for tool in osv-scanner lychee; do
+            image=$(sed -n "s/^FROM \([^ ]*\) AS $tool\$/\1/p" .github/repo-checks/Dockerfile)
+            [ -n "$image" ] || { echo "no image for $tool in .github/repo-checks/Dockerfile"; exit 1; }
+            echo "IMAGE_$(echo "$tool" | tr 'a-z-' 'A-Z_')=$image" >> "$GITHUB_ENV"
+            docker pull --quiet "$image"
+          done
+
+      # Security of the workflow files. Blocks.
+      - name: zizmor
+        if: ${{ !cancelled() }}
+        run: zizmor --no-progress .
+
+      # Mistakes in the workflow files. Blocks.
+      - name: actionlint
+        if: ${{ !cancelled() }}
+        run: actionlint
+
+      # The public rules only: the action takes no private word list. Blocks.
+      - name: spillproof
+        if: ${{ !cancelled() }}
+        uses: oficiallyAkshay/spillproof@0d75456e6d075f2447c77567db00dee024f2349d # v0.3.1
+
+      # Blocks only a hole this change adds: the base is scanned too, and a hole already there does not block.
+      - name: osv-scanner
+        if: ${{ !cancelled() }}
+        env:
+          BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          set -euo pipefail
+          scan() { # scan <folder> <result file>: exit status 0 (clean) and 1 (holes found) are results; any other status is a crash
+            local code=0
+            docker run --rm --user "$(id -u):$(id -g)" -v "$1:/w" -w /w "$IMAGE_OSV_SCANNER" scan source --recursive --format json --output-file /w/osv-result.json . > /dev/null || code=$?
+            if [ "$code" -gt 1 ] || [ ! -s "$1/osv-result.json" ]; then echo "osv-scanner failed with exit code $code"; exit 1; fi
+            mv "$1/osv-result.json" "$2"
+          }
+          scan "$PWD" "$RUNNER_TEMP/osv-head.json"
+          if [ -z "$BASE" ] || [ "$BASE" = 0000000000000000000000000000000000000000 ]; then
+            echo "no base commit to compare with: every hole in this commit is listed"
+            echo '{"results":[]}' > "$RUNNER_TEMP/osv-base.json"
+          else
+            git worktree add --detach "$RUNNER_TEMP/base" "$BASE" > /dev/null
+            scan "$RUNNER_TEMP/base" "$RUNNER_TEMP/osv-base.json"
+          fi
+          node - "$RUNNER_TEMP/osv-head.json" "$RUNNER_TEMP/osv-base.json" <<'EOF'
+          const fs = require("node:fs");
+          const holes = (file) => new Set(JSON.parse(fs.readFileSync(file, "utf8")).results.flatMap((r) => r.packages.flatMap((p) => (p.vulnerabilities || []).map((v) => `${v.id} in ${p.package.name} ${p.package.version}`))));
+          const base = holes(process.argv[3]);
+          const added = [...holes(process.argv[2])].filter((h) => !base.has(h));
+          console.log(`holes already on the base branch: ${base.size}`);
+          if (added.length) { console.error("holes this change adds:\n" + added.join("\n")); process.exit(1); }
+          console.log("this change adds no hole");
+          EOF
+
+      # Broken links between the repository's own files (offline). Blocks.
+      - name: lychee
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+          git ls-files -z '*.md' '*.html' | xargs -0 docker run --rm -i -v "$PWD:/w" -w /w "$IMAGE_LYCHEE" --offline --no-progress --root-dir /w
+
+      # Links to other sites. Only warns.
+      - name: lychee-outside
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          git ls-files -z '*.md' '*.html' | xargs -0 docker run --rm -i -v "$PWD:/w" -w /w "$IMAGE_LYCHEE" --no-progress --root-dir /w --scheme https --max-retries 2 --accept '200..=299,403,429'
+
+      # Copies of code. Only warns; the summary lists them, the new ones (not found on the base branch) first.
+      - name: jscpd
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        env:
+          BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          set -euo pipefail
+          npx --no-install jscpd --silent --reporters json --output "$RUNNER_TEMP/jscpd-head" src scripts
+          mkdir -p "$RUNNER_TEMP/jscpd-base"
+          echo '{"duplicates":[]}' > "$RUNNER_TEMP/jscpd-base/jscpd-report.json"
+          if [ -n "$BASE" ] && [ "$BASE" != 0000000000000000000000000000000000000000 ]; then
+            git worktree add --detach "$RUNNER_TEMP/jscpd-base-tree" "$BASE" > /dev/null
+            ln -s "$PWD/node_modules" "$RUNNER_TEMP/jscpd-base-tree/node_modules"
+            (cd "$RUNNER_TEMP/jscpd-base-tree" && npx --no-install jscpd --silent --reporters json --output "$RUNNER_TEMP/jscpd-base" src scripts) || true
+          fi
+          node - "$RUNNER_TEMP/jscpd-head/jscpd-report.json" "$RUNNER_TEMP/jscpd-base/jscpd-report.json" <<'EOF' | tee -a "$GITHUB_STEP_SUMMARY"
+          const fs = require("node:fs");
+          const copies = (file) => JSON.parse(fs.readFileSync(file, "utf8")).duplicates || [];
+          const key = (d) => d.fragment;
+          const base = new Set(copies(process.argv[3]).map(key));
+          const rows = copies(process.argv[2]).map((d) => ({ isNew: !base.has(key(d)), text: `${d.firstFile.name}:${d.firstFile.start}-${d.firstFile.end} = ${d.secondFile.name}:${d.secondFile.start}-${d.secondFile.end} (${d.lines} lines)` }));
+          rows.sort((a, b) => Number(b.isNew) - Number(a.isNew));
+          console.log(`### jscpd: ${rows.length} copies of code, ${rows.filter((r) => r.isNew).length} new`);
+          for (const r of rows) console.log(`- ${r.isNew ? "new" : "old"}: ${r.text}`);
+          EOF
+
+      # Files, exports and packages nothing uses. Blocks. The exceptions, each with its reason, are in knip.jsonc.
+      - name: knip
+        if: ${{ !cancelled() }}
+        run: npx --no-install knip
+
+      # Every tracked shell script. Blocks.
+      - name: shellcheck
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+          scripts=()
+          while IFS= read -r -d '' f; do
+            case "$f" in
+              *.sh) scripts+=("$f") ;;
+              *) if [ -f "$f" ] && [ ! -L "$f" ] && head -n 1 "$f" | grep -aqE '^#!.*[/ ](ba|da|k)?sh( |$)'; then scripts+=("$f"); fi ;;
+            esac
+          done < <(git ls-files -z)
+          echo "shell scripts: ${#scripts[@]}"
+          [ "${#scripts[@]}" -gt 0 ] || { echo "no tracked shell script found: the search is broken"; exit 1; }
+          shellcheck "${scripts[@]}"
+
+      # The package published to npm. Blocks.
+      - name: publint
+        if: ${{ !cancelled() }}
+        run: npx --no-install publint
