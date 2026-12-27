@@ -16,7 +16,7 @@ test("the npm name is scoped, the command stays trash-panda, and the README name
   const lock = JSON.parse(readFileSync(new URL("../package-lock.json", import.meta.url), "utf8"));
   assert.deepEqual([lock.name, lock.packages[""].name], [manifest.name, manifest.name]);
   assert.ok(readFileSync(new URL("../README.md", import.meta.url), "utf8").includes(manifest.name), "README names the package");
-  const notes = new URL("../.changeset/", import.meta.url);
+  const notes = new URL("../docs/changes/", import.meta.url);
   const other = readdirSync(notes).filter((f) => f.endsWith(".md") && !readFileSync(new URL(f, notes), "utf8").includes(`\npackage: ${manifest.name}\n`) && readFileSync(new URL(f, notes), "utf8").includes("\npackage: "));
   assert.deepEqual(other, [], "every change note names this package");
 });
