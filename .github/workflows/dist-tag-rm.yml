@@ -45,7 +45,7 @@ jobs:
             esac
           done
           for t in $TAGS; do
-            if npm view "$name" "dist-tags.$t" | grep -q .; then npm dist-tag rm "$name" "$t"; else echo "$t is already gone"; fi
+            if [ -n "$(npm view "$name" "dist-tags.$t")" ]; then npm dist-tag rm "$name" "$t"; else echo "$t is already gone"; fi
           done
           for t in $TAGS; do
             left=""
