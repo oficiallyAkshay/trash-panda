@@ -280,7 +280,6 @@ impl MentionIndex {
         if hit.as_ref().is_none_or(|h| h.key != self.key || h.at > t.size) {
             hit = Some(Mention { key: self.key.clone(), at: 0.0, names: vec![] });
         }
-        let mut hit = hit;
         if hit.as_ref().unwrap().at == t.size {
             self.cache.borrow_mut().hit("mentions");
         }
