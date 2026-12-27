@@ -1,6 +1,6 @@
 {
   "version": "1.1",
-  "generated": "2026-12-21",
+  "generated": "2026-12-27",
   "footfall_config": "1.0",
   "sources": {
     "clonometer": {
@@ -12,33 +12,33 @@
   },
   "metrics": {
     "package.downloads": {
-      "display": "1272",
+      "display": "1549",
       "label": "package.downloads",
       "kind": "count",
       "exact": false,
-      "as_of": "2026-12-21",
+      "as_of": "2026-12-27",
       "stale_after_days": 7,
       "bound": "lower",
       "owner_excluded": false,
       "source": "footfall-package"
     },
     "clonometer.unique_cloners": {
-      "display": "422",
+      "display": "320",
       "label": "clonometer.unique_cloners",
       "kind": "count",
       "exact": true,
-      "as_of": "2026-12-21",
+      "as_of": "2026-12-27",
       "stale_after_days": 7,
       "bound": "exact",
       "owner_excluded": false,
       "source": "clonometer"
     },
     "clonometer.clones_7d": {
-      "display": "957",
+      "display": "425",
       "label": "clonometer.clones_7d",
       "kind": "count",
       "exact": true,
-      "as_of": "2026-12-21",
+      "as_of": "2026-12-27",
       "stale_after_days": 7,
       "bound": "exact",
       "owner_excluded": false,
@@ -46,11 +46,11 @@
       "hidden": true
     },
     "clonometer.clones_total": {
-      "display": "3611",
+      "display": "4418",
       "label": "clonometer.clones_total",
       "kind": "count",
       "exact": true,
-      "as_of": "2026-12-21",
+      "as_of": "2026-12-27",
       "stale_after_days": 7,
       "bound": "exact",
       "owner_excluded": false,
@@ -62,7 +62,7 @@
       "label": "package.latest_version",
       "kind": "label",
       "exact": true,
-      "as_of": "2026-12-21",
+      "as_of": "2026-12-27",
       "stale_after_days": 7,
       "bound": "exact",
       "owner_excluded": false,
@@ -74,7 +74,7 @@
       "label": "package.dependent_packages",
       "kind": "count",
       "exact": false,
-      "as_of": "2026-12-21",
+      "as_of": "2026-12-27",
       "stale_after_days": 7,
       "bound": "exact",
       "owner_excluded": false,
@@ -86,7 +86,7 @@
       "label": "package.dependent_repos",
       "kind": "count",
       "exact": false,
-      "as_of": "2026-12-21",
+      "as_of": "2026-12-27",
       "stale_after_days": 7,
       "bound": "exact",
       "owner_excluded": false,
