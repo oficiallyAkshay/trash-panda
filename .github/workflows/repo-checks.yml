@@ -143,10 +143,12 @@ jobs:
         run: |
           set -euo pipefail
           scripts=()
+          shebang='^#!.*[/ ](ba|da|k)?sh( |$)'
           while IFS= read -r -d '' f; do
             case "$f" in
               *.sh) scripts+=("$f") ;;
-              *) if [ -f "$f" ] && [ ! -L "$f" ] && head -n 1 "$f" | grep -aqE '^#!.*[/ ](ba|da|k)?sh( |$)'; then scripts+=("$f"); fi ;;
+              *) first=""; if [ -f "$f" ] && [ ! -L "$f" ]; then IFS= read -r first < "$f" || true; fi
+                 if [[ "$first" =~ $shebang ]]; then scripts+=("$f"); fi ;;
             esac
           done < <(git ls-files -z)
           echo "shell scripts: ${#scripts[@]}"
